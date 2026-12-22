@@ -5449,7 +5449,7 @@ def gelistirici_istem(oneri: str, onceki_hata: str = "") -> str:
 {again}
 NE YAP
 1. Önce değişikliği yakalayan testi yaz, sonra en küçük değişikliği yap. Önerinin dışına çıkma, ek iyileştirme yapma.
-2. `python3 -m unittest discover -s tests` komutuyla testleri koş; hepsi geçmeli.
+2. Yalnız eklediğin ya da değiştirdiğin test dosyasını koş: `python3 -m unittest discover -s tests -p test_ad.py`. Tam takımı UYGULAMA koşar, hepsinin geçmesi onun işidir. Senin çalışma ortamında yerel port ve ağ izni olmayabilir: port ya da ağ isteyen testlerin sende hata vermesi durdum sebebi DEĞİLDİR, durma ve DURUM'a bunu yazma. Yalnız kendi eklediğin ya da değiştirdiğin test hata veriyorsa düzelt.
 3. yayin-adimlari becerisinin 3 ile 7. adımlarını uygula (VERSION, SURUM_NOTU.txt, static/degisiklikler.js satırı, gerekirse bilgi_yap.py, yap_manifest.py), sonra testleri bir kez daha koş.
 4. git commit, push ya da dal işlemi YAPMA; bunu uygulama yapar.
 5. AGENTS.md'deki "Dur, yayınlama, kullanıcıya sor" listesine dokunman gerekiyorsa işi yapma; DURUM satırına nedenini yaz.
