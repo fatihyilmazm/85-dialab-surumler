@@ -4484,6 +4484,10 @@ def ensure_dev_topic() -> str:
 GELISTIRICI_UZAK_VARSAYILAN = f"https://github.com/{konular.GELISTIRICI_DEPO}.git"
 GELISTIRICI_UZAK = os.environ.get("AI_CHAT_GELISTIRICI_UZAK") or GELISTIRICI_UZAK_VARSAYILAN
 GELISTIRICI_ZAMAN = int(os.environ.get("AI_CHAT_GELISTIRICI_ZAMAN") or 1800)
+# Birleşen main, kullanıcıların güncelleyicisinin baktığı herkese açık sürümler deposuna da işlenir (yayının ikinci adımı).
+GELISTIRICI_SURUMLER_UZAK_VARSAYILAN = f"https://github.com/{guncelle.REPO}.git"
+GELISTIRICI_SURUMLER_UZAK = os.environ.get("AI_CHAT_GELISTIRICI_SURUMLER_UZAK") or GELISTIRICI_SURUMLER_UZAK_VARSAYILAN
+GELISTIRICI_KIMLIK = ["-c", "user.name=85 Dialab Geliştirici", "-c", "user.email=gelistirici@users.noreply.github.com"]
 GELISTIRICI_VARSAYILAN = {"acik": False, "motor": "gpt", "yayin": "elle"}
 GELISTIRICI_KOMUTLAR: dict[str, list[str]] = {
     # Codex: yalnız çalışma klasörüne yazar, internet yok. Claude: yalnız dosya ve python3 araçları, web yok.
@@ -4887,9 +4891,14 @@ def gelistirici_yayinla(zorla: bool = False) -> dict[str, Any]:
         code, out = _komut(["gh", "api", f"repos/{konular.GELISTIRICI_DEPO}", "--jq", ".permissions.push"], timeout=30)
         if code != 0 or out.strip() != "true":
             raise ValueError("Bu GitHub hesabının depoya yazma yetkisi yok; yalnız depo sahibi yayınlayabilir.")
+        code, out = _komut(["gh", "api", f"repos/{guncelle.REPO}", "--jq", ".permissions.push"], timeout=30)
+        if code != 0 or out.strip() != "true":
+            raise ValueError("Bu GitHub hesabının sürümler deposuna yazma yetkisi yok; yayın kullanıcılara ulaşmaz, hiçbir şey gönderilmedi.")
+    if job.get("birlesti"):  # PR zaten birleşmişti; yalnız sürümler adımı kaldı
+        return _gel_surumlere(job)
     title = f"Sürüm {job['surum']}: {job['ozet'] or job['baslik']}"[:150]
     message = f"{title}\n\nGeliştirici ({DISPLAY_NAMES[job['motor']]}) hazırladı; testleri uygulama koştu.\nÖneri: {job['baslik']}\n"
-    ident = ["-c", "user.name=85 Dialab Geliştirici", "-c", "user.email=gelistirici@users.noreply.github.com"]
+    ident = GELISTIRICI_KIMLIK
     if _git(depo, "diff", "--cached", "--quiet")[0] == 1:  # kaydedilmemiş değişiklik var (ilk deneme)
         code, out = _git(depo, *ident, "commit", "--quiet", "-m", message)
         if code != 0:
@@ -4924,8 +4933,69 @@ def gelistirici_yayinla(zorla: bool = False) -> dict[str, Any]:
         job["hata"] = f"PR açıldı ama birleştirilemedi: {merged.strip()[-200:]}"
         _gel_adim(job, "onay", f"PR #{number} açık; birleştirilemedi, GitHub'da bak.")
         return job
-    _gel_adim(job, "yayinlandi", f"Yayınlandı: PR #{number} birleşti, sürüm {job['surum']}.")
+    job["birlesti"] = True
+    return _gel_surumlere(job)
+
+
+def _gel_surumlere(job: dict[str, Any]) -> dict[str, Any]:
+    """PR birleştikten sonra: sürümler deposuna işle. Olmazsa iş "onay"da kalır (yeniden denenince yalnız bu adım koşar)."""
+    number = str(job.get("pr", "")).rsplit("/", 1)[-1]
+    try:
+        gelistirici_surumlere_isle(job)
+    except ValueError as exc:
+        job["hata"] = f"PR birleşti ama sürümler deposuna işlenemedi: {exc}"
+        _gel_adim(job, "onay", f"PR #{number} birleşti; sürümler deposuna işlenemedi: {exc}")
+        return job
+    job.pop("hata", None)
+    _gel_adim(job, "yayinlandi", f"Yayınlandı: PR #{number} birleşti, sürüm {job['surum']} kullanıcılara gönderildi.")
     return job
+
+
+def gelistirici_surumlere_isle(job: dict[str, Any]) -> str:
+    """Birleşen main'in hazır program dosyalarını herkese açık sürümler deposuna tek commit olarak gönderir.
+
+    Kullanıcıların güncelleyicisi yalnız o depoya bakar. Dosyaları yap_manifest.py --kopyala seçer (testler, notlar,
+    kod geçmişi gitmez). Hata: ValueError (Türkçe); o zaman sürümler deposuna hiçbir şey gitmemiştir."""
+    klasor = gelistirici_dir()
+    kaynak, klon = klasor / "kaynak", klasor / "surumler"
+    klasor.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(kaynak, ignore_errors=True)
+    try:
+        code, out = _git(klasor, "clone", "--quiet", "--branch", "main", "--single-branch", GELISTIRICI_UZAK, str(kaynak), timeout=300)
+        if code != 0:
+            raise ValueError(f"Birleşen kod alınamadı: {out.strip()[-300:]}")
+        try:
+            surum = (kaynak / "VERSION").read_text(encoding="utf-8").strip()
+        except OSError:
+            surum = ""
+        if surum != job.get("surum"):
+            raise ValueError(f"main'deki sürüm {surum or '?'}, beklenen {job.get('surum')}; sürümler deposuna işlenmedi.")
+        if (klon / ".git").is_dir():
+            code, out = _git(klon, "fetch", "--quiet", "origin", "main", timeout=300)
+            if code == 0:
+                code, out = _git(klon, "reset", "--quiet", "--hard", "FETCH_HEAD")
+            if code == 0:
+                code, out = _git(klon, "clean", "-fdq")
+        else:
+            shutil.rmtree(klon, ignore_errors=True)
+            code, out = _git(klasor, "clone", "--quiet", "--branch", "main", "--single-branch", GELISTIRICI_SURUMLER_UZAK, str(klon), timeout=300)
+        if code != 0:
+            raise ValueError(f"Sürümler deposuna ulaşılamadı: {out.strip()[-300:]}")
+        code, out = _komut([sys.executable, str(kaynak / "yap_manifest.py"), "--kopyala", str(klon)], cwd=kaynak, timeout=120)
+        if code != 0:
+            raise ValueError(f"Dosyalar kopyalanamadı: {out.strip()[-300:]}")
+        _git(klon, "add", "-A")
+        if _git(klon, "diff", "--cached", "--quiet")[0] == 0:
+            return "Sürümler deposu zaten güncel."
+        code, out = _git(klon, *GELISTIRICI_KIMLIK, "commit", "--quiet", "-m", f"Sürüm {surum}")
+        if code != 0:
+            raise ValueError(f"Sürümler deposunda kaydedilemedi: {out.strip()[-300:]}")
+        code, out = _git(klon, "push", "--quiet", "origin", "HEAD:main", timeout=300)
+        if code != 0:
+            raise ValueError(f"Sürümler deposuna gönderilemedi: {out.strip()[-300:]}")
+        return f"Sürümler deposuna işlendi: {surum}."
+    finally:
+        shutil.rmtree(kaynak, ignore_errors=True)
 
 
 def gelistirici_iptal() -> None:
