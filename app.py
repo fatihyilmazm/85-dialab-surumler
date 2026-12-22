@@ -7109,20 +7109,55 @@ def resolve_payload() -> dict[str, Any]:
     return {"ayar": {**ayar, "bu_konu": bool(ACTIVE["konu"]) and ACTIVE["konu"] in ayar["konular"]}, "konu": ACTIVE["konu"]}
 
 
+def resolve_olc_satiri(o: dict[str, Any]) -> str:
+    luma = o.get("luma") or {}
+    rgb = o.get("rgb") or [0, 0, 0]
+    return (
+        f"sıra {o.get('sira')} {o.get('ad')}, TC {o.get('tc')}, küçük resim {o.get('boyut')}: "
+        f"luma p5/p50/p97 {luma.get('p5')}/{luma.get('p50')}/{luma.get('p97')}; ort. R/G/B {rgb[0]}/{rgb[1]}/{rgb[2]}; "
+        f"renk açısı {o.get('aci')}° (ten çizgisi ~123°); renklilik {o.get('renklilik')}; "
+        f"gölgede teal sapması {o.get('golge_teal'):+}; ışıkta sıcaklık {o.get('isik_sicak'):+}; "
+        f"siyaha yakın %{round(float(o.get('siyah') or 0) * 100, 1):g}, beyaza yakın %{round(float(o.get('beyaz') or 0) * 100, 1):g}."
+    )
+
+
 def resolve_sonuc_satirlari(plan: dict[str, Any], sonuc: dict[str, Any]) -> list[str]:
     lines = [f"Resolve sonucu (plan: {plan['ad']})"]
     if not sonuc.get("baglandi", True) and sonuc.get("hata"):
         return lines + [sonuc["hata"]]
     if sonuc.get("hata"):
         lines.append(sonuc["hata"])
+    steps = sonuc.get("adimlar") or []
+    wrote = any(step.get("islem") != "olc" and step.get("tamam") for step in steps)
+    measured = False
+    if sonuc.get("kaynak"):
+        lines.append(f"Kaynak timeline: {sonuc['kaynak']}.")
     if sonuc.get("kopya"):
         lines.append(f"Timeline kopyası: {sonuc['kopya']} (orijinale dokunulmadı).")
-    elif sonuc.get("serbest"):
+    elif sonuc.get("serbest") and wrote:
         lines.append("Serbest proje: doğrudan geçerli timeline'a yazıldı.")
-    for step in sonuc.get("adimlar") or []:
-        lines.append(f"- {step['adim']}. adım ({step['islem']}): {step['tamam']} klipte yapıldı" + (f"; sorun: {'; '.join(step['hata'][:3])}" if step["hata"] else ""))
+    for step in steps:
+        done = f"{step['tamam']} klipte yapıldı" if step.get("islem") != "olc" else f"{step['tamam']} klip ölçüldü"
+        lines.append(f"- {step['adim']}. adım ({step['islem']}): {done}" + (f"; sorun: {'; '.join(step['hata'][:3])}" if step.get("hata") else ""))
+        for detail in step.get("detay") or []:
+            lines.append(f"  · {detail}")
+        if step.get("detay_fazla"):
+            lines.append(f"  · … {step['detay_fazla']} klip daha")
+        for measure in step.get("olc") or []:
+            measured = True
+            lines.append(f"  · Ölçüm: {resolve_olc_satiri(measure)}")
     lines.append("Tamamı yapıldı." if sonuc.get("tamam") else "Bazı adımlar yapılamadı.")
-    lines.append("Ölçüm değil: Resolve'a yazıldı, görüntüde kontrol edilmedi.")
+    if sonuc.get("gosterildi"):
+        lines.append(f"Ekranda gösterildi: Renk sayfası, ilk değişen klip, TC {sonuc['gosterildi']}.")
+    if measured:
+        lines.append(
+            "Ölçüm notu: sayılar Resolve'un küçük resminden (video seviyesinden açılmış; gerçek parade'de siyah ~40-60 görünür). "
+            "Karşılaştırma için aynı klibi önce ve sonra ölç; kesin karar Parade ve vektörskopla verilir."
+        )
+    if not wrote and measured:
+        lines.append("Yalnız ölçüldü, hiçbir şey yazılmadı.")
+    elif wrote and not measured:
+        lines.append("Ölçüm değil: Resolve'a yazıldı, görüntüde kontrol edilmedi.")
     return lines
 
 

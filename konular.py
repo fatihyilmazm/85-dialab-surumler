@@ -6336,19 +6336,21 @@ RESOLVE_DURUM_MAX = 3800
 RESOLVE_KLIP_GOSTER = 50
 RESOLVE_LUT_GOSTER = 30
 RESOLVE_YAPI_GOSTER = 4
-RESOLVE_ISLEMLER = ("kopya", "cdl", "lut", "node", "sablon", "sifirla")
+RESOLVE_ISLEMLER = ("kopya", "cdl", "lut", "node", "sablon", "sifirla", "olc")
+RESOLVE_YAZAN = ("cdl", "lut", "node", "sablon", "sifirla")  # olc yalnız okur; kopya ayrı
 RESOLVE_LUT_UZANTI = (".cube", ".3dl", ".dat")
 RESOLVE_SABLON_UZANTI = (".drx",)
 
 RESOLVE_DIL = """RESOLVE KÖPRÜSÜ (bu konuda açık)
 Resolve'a sen dokunamazsın, yalnız metin yazarsın. Renk işi önereceksen yanıtının sonuna ```resolve bloğu (JSON) koy: uygulama planı kullanıcıya gösterir, kullanıcı onaylarsa Resolve'a o uygular; onaysız hiçbir şey yazılmaz. Bloğu yalnız Resolve ya da renk işi sana verilmişse yaz, diğerleri düz metinle söylesin. Yanıtta en çok bir blok olsun. Aşağıdaki RESOLVE DURUMU'nda olmayan klip ya da LUT uydurma; 'Değişmez ilkeler' kartına aykırı plan yazma.
-Biçim: {"ad":"kısa başlık","adimlar":[...]} en çok 40 adım, sırayla uygulanır. Her adımda "klip": dosya adı, durumdaki sıra numarası (1, 2…) ya da "hepsi".
+Biçim: {"ad":"kısa başlık","adimlar":[...]} en çok 40 adım, sırayla uygulanır. Her adımda "klip": dosya adı, durumdaki sıra numarası (1, 2…) ya da "hepsi". Aynı ad birden çok klipte geçerse durumda [aynı ad] yazar: o zaman sıra numarasıyla seç, yoksa plan reddedilir.
 {"islem":"cdl","klip":"hepsi","node":2,"slope":[1,1,1],"offset":[0,0,0],"power":[1,1,1],"doygunluk":1} (slope 0.05-4, offset -1..1, power 0.1-4, doygunluk 0-4; yazmadığın değer nötr kalır)
 {"islem":"lut","klip":"hepsi","node":5,"dosya":"MCP/REF/Look/LOOK.cube"} (yalnız durumdaki listeden; .cube .3dl .dat)
 {"islem":"node","klip":"hepsi","node":3,"acik":false} (node aç/kapat)
 {"islem":"sablon","klip":"hepsi","dosya":"MCP/REF/SABLON.drx","gruptan_cikar":true} (hazır node ağacı, .drx)
 {"islem":"sifirla","klip":"hepsi"} (klibin gradelerini sıfırlar)
 {"islem":"kopya","ad":"isim"} (isteğe bağlı, tek ve en başta: timeline kopyası)
+{"islem":"olc","klip":15,"nokta":0.5} (yalnız okur, yazmaz: o tek klibin kare ortasını ölçer, nokta 0-1 arası klip içindeki yer. Sonuçta luma p5/p50/p97, ortalama RGB, renk açısı, gölge teal sapması olur. Önce/sonra karşılaştırmak için değişiklikten önce ve sonra ayrı olc adımı yaz. Sayılar küçük resimden gelir; kesin karar Parade ve vektörskopla verilir)
 Sınır: node eklenemez, CST/OFX ayarı yazılamaz, silme, render ve kayıt yok. Yazdığın sayı ölçüm değil başlangıç değeridir; ölçmediğini 'ölçülmedi' diye yaz. Sonucu uygulama odaya Resolve sonucu olarak yazar."""
 
 
@@ -6433,6 +6435,12 @@ def _resolve_adim(sira: int, adim: Any) -> dict:
         if islem == "kopya":
             ad = adim.get("ad") or ""
             return {"islem": "kopya", "ad": _resolve_temiz_satir(ad, "kopya adı", 60) if ad else ""}
+        if islem == "olc":
+            klip = _resolve_klip(adim.get("klip"))
+            if klip == "hepsi":
+                raise ValueError("ölçüm tek klip ister: dosya adı ya da sıra numarası yaz.")
+            nokta = adim.get("nokta")
+            return {"islem": "olc", "klip": klip, "nokta": 0.5 if nokta is None else _resolve_sayi(nokta, "nokta", 0.0, 1.0)}
         out: dict[str, Any] = {"islem": islem, "klip": _resolve_klip(adim.get("klip"))}
         if islem in ("cdl", "lut", "node"):
             node = adim.get("node")
@@ -6478,7 +6486,8 @@ def resolve_plan_dogrula(raw: Any, serbest: bool = False) -> dict:
     if all(a["islem"] == "kopya" for a in adimlar):
         raise ValueError("Planda kopyadan başka bir adım olmalı.")
     otomatik = False
-    if not serbest and not kopyalar:
+    yazar = any(a["islem"] in RESOLVE_YAZAN for a in adimlar)
+    if not serbest and not kopyalar and yazar:  # yalnız ölçen plan hiçbir şey yazmaz: kopya gerekmez
         adimlar.insert(0, {"islem": "kopya", "ad": ""})
         otomatik = True
     ad = raw.get("ad")
@@ -6499,7 +6508,9 @@ def resolve_plan_ozet(plan: dict, serbest: bool) -> list[str]:
     adimlar = plan["adimlar"]
     kopya = adimlar[0]["islem"] == "kopya"
     lines = [f"Plan: {plan['ad']}"]
-    if kopya:
+    if not kopya and not any(a["islem"] in RESOLVE_YAZAN for a in adimlar):
+        lines.append("Bu plan yalnız ölçer: Resolve'a hiçbir şey yazmaz (Renk sayfası açılır, oynatma başlığı ölçülen klibe gider).")
+    elif kopya:
         lines.append("Önce timeline'ın kopyası alınır; her şey kopyada yapılır, orijinal timeline'a dokunulmaz.")
     elif serbest:
         lines.append("Bu proje serbest olarak işaretli: değişiklikler doğrudan geçerli timeline'a yazılır.")
@@ -6509,7 +6520,9 @@ def resolve_plan_ozet(plan: dict, serbest: bool) -> list[str]:
         islem, hedef = adim["islem"], _resolve_secici_metni(adim.get("klip"))
         if islem == "kopya":
             continue
-        if islem == "cdl":
+        if islem == "olc":
+            what = f"kare ölçülür (klibin %{adim['nokta'] * 100:g} noktası, yalnız okur)"
+        elif islem == "cdl":
             fmt = lambda v: " ".join(f"{x:g}" for x in v)  # noqa: E731
             what = (
                 f"{adim['node']}. node CDL: slope {fmt(adim['slope'])}, offset {fmt(adim['offset'])}, "
@@ -6549,8 +6562,13 @@ def resolve_durum_metni(durum: Any) -> str:
             + "; ".join(f"{count} node ×{len(group)}" + (f" [{', '.join(labels)}]" if labels else "") for (count, labels), group in ranked)
         )
     lines.append("Klipler (sıra. ad (node sayısı)):")
+    seen: dict[str, list] = {}
+    for clip in clips:
+        seen.setdefault(str(clip.get("ad")), []).append(clip.get("sira"))
     for clip in clips[:RESOLVE_KLIP_GOSTER]:
-        lines.append(f"{clip.get('sira')}. {clip.get('ad')} ({clip.get('node', '?')})")
+        same = seen.get(str(clip.get("ad")), [])
+        mark = f" [aynı ad: sıra {', '.join(str(n) for n in same[:6])}]" if len(same) > 1 else ""
+        lines.append(f"{clip.get('sira')}. {clip.get('ad')} ({clip.get('node', '?')}){mark}")
     if len(clips) > RESOLVE_KLIP_GOSTER:
         lines.append(f"… (+{len(clips) - RESOLVE_KLIP_GOSTER} klip daha; adla, sıra numarasıyla ya da \"hepsi\" ile seç)")
     folders = durum.get("lut_klasorleri") or []
@@ -6566,10 +6584,12 @@ def resolve_durum_metni(durum: Any) -> str:
 # girdiyi stdin'den JSON olarak verir, son satırdaki JSON'u okur. Yalnız aşağıdaki sabit işlemleri bilir; modelin yazdığı
 # hiçbir metin kod olarak çalıştırılmaz. Python 3.9 ile uyumlu kalmalıdır (Mac'in sistem Python'u).
 RESOLVE_YARDIMCI = r'''
-import json, os, re, sys, time, unicodedata
+import base64, json, math, os, re, sys, time, unicodedata
 
 TABAN = "/Library/Application Support/Blackmagic Design/DaVinci Resolve"
-IZINLI = ("kopya", "cdl", "lut", "node", "sablon", "sifirla")
+IZINLI = ("kopya", "cdl", "lut", "node", "sablon", "sifirla", "olc")
+YAZAN = ("cdl", "lut", "node", "sablon", "sifirla")
+DETAY_MAX = 6
 BAGLANTI_HATASI = ("Resolve'a bağlanılamadı. Resolve (Studio) açık olmalı ve Resolve > Tercihler > Sistem > Genel "
                    "bölümünde Harici betik kullanımı 'Yerel' seçilmeli. Ücretsiz Resolve harici betiğe izin vermez.")
 
@@ -6667,18 +6687,115 @@ def durum(r, girdi):
             "klipler": cikti, "lutlar": liste, "lut_klasorleri": klasorler}
 
 
-def sec(items, klip):
-    if klip == "hepsi":
-        return list(items)
-    if isinstance(klip, int):
-        return [items[klip - 1]] if 1 <= klip <= len(items) else []
-    hedef = kucult(klip)
+def ad_kumeleri(items):
     sonuc = []
     for item in items:
         adlar = {kucult(klip_adi(item)), kucult(item.GetName())}
         adlar |= {a.rsplit(".", 1)[0] for a in list(adlar)}
-        if hedef in adlar:
-            sonuc.append(item)
+        sonuc.append(adlar)
+    return sonuc
+
+
+def sec(kumeler, klip):
+    # Seçilen klibin (sıra - 1) numaraları.
+    if klip == "hepsi":
+        return list(range(len(kumeler)))
+    if isinstance(klip, int):
+        return [klip - 1] if 1 <= klip <= len(kumeler) else []
+    hedef = kucult(klip)
+    return [i for i, adlar in enumerate(kumeler) if hedef in adlar]
+
+
+def zaman_ayari(tl):
+    try:
+        fps = float(tl.GetSetting("timelineFrameRate"))
+    except Exception:
+        fps = 24.0
+    try:
+        df = str(tl.GetSetting("timelineDropFrameTimecode")) == "1"
+    except Exception:
+        df = False
+    return fps, df
+
+
+def tc_yaz(kare, fps, df):
+    nf = max(1, int(round(fps)))
+    kare = int(kare)
+    if df and nf in (30, 60):
+        d = 2 if nf == 30 else 4
+        on_dk = nf * 600 - d * 9
+        dk = nf * 60 - d
+        n10, m = divmod(kare, on_dk)
+        kare += 9 * d * n10 + (d * ((m - d) // dk) if m > d else 0)
+    s = kare // nf
+    return "%02d:%02d:%02d%s%02d" % ((s // 3600) % 24, (s // 60) % 60, s % 60, ";" if df else ":", kare % nf)
+
+
+def klip_tc(item, fps, df):
+    try:
+        return tc_yaz(item.GetStart(), fps, df)
+    except Exception:
+        return ""
+
+
+def ayni_klip(a, b):
+    try:
+        return a.GetUniqueId() == b.GetUniqueId()
+    except Exception:
+        return a.GetName() == b.GetName() and a.GetStart() == b.GetStart()
+
+
+def istatistik(th):
+    w, h = int(th.get("width") or 0), int(th.get("height") or 0)
+    ham = base64.b64decode(th.get("data") or "")
+    if w <= 0 or h <= 0 or len(ham) != w * h * 3:
+        raise ValueError("küçük resim biçimi beklenmedik (%sx%s, %d bayt, biçim %s); ölçülmedi." % (w, h, len(ham), th.get("format")))
+    n = w * h
+    adim = max(1, n // 40000)
+    px = []
+    for i in range(0, n, adim):
+        r_, g_, b_ = ham[3 * i] / 255.0, ham[3 * i + 1] / 255.0, ham[3 * i + 2] / 255.0
+        px.append((0.2126 * r_ + 0.7152 * g_ + 0.0722 * b_, r_, g_, b_))
+    px.sort()
+    m = len(px)
+    yuzde = lambda q: px[min(m - 1, int(q * m))][0]
+    cb = sum((p[3] - p[0]) / 1.8556 for p in px) / m
+    cr = sum((p[1] - p[0]) / 1.5748 for p in px) / m
+    renk = sum(math.hypot((p[3] - p[0]) / 1.8556, (p[1] - p[0]) / 1.5748) for p in px) / m
+    koyu = px[:max(1, m // 5)]
+    acik = px[-max(1, m // 20):]
+    return {
+        "boyut": "%dx%d" % (w, h),
+        "luma": {"p5": round(yuzde(0.05), 3), "p50": round(yuzde(0.5), 3), "p97": round(yuzde(0.97), 3)},
+        "rgb": [round(sum(p[k] for p in px) / m, 3) for k in (1, 2, 3)],
+        "aci": round(math.degrees(math.atan2(cr, cb)) % 360, 1),
+        "renklilik": round(renk, 3),
+        "golge_teal": round(sum((p[2] + p[3]) / 2 - p[1] for p in koyu) / len(koyu), 3),
+        "isik_sicak": round(sum(p[1] - p[3] for p in acik) / len(acik), 3),
+        "siyah": round(sum(1 for p in px if p[0] < 0.02) / m, 3),
+        "beyaz": round(sum(1 for p in px if p[0] > 0.98) / m, 3),
+    }
+
+
+def olc_yap(r, tl, item, nokta):
+    # Yalnız okur: Renk sayfasını açar, oynatma başlığını klibe götürür, küçük resmi ölçer.
+    fps, df = zaman_ayari(tl)
+    bas, sure = int(item.GetStart()), int(item.GetDuration())
+    tc = tc_yaz(bas + min(max(int(sure * float(nokta)), 0), max(sure - 1, 0)), fps, df)
+    try:
+        r.OpenPage("color")
+    except Exception:
+        pass
+    if not tl.SetCurrentTimecode(tc):
+        raise ValueError("%s zaman koduna gidilemedi; ölçülmedi." % tc)
+    cur = tl.GetCurrentVideoItem()
+    if not cur or not ayni_klip(cur, item):
+        raise ValueError("%s konumunda bu klip üstte değil (üst katmanda başka klip olabilir); ölçülmedi." % tc)
+    th = tl.GetCurrentClipThumbnailImage()
+    if not th or not th.get("data"):
+        raise ValueError("Resolve küçük resim vermedi (Renk sayfası açık olmalı); ölçülmedi.")
+    sonuc = istatistik(th)
+    sonuc["tc"] = tc
     return sonuc
 
 
@@ -6701,16 +6818,28 @@ def uygula(r, girdi):
         if not isinstance(adim, dict) or adim.get("islem") not in IZINLI:
             return {"tamam": False, "baglandi": True, "hata": "%d. adımda izin verilmeyen işlem; hiçbir şey yazılmadı." % sira, "adimlar": []}
     if not any(a.get("islem") != "kopya" for a in adimlar):
-        return {"tamam": False, "baglandi": True, "hata": "Planda yazılacak adım yok.", "adimlar": []}
+        return {"tamam": False, "baglandi": True, "hata": "Planda yapılacak adım yok.", "adimlar": []}
+    yazar = any(a.get("islem") in YAZAN for a in adimlar)
     proje = r.GetProjectManager().GetCurrentProject()
     tl = proje.GetCurrentTimeline() if proje else None
     if not tl:
         return {"tamam": False, "baglandi": False, "hata": "Resolve'da açık proje ya da timeline yok.", "adimlar": []}
     serbest_ad = girdi.get("serbest_ad") or ""
     serbest = bool(serbest_ad) and kucult(proje.GetName() or "") == kucult(serbest_ad)
-    rapor = {"tamam": True, "baglandi": True, "serbest": serbest, "proje": proje.GetName(), "kopya": None, "adimlar": []}
+    rapor = {"tamam": True, "baglandi": True, "serbest": serbest, "proje": proje.GetName(), "kaynak": temiz(tl.GetName()), "kopya": None, "adimlar": []}
+    kumeler = ad_kumeleri(klipler(tl))
+    belirsiz = []
+    for sira, adim in enumerate(adimlar, 1):
+        k = adim.get("klip")
+        if adim.get("islem") != "kopya" and isinstance(k, str) and k != "hepsi":
+            es = sec(kumeler, k)
+            if len(es) > 1:
+                belirsiz.append("%d. adım: '%s' %d klibe denk geliyor (sıra %s)" % (sira, temiz(k), len(es), ", ".join(str(i + 1) for i in es[:8])))
+    if belirsiz:
+        rapor.update(tamam=False, adimlar=[], hata="Klip adı belirsiz; hiçbir şey yazılmadı: " + "; ".join(belirsiz) + ". Sıra numarasıyla yaz.")
+        return rapor
     kopya = adimlar[0] if adimlar[0].get("islem") == "kopya" else None
-    if kopya is None and not serbest:
+    if kopya is None and not serbest and yazar:
         kopya = {"islem": "kopya", "ad": ""}
     if kopya is not None:
         ad = temiz_ad(kopya.get("ad") or (str(tl.GetName()) + "_DIALAB")) + "_" + time.strftime("%H%M%S")
@@ -6722,7 +6851,9 @@ def uygula(r, girdi):
         tl = yeni
         rapor["kopya"] = ad
     items = klipler(tl)
+    fps, df = zaman_ayari(tl)
     kok = lut_koku(girdi)
+    ilk_degisen = None
     if any(a.get("islem") in ("lut", "sablon") for a in adimlar):
         try:
             proje.RefreshLUTList()
@@ -6732,11 +6863,14 @@ def uygula(r, girdi):
         islem = adim["islem"]
         if islem == "kopya":
             continue
-        sonuc = {"adim": sira, "islem": islem, "tamam": 0, "hata": []}
+        sonuc = {"adim": sira, "islem": islem, "tamam": 0, "hata": [], "detay": [], "olc": []}
         rapor["adimlar"].append(sonuc)
-        hedefler = sec(items, adim.get("klip"))
+        hedefler = sec(kumeler, adim.get("klip"))
         if not hedefler:
             sonuc["hata"].append("Klip bulunamadı: %s" % adim.get("klip"))
+            continue
+        if islem == "olc" and len(hedefler) != 1:
+            sonuc["hata"].append("Ölçüm tek klip ister: %s" % adim.get("klip"))
             continue
         yol = None
         if islem in ("lut", "sablon"):
@@ -6744,33 +6878,107 @@ def uygula(r, girdi):
             if yol is None:
                 sonuc["hata"].append("Dosya yok ya da LUT klasörünün dışında: %s" % adim.get("dosya"))
                 continue
-        for item in hedefler:
+        for i in hedefler:
+            item = items[i]
             ad = klip_adi(item)
+            etiket = "sıra %d %s" % (i + 1, ad)
             try:
+                if islem == "olc":
+                    o = olc_yap(r, tl, item, adim.get("nokta", 0.5))
+                    o.update(sira=i + 1, ad=ad)
+                    sonuc["olc"].append(o)
+                    sonuc["tamam"] += 1
+                    continue
                 g = item.GetNodeGraph(1)
                 if islem in ("cdl", "lut", "node") and not 1 <= int(adim["node"]) <= int(g.GetNumNodes()):
-                    sonuc["hata"].append("%s: %s. node yok (klipte %s node var)" % (ad, adim["node"], g.GetNumNodes()))
+                    sonuc["hata"].append("%s: %s. node yok (klipte %s node var)" % (etiket, adim["node"], g.GetNumNodes()))
                     continue
+                node_ad = ""
+                if islem in ("cdl", "lut", "node"):
+                    node_ad = "node %d (%s)" % (adim["node"], temiz(g.GetNodeLabel(adim["node"]) or "etiketsiz"))
+                onceki = None
+                if islem == "node":
+                    try:
+                        onceki = bool(g.GetNodeEnabled(adim["node"]))
+                    except Exception:
+                        onceki = None
+                elif islem == "lut":
+                    try:
+                        onceki = str(g.GetLUT(adim["node"]) or "")
+                        if onceki.startswith(kok + os.sep):
+                            onceki = os.path.relpath(onceki, kok)
+                    except Exception:
+                        onceki = None
                 if islem == "cdl":
                     f = lambda v: " ".join("%.5f" % x for x in v)
                     ok = item.SetCDL({"NodeIndex": str(adim["node"]), "Slope": f(adim["slope"]), "Offset": f(adim["offset"]),
                                       "Power": f(adim["power"]), "Saturation": "%.5f" % adim["doygunluk"]})
+                    ne = "%s CDL yazıldı (önceki değer okunamaz)" % node_ad
                 elif islem == "lut":
                     ok = g.SetLUT(adim["node"], yol)
+                    ne = "%s LUT: %s → %s" % (node_ad, ("(boştu)" if onceki == "" else onceki) if onceki is not None else "(önceki okunamadı)", adim["dosya"])
+                    if ok:
+                        try:
+                            geri = str(g.GetLUT(adim["node"]) or "")
+                        except Exception:
+                            geri = None
+                        if geri is None:
+                            ne += " [geri okunamadı]"
+                        elif os.path.basename(geri) == os.path.basename(adim["dosya"]):
+                            ne += " [Resolve'dan geri okundu: aynı LUT]"
+                        else:
+                            ok = False
+                            sonuc["hata"].append("%s: LUT yazıldı denildi ama geri okuma farklı (%s)" % (etiket, geri or "boş"))
                 elif islem == "node":
                     ok = g.SetNodeEnabled(adim["node"], bool(adim["acik"]))
+                    yeni = "açıldı" if adim["acik"] else "kapandı"
+                    ne = "%s %s" % (node_ad, ("%s → %s" % ("açıktı" if onceki else "kapalıydı", yeni)) if onceki is not None else yeni + " (önceki durum okunamadı)")
+                    if ok:
+                        try:
+                            geri = bool(g.GetNodeEnabled(adim["node"]))
+                        except Exception:
+                            geri = None
+                        if geri is None:
+                            ne += " [geri okunamadı]"
+                        elif geri == bool(adim["acik"]):
+                            ne += " [Resolve'dan geri okundu: doğru]"
+                        else:
+                            ok = False
+                            sonuc["hata"].append("%s: node durumu yazıldı denildi ama geri okuma farklı" % etiket)
                 elif islem == "sablon":
                     if adim.get("gruptan_cikar") and item.GetColorGroup():
                         item.RemoveFromColorGroup()
                     ok = g.ApplyGradeFromDRX(yol, 0)
+                    ne = "şablon uygulandı: %s" % adim["dosya"]
                 else:
                     ok = g.ResetAllGrades()
+                    ne = "gradeler sıfırlandı"
                 if ok:
                     sonuc["tamam"] += 1
+                    if ilk_degisen is None:
+                        ilk_degisen = i
+                    if len(sonuc["detay"]) < DETAY_MAX:
+                        sonuc["detay"].append("%s (başl. %s): %s" % (etiket, klip_tc(item, fps, df), ne))
+                    else:
+                        sonuc["detay_fazla"] = sonuc.get("detay_fazla", 0) + 1
                 else:
-                    sonuc["hata"].append("%s: Resolve kabul etmedi" % ad)
+                    sonuc["hata"].append("%s: Resolve kabul etmedi" % etiket)
             except Exception as exc:
-                sonuc["hata"].append("%s: %s" % (ad, exc))
+                sonuc["hata"].append("%s: %s" % (etiket, exc))
+    if serbest and ilk_degisen is not None:  # serbest projede kullanıcı değişikliği ekranda görsün: Renk sayfası, ilk değişen klip
+        try:
+            item = items[ilk_degisen]
+            kare = int(item.GetStart()) + int(item.GetDuration()) // 2
+            tc = tc_yaz(kare, fps, df)
+            try:
+                proje.SetCurrentTimeline(tl)
+                r.OpenPage("color")
+            except Exception:
+                pass
+            if tl.SetCurrentTimecode(tc):
+                rapor["gosterildi"] = tc
+        except Exception:
+            pass
     if any(s["hata"] for s in rapor["adimlar"]):
         rapor["tamam"] = False
     return rapor
