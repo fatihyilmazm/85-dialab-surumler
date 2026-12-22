@@ -236,17 +236,20 @@ function renderMessages(messages) {
 
 // ---- Çağrı sınırı aşılınca onay ----
 let lastApproval = "";
+let approvalId = ""; // ekranda görünen onayın kimliği: cevap yalnız bu onaya gider (eski sayfa yeni onayı veremez)
 
 function renderApproval(status) {
   const ask = status.phase === "onay" && status.onay ? status.onay : null;
   ui.approvalBox.hidden = !ask;
   if (!ask) {
     lastApproval = "";
+    approvalId = "";
     return;
   }
   const signature = JSON.stringify(ask);
   if (signature === lastApproval) return;
   lastApproval = signature;
+  approvalId = ask.id || "";
   for (const button of [ui.approveAll, ui.approveTrim, ui.approveNo]) button.disabled = false;
   ui.approveNo.textContent = "Vazgeç";
   if (ask.tur === "alt") {
@@ -287,7 +290,7 @@ function renderApproval(status) {
 async function answerApproval(karar) {
   for (const button of [ui.approveAll, ui.approveTrim, ui.approveNo]) button.disabled = true;
   try {
-    await api("/api/onay", { method: "POST", body: JSON.stringify({ karar }) });
+    await api("/api/onay", { method: "POST", body: JSON.stringify({ karar, id: approvalId }) });
   } catch (error) {
     ui.statusText.textContent = error.message;
   }
@@ -335,7 +338,16 @@ function renderStatus(status) {
 // ---- Çağrı sayacı (kredi kontrolü) ----
 let lastEstimate = null;
 let callsSoFar = 0;
+let callsDetail = { hata: 0, yedek: 0 };
 let costTimer = null;
+
+// Gerçek: bu açılışta yapılan çağrılar (hatalı ve yedeğe giden ek denemeler ayrıca yazılır). Tahmin: bu mesajın en çok kaç çağrı yapacağı.
+function realCallsText() {
+  let text = ` · gerçek: bu açılışta ${callsSoFar} çağrı yapıldı`;
+  if (callsDetail.hata) text += ` · ${callsDetail.hata} hatalı`;
+  if (callsDetail.yedek) text += ` · ${callsDetail.yedek} yedeğe gitti`;
+  return text;
+}
 
 function renderProjectCost(label) {
   const project = lastEstimate.proje;
@@ -351,7 +363,7 @@ function renderProjectCost(label) {
     }
   }
   if (lastEstimate.sinir) text += ` · sınırın ${lastEstimate.sinir}: bütün zincir için, aşılacaksa önce sorulur`;
-  text += ` · bu açılışta ${callsSoFar} çağrı yapıldı`;
+  text += realCallsText();
   ui.costLine.textContent = text;
   ui.costLine.classList.toggle("high", false);
   ui.costLine.title = "Moderatör kimin konuşacağını ve hangi alt odaya görev vereceğini seçer. @ad ile birini doğrudan çağırırsan moderatör çalışmaz.";
@@ -361,13 +373,13 @@ function renderCost() {
   if (!lastEstimate) return;
   if (lastEstimate.kapi) {
     ui.costLine.textContent = lastEstimate.motor
-      ? `Moderatör: 1 çağrı · ekiplere iş vermeden önce sorar · bu açılışta ${callsSoFar} çağrı yapıldı`
+      ? `Moderatör: 1 çağrı · ekiplere iş vermeden önce sorar${realCallsText()}`
       : "Bağlı yapay zekâ yok: Moderatör yalnız yol gösterir (ücretsiz).";
     ui.costLine.classList.toggle("high", false);
     ui.costLine.title = "";
     return;
   }
-  const label = ui.input.value.trim() ? "Bu mesaj" : "Normal mesaj";
+  const label = ui.input.value.trim() ? "Bu mesaj (tahmin)" : "Normal mesaj (tahmin)";
   if (lastEstimate.proje) {
     renderProjectCost(label);
     return;
@@ -403,7 +415,7 @@ function renderCost() {
   if (knowledge && lastEstimate.toplam && (knowledge.mod === "kartlar" || knowledge.mod === "cekirdek")) {
     text += knowledge.kartlar.length ? ` · senaryo bilgisi: ${knowledge.kartlar.join(", ")}` : " · senaryo bilgisi: çekirdek ilkeler";
   }
-  text += ` · bu açılışta ${callsSoFar} çağrı yapıldı`;
+  text += realCallsText();
   ui.costLine.textContent = text;
   const high = most >= 5 || Boolean(lastEstimate.sinir_asilir);
   ui.costLine.classList.toggle("high", high);
@@ -416,6 +428,7 @@ async function refreshCost() {
   try {
     lastEstimate = await api("/api/tahmin", { method: "POST", body: JSON.stringify({ message: ui.input.value }) });
     callsSoFar = lastEstimate.oturum;
+    callsDetail = lastEstimate.oturum_ayrinti || callsDetail;
     renderCost();
   } catch {
     /* tahmin gösterilemezse sessizce geç */
@@ -3153,9 +3166,13 @@ async function refreshStatus() {
     renderStatus(data.status);
     renderAvailability(data.availability);
     renderLimit(data.limit);
-    if (typeof data.cagri_sayisi === "number" && data.cagri_sayisi !== callsSoFar) {
-      callsSoFar = data.cagri_sayisi;
-      renderCost();
+    if (typeof data.cagri_sayisi === "number") {
+      const detail = data.cagri_ayrinti || callsDetail;
+      if (data.cagri_sayisi !== callsSoFar || detail.hata !== callsDetail.hata || detail.yedek !== callsDetail.yedek) {
+        callsSoFar = data.cagri_sayisi;
+        callsDetail = detail;
+        renderCost();
+      }
     }
     if (data.aktif && data.aktif.oda !== topicsState.aktif.oda) {
       await loadAll();
@@ -4787,7 +4804,7 @@ function renderGel(data) {
   if (!job) return;
   const running = GEL_CALISAN.includes(job.durum);
   gel.jobTitle.textContent = job.baslik || "İş";
-  gel.jobState.textContent = GEL_DURUM[job.durum] || job.durum;
+  gel.jobState.textContent = data.yayinda ? "Yayınlanıyor…" : GEL_DURUM[job.durum] || job.durum;
   gel.jobSteps.replaceChildren();
   for (const step of (job.adimlar || []).slice(-6)) {
     const li = document.createElement("li");
@@ -4818,8 +4835,8 @@ function renderGel(data) {
     link.textContent = "GitHub'da gör";
     gel.jobLink.append(link);
   }
-  gel.publish.hidden = job.durum !== "hazir";
-  gel.force.hidden = job.durum !== "onay";
+  gel.publish.hidden = job.durum !== "hazir" || Boolean(data.yayinda); // yayın sürerken ikinci tık yok
+  gel.force.hidden = job.durum !== "onay" || Boolean(data.yayinda);
   gel.stop.hidden = !running;
   gel.done.hidden = running;
 }
@@ -4994,6 +5011,7 @@ async function loadAll() {
       }
     }
     callsSoFar = data.cagri_sayisi || 0;
+    callsDetail = data.cagri_ayrinti || { hata: 0, yedek: 0 };
     renderFront(data.kapi);
     renderMeet();
     restoreDraft();
@@ -5989,6 +6007,16 @@ function cardButton(label, onClick, primary = false) {
   return button;
 }
 
+// Kartta zorunlu bir alan eksikse onay kilitlenir; kullanıcı Vazgeç'le kapatıp Moderatör'den işi yeniden ister.
+function lockCard(button, missing) {
+  button.disabled = true;
+  button.title = "Kart eksik: onay kilitli.";
+  const note = document.createElement("p");
+  note.className = "front-lock";
+  note.textContent = `Eksik: ${missing.join(", ")}. Onay kilitli; Vazgeç'e basıp Moderatör'den yeniden iste.`;
+  return note;
+}
+
 function renderFrontCard(card) {
   const box = document.createElement("div");
   box.className = `front-card kart-${card.tur} durum-${card.durum}`;
@@ -5997,14 +6025,14 @@ function renderFrontCard(card) {
   const actions = document.createElement("div");
   actions.className = "approval-actions";
   const waiting = card.durum === "bekliyor";
+  let lockNote = null; // zorunlu alanı eksik kartın açıklaması
   if (card.tur === "gorev" || card.tur === "gelistirme") {
     title.textContent = card.tur === "gorev" ? `İş: ${card.baslik}` : card.baslik;
     text.textContent = card.metin || "";
     if (waiting) {
-      actions.append(
-        cardButton(`Başlat · en çok ${card.cagri || "?"} çağrı`, () => frontCardAction(card, "onayla"), true),
-        cardButton("Vazgeç", () => frontCardAction(card, "vazgec")),
-      );
+      const start = cardButton(`Başlat · en çok ${card.cagri || "?"} çağrı`, () => frontCardAction(card, "onayla"), true);
+      if (card.eksik && card.eksik.length) lockNote = lockCard(start, card.eksik);
+      actions.append(start, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
     } else {
       const state = { calisiyor: "Çalışıyor…", yapildi: "Bitti; sonuç yukarıda.", vazgecildi: "Vazgeçildi.", durdu: "Durduruldu." };
       text.textContent += ` (${state[card.durum] || card.durum})`;
@@ -6013,10 +6041,9 @@ function renderFrontCard(card) {
     title.textContent = `Kadro: ${card.baslik}`;
     text.textContent = card.metin || "";
     if (waiting) {
-      actions.append(
-        cardButton(`Uygula · çağrı ${card.once} → ${card.sonra}`, () => frontCardAction(card, "onayla"), true),
-        cardButton("Vazgeç", () => frontCardAction(card, "vazgec")),
-      );
+      const apply = cardButton(`Uygula · çağrı ${card.once} → ${card.sonra}`, () => frontCardAction(card, "onayla"), true);
+      if (card.eksik && card.eksik.length) lockNote = lockCard(apply, card.eksik);
+      actions.append(apply, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
     }
   } else if (card.tur === "rapor") {
     title.textContent = "Teknik ekibe gönder";
@@ -6047,6 +6074,7 @@ function renderFrontCard(card) {
   }
   box.append(title);
   if (text.textContent) box.append(text);
+  if (lockNote) box.append(lockNote);
   if (actions.childElementCount) box.append(actions);
   return box;
 }
@@ -6199,7 +6227,7 @@ const meet = {
 const meetShown = new Map(); // oda -> görünüm açık mı (toplantı odalarında varsayılan açık)
 // Toplantıdaki adlı kişi sınırı kadro ekranıyla aynıdır (sunucudaki en_cok_ek, varsayılan 15).
 const meetMaxExtra = () => (kadroLimits && kadroLimits.en_cok_ek) || 15;
-const meetUi = { gridSig: "", flash: null, speakerView: false, sound: false, spoken: 0, soundRoom: "", cam: null, camVideo: null, share: null, frameSent: false, frameRan: false, clock: null };
+const meetUi = { gridSig: "", flash: null, speakerView: false, sound: false, spoken: 0, soundRoom: "", cam: null, camVideo: null, share: null, shareGen: 0, frameSent: false, frameRan: false, clock: null };
 let currentMessages = [];
 
 function meetFlash(text) {
@@ -6525,21 +6553,28 @@ async function endMeeting(withReport) {
   }
 }
 
+// Paylaşım durunca bekleyen kare sunucuda silinir. Kare yükleniyorsa (frameSent henüz false) bile silinir:
+// shareGen her duruşta artar, yükleme dönünce nesil değişmişse kare hemen geri alınır.
+async function removePendingFrame() {
+  try {
+    await api("/api/toplanti", { method: "POST", body: JSON.stringify({ islem: "ekran_kaldir" }) });
+  } catch {
+    /* kare zaten gitmiş, oda toplantı değil ya da oda değişmiş */
+  }
+}
+
 async function stopSharing() {
+  const wasSharing = Boolean(meetUi.share);
   if (meetUi.share) {
     for (const track of meetUi.share.getTracks()) track.stop();
   }
+  meetUi.shareGen += 1;
   meetUi.share = null;
   meet.shareVideo.srcObject = null;
   meet.shareBox.hidden = true;
-  if (meetUi.frameSent) {
-    meetUi.frameSent = false;
-    try {
-      await api("/api/toplanti", { method: "POST", body: JSON.stringify({ islem: "ekran_kaldir" }) });
-    } catch {
-      /* kare zaten gitmiş ya da oda değişmiş */
-    }
-  }
+  const pending = wasSharing || meetUi.frameSent;
+  meetUi.frameSent = false;
+  if (pending) await removePendingFrame();
   renderMeet();
 }
 
@@ -6552,6 +6587,7 @@ async function startSharing() {
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
     meetUi.share = stream;
+    meetUi.shareGen += 1;
     meet.shareVideo.srcObject = stream;
     meet.shareBox.hidden = false;
     stream.getVideoTracks()[0].addEventListener("ended", () => stopSharing());
@@ -6571,9 +6607,14 @@ async function showFrameToMeeting() {
   canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.72));
   if (!blob) return;
+  const generation = meetUi.shareGen;
   meet.shareNote.textContent = "Kare gönderiliyor…";
   try {
     await api("/api/toplanti/ekran", { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob });
+    if (generation !== meetUi.shareGen || !meetUi.share) {
+      await removePendingFrame(); // yükleme sürerken paylaşım bırakıldı: kare kimseye gitmez
+      return;
+    }
     meetUi.frameSent = true;
     meet.shareNote.textContent = "Kare hazır: bir sonraki mesajda Claude ve ChatGPT görür (Gemini görüntü almaz). Her konuşmacıya yaklaşık 1.500 token ekler.";
     renderMeet();
@@ -6664,6 +6705,16 @@ meet.reopen.addEventListener("click", async () => {
   }
 });
 meet.share.addEventListener("click", startSharing);
+// Sayfa yenilenir ya da kapanırsa paylaşım zaten biter: bekleyen kare o anda silinir (sonradan bir mesajla gitmesin).
+window.addEventListener("pagehide", () => {
+  if (!meetUi.share && !meetUi.frameSent) return;
+  fetch("/api/toplanti", {
+    method: "POST",
+    keepalive: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ islem: "ekran_kaldir" }),
+  }).catch(() => {});
+});
 meet.shareStop.addEventListener("click", stopSharing);
 meet.shareShow.addEventListener("click", showFrameToMeeting);
 meet.cam.addEventListener("click", toggleCamera);

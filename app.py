@@ -920,6 +920,8 @@ class RunState:
         self.cancel_event = threading.Event()
         self.approval = threading.Event()
         self.approval_answer: str | None = None
+        self.approval_id = ""  # bekleyen onayın kimliği: eski sayfadaki düğme yeni onayı vermesin
+        self.approval_answered = False  # her onay yalnız bir kez cevaplanır (yenile + tıkla ilkini ezmez)
         self.otomatik = False  # zamanlı tur: başında kimse yok, onay beklenmez
         self.internet = False  # zamanlı takip turu: GPT bu işte canlı internet araması yapabilir (başka hiçbir işte değil)
         self.data: dict[str, Any] = {
@@ -974,8 +976,10 @@ class RunState:
             return "kis" if short else "hayir"
         with self.lock:
             self.approval_answer = None
+            self.approval_answered = False
+            self.approval_id = uuid.uuid4().hex[:8]
             self.approval.clear()
-            self.data.update(phase="onay", onay=payload, model=None, notice=notice, updated_at=time.time())
+            self.data.update(phase="onay", onay={**payload, "id": self.approval_id}, model=None, notice=notice, updated_at=time.time())
         while not self.approval.wait(0.2):
             if self.cancel_event.is_set():
                 break
@@ -984,13 +988,23 @@ class RunState:
             self.data.update(onay=None, phase="running", updated_at=time.time())
         return answer
 
-    def answer_approval(self, answer: str) -> bool:
+    def answer_approval(self, answer: str, approval_id: str = "") -> bool:
+        """Bekleyen onayı cevaplar. İlk cevap geçer; ikincisi (çift tık, yenile + tıkla) ve eski kimlikli cevap yok sayılır.
+        Kimlik göndermeyen eski sayfalar da çalışır (yine tek seferlik)."""
         with self.lock:
-            if self.data.get("phase") != "onay":
+            if self.data.get("phase") != "onay" or self.approval_answered:
                 return False
+            if approval_id and approval_id != self.approval_id:
+                return False
+            self.approval_answered = True
             self.approval_answer = answer
         self.approval.set()
         return True
+
+    def was_answered(self, approval_id: str) -> bool:
+        """Bu kimlikli onay zaten cevaplandı mı ve ardından yenisi gelmedi mi (aynı cevabın tekrarı sessizce geçer)."""
+        with self.lock:
+            return bool(approval_id) and approval_id == self.approval_id and self.approval_answered
 
     def add_error(self, message: str) -> None:
         hata_kaydet("akış", message)
@@ -1894,6 +1908,8 @@ def command_availability() -> dict[str, dict[str, Any]]:
 def baglanti_ipucu(model: str, detail: str) -> str:
     """Hata metnine göre kısa bir yol gösterme cümlesi (yoksa boş)."""
     low = detail.lower()
+    if konular.baglanti_kesik_mi(detail):
+        return " İnternet bağlantına bak; bağlantı gelince mesajı yeniden gönder."
     if any(word in low for word in ("auth", "login", "log in", "sign in", "signed in", "credential")):
         return " Giriş yapılmamış görünüyor: Ayarlar › Yapay zekâ bağlantıları'ndan Bağla'ya bas."
     if model == "gemini" and any(word in low for word in ("quota", "429", "exhausted", "rate limit")):
@@ -2055,7 +2071,8 @@ def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResu
             if result.kind == "noimage":  # bu araç görüntü almıyor: metinle devam, kullanıcıya söylenir
                 result = _call_model_in(model, prompt, scratch, command)
                 result.note = f"{DISPLAY_NAMES[model]} görüntü almıyor; paylaşılan ekranı görmeden yanıtladı."
-            elif not result.ok and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set():
+            elif not result.ok and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set() \
+                    and not konular.baglanti_kesik_mi(result.error):
                 with CALL_LOCK:
                     CALLS["toplam"] += 1  # görüntüsüz ikinci deneme de bir çağrıdır
                 result = _call_model_in(model, prompt, scratch, command)
@@ -2064,7 +2081,8 @@ def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResu
         else:
             result = _call_model_in(model, prompt, scratch, command)
         result.model = model_name if flagged else ""
-        if flagged and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set():
+        if flagged and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set() \
+                and not konular.baglanti_kesik_mi(result.error):  # bağlantı yokken model adı değiştirmek işe yaramaz
             with CALL_LOCK:
                 CALLS["toplam"] += 1  # ikinci deneme de bir çağrıdır
             retry = _call_model_in(model, prompt, scratch, command_for(model))
@@ -2329,6 +2347,9 @@ def call_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
     notes: list[str] = []
     while True:
         tried.append(current)
+        if len(tried) > 1:  # limit yüzünden yedeğe giden ek deneme: sayaçta ayrıca görünür
+            with CALL_LOCK:
+                CALLS["yedek"] = CALLS.get("yedek", 0) + 1
         result = _call_model_once(current, prompt, name)
         if result.ok and konular.limit_cevabi_mi(result.text):  # claude -p limit mesajını yanıt gibi yazabilir
             result = ModelResult(ok=False, kind="exit", error=result.text.strip())
@@ -2343,6 +2364,9 @@ def call_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
         if fresh:  # aynı limit için not bir kez gösterilir; sınama başarısızsa yenisi eklenmez
             notes.append(f"{DISPLAY_NAMES[current]} limiti doldu, {DISPLAY_NAMES[substitute]} yerine geçti.")
         current, name = substitute, ""
+    if not result.ok and result.kind != "cancel":  # sonuçta yanıt alınamadı: "gerçek çağrı"dan ayrı sayılır
+        with CALL_LOCK:
+            CALLS["hata"] = CALLS.get("hata", 0) + 1
     note = " ".join(notes)
     if current != model:
         result.yapan = current
@@ -2363,6 +2387,13 @@ CALLS = {"toplam": 0}  # bu açılıştan beri yapılan model çağrısı sayıs
 def calls_so_far() -> int:
     with CALL_LOCK:
         return CALLS["toplam"]
+
+
+def call_stats() -> dict[str, int]:
+    """Bu açılıştaki çağrılar: toplam (sayaç), yanıt alınamayanlar (hata) ve yedeğe giden ek denemeler (yedek).
+    Tahmin (en çok N çağrı) ayrıdır; bu sayılar yapılanı söyler."""
+    with CALL_LOCK:
+        return {"toplam": CALLS["toplam"], "hata": CALLS.get("hata", 0), "yedek": CALLS.get("yedek", 0)}
 
 
 # Kullanım kaydı yalnız uygulama gerçekten çalışırken tutulur: main() yolu verir. Böylece
@@ -3329,6 +3360,7 @@ def estimate_calls(
         "calisma": resolve_mode(config, message, info),
         "calisma_oto": config.get("calisma") == "otomatik",
         "oturum": calls_so_far(),
+        "oturum_ayrinti": call_stats(),
         "kartlar": [
             c["ad"] for c in konular.cards_select(cards or [], message + "\n" + history_tail)
         ],
@@ -4715,7 +4747,12 @@ def gelistirici_kontrol() -> list[dict[str, str]]:
 
 
 def gelistirici_durum() -> dict[str, Any]:
-    return {"ayar": gelistirici_ayar(), "is": gelistirici_is_oku(), "calisiyor": bool(GEL["calisiyor"])}
+    return {
+        "ayar": gelistirici_ayar(),
+        "is": gelistirici_is_oku(),
+        "calisiyor": bool(GEL["calisiyor"] or GEL.get("yayin")),
+        "yayinda": bool(GEL.get("yayin")),
+    }
 
 
 def gelistirici_baslat(oneri: Any, seviye: Any = "") -> dict[str, Any]:
@@ -4728,7 +4765,7 @@ def gelistirici_baslat(oneri: Any, seviye: Any = "") -> dict[str, Any]:
     if seviye not in konular.SEVIYE_IDS:
         raise ValueError("Model seviyesi geçersiz.")
     with GEL["lock"]:
-        if GEL["calisiyor"]:
+        if GEL["calisiyor"] or GEL.get("yayin"):
             raise ValueError("Geliştirici şu an başka bir işte.")
         level = seviye or konular.gelistirici_boyut(text)
         first = next((line.strip(" #*") for line in text.splitlines() if line.strip()), "Öneri")
@@ -4885,16 +4922,29 @@ def _gel_is_yap(job: dict[str, Any]) -> None:
 
 
 def gelistirici_yayinla(zorla: bool = False) -> dict[str, Any]:
-    """Hazır (ya da kullanıcı 'yine de' derse onay bekleyen) işi dala işler, PR açar ve birleştirir."""
+    """Hazır (ya da kullanıcı 'yine de' derse onay bekleyen) işi dala işler, PR açar ve birleştirir.
+    Tek seferliktir: yayın sürerken gelen ikinci istek (çift tık, yenile + tıkla) hiçbir şey yapmaz, yalnız durumu görür;
+    yoksa iki PR açılır, iki kez birleştirilir ve sürümler deposuna iki kez yazılırdı."""
     with GEL["lock"]:
         job = GEL["is"] or gelistirici_is_oku()
         if not job:
             raise ValueError("Yayınlanacak iş yok.")
+        if GEL.get("yayin"):
+            return job
         if job["durum"] == "onay" and not zorla:
             raise ValueError("Bu işte kullanıcıya sorulacak şeyler var; 'Yine de yayınla' ile onaylayabilirsin.")
         if job["durum"] not in ("hazir", "onay"):
             raise ValueError("İş yayına hazır değil.")
         GEL["is"] = job
+        GEL["yayin"] = True
+    try:
+        return _gel_yayin_yap(job)
+    finally:
+        with GEL["lock"]:
+            GEL["yayin"] = False
+
+
+def _gel_yayin_yap(job: dict[str, Any]) -> dict[str, Any]:
     depo = gelistirici_dir() / "depo"
     uzak = GELISTIRICI_UZAK != GELISTIRICI_UZAK_VARSAYILAN  # deneme ortamı: gerçek GitHub'a gidilmez
     if not uzak:
@@ -5023,7 +5073,7 @@ def gelistirici_iptal() -> None:
 def gelistirici_vazgec() -> None:
     """Bitmiş ya da bekleyen işi kapatır; kopya bir sonraki işte temizlenir."""
     with GEL["lock"]:
-        if GEL["calisiyor"]:
+        if GEL["calisiyor"] or GEL.get("yayin"):
             raise ValueError("İş sürüyor; önce durdur.")
         GEL["is"] = None
         try:
@@ -5884,6 +5934,38 @@ def add_front_card(kind: str, title: str, **fields: Any) -> dict[str, Any]:
     return card
 
 
+# Onay isteyen kartların olmazsa olmaz alanları: biri silinmiş ya da bozulmuşsa onay kilitlenir (iş başlamaz).
+KAPI_KART_ZORUNLU = {
+    "gorev": ("konu", "oda", "metin"),
+    "gelistirme": ("konu", "oda", "metin"),
+    "kadro": ("konu", "oda", "degisiklik"),
+}
+
+
+def front_card_eksik(card: dict[str, Any]) -> list[str]:
+    """Kartta eksik ya da boş olan zorunlu alanlar (boş liste = onaylanabilir)."""
+    missing = []
+    for field in KAPI_KART_ZORUNLU.get(card.get("tur"), ()):
+        value = card.get(field)
+        good = bool(value) if field == "degisiklik" and isinstance(value, dict) else isinstance(value, str) and bool(value.strip())
+        if not good:
+            missing.append(field)
+    return missing
+
+
+def claim_front_card(card_id: Any, status: str = "calisiyor") -> dict[str, Any] | None:
+    """Bekleyen kartı tek adımda `status` yapar ve kartı verir; bekleyen değilse (zaten sahiplenilmiş, bitmiş ya da yok) None.
+    Çift tık ve yenile + tıkla ikinci bir iş açamasın diye iş başlamadan önce, kilit altında yapılır."""
+    with file_lock:
+        cards = front_cards()
+        card = next((c for c in cards if c.get("id") == card_id), None)
+        if card is None or card.get("durum") != "bekliyor":
+            return None
+        card["durum"] = status
+        _save_front_cards(cards)
+        return dict(card)
+
+
 def set_front_card(card_id: Any, status: str) -> dict[str, Any] | None:
     with file_lock:
         cards = front_cards()
@@ -6261,7 +6343,7 @@ def front_kadro_uygula(card: dict[str, Any]) -> str:
             raise ValueError("Odası artık yok (arşivlenmiş olabilir).")
         line = front_change_room(card["konu"], card["oda"], card["degisiklik"], approved=True)
         set_front_card(card["id"], "yapildi")
-    except (ValueError, RuntimeError, OSError, konular.TopicError) as exc:
+    except Exception as exc:  # bozuk kart sunucuyu düşürmesin; kart kapanır, sebebi sohbete yazılır
         line = f"• Yapamadım: {temiz_hata(exc)}"
         set_front_card(card["id"], "yapildi")
     front_post(line)
@@ -6378,9 +6460,9 @@ def run_front(user_message: str, appended: bool = False) -> None:
 
 def run_front_task(job_id: str, card: dict[str, Any]) -> None:
     """Onaylanan kart: işi hedef odanın ekibine verir; sonuç moderatör sohbetine tek ses olarak döner."""
-    target = room_ctx(card["konu"], card["oda"])
     base = calls_so_far()
     try:
+        target = room_ctx(card["konu"], card["oda"])
         set_front_card(card["id"], "calisiyor")
         config = room_config_for(target)
         engine = config["yonetici"]["motor"] if config["yonetici"]["motor"] in DISPLAY_NAMES else "claude"
@@ -6460,11 +6542,14 @@ def front_watch(errors: list[str], where: dict[str, Any] | None = None) -> None:
 
 
 def front_payload() -> dict[str, Any]:
-    cards = front_cards()
+    cards = [
+        {**c, "eksik": front_card_eksik(c)} if c.get("durum") == "bekliyor" and c.get("tur") in KAPI_KART_ZORUNLU else c
+        for c in front_cards()[-12:]
+    ]
     return {
         "konu": FRONT["konu"],
         "oda": FRONT["oda"],
-        "kartlar": cards[-12:],
+        "kartlar": cards,
         "paketler": konular.paketler(),
         "toplantilar": konular.toplanti_turleri(),
         "son_konu": SON_IS_KONU["konu"],
@@ -7538,6 +7623,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         "user_name": USER_NAME,
                         "guncelleme": update_payload(),
                         "cagri_sayisi": calls_so_far(),
+                        "cagri_ayrinti": call_stats(),
                         "kadro": kadro_payload(),
                         "yol": yol_payload(),
                         "proje": project_payload(),
@@ -7579,6 +7665,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     "availability": command_availability(),
                     "aktif": dict(ACTIVE),
                     "cagri_sayisi": calls_so_far(),
+                    "cagri_ayrinti": call_stats(),
                     "surum": APP_VERSION,
                     "yeni_surum": waiting_version(),
                     "limit": limit_payload(),
@@ -7849,11 +7936,22 @@ class AppHandler(BaseHTTPRequestHandler):
             set_front_card(card["id"], "vazgecildi" if action == "vazgec" else "yapildi")
             self.send_json(front_payload())
             return
+        missing = front_card_eksik(card) if card.get("durum") == "bekliyor" else []
+        if missing:  # eksik görev: onay kilitli, hiçbir şey başlamaz (kart Vazgeç ile kapatılır)
+            self.send_json(
+                {"error": f"Kart eksik ({', '.join(missing)}); onay kilitli. Vazgeç'e basıp Moderatör'den işi yeniden iste."},
+                HTTPStatus.BAD_REQUEST,
+            )
+            return
         if card["tur"] == "kadro" and card.get("durum") == "bekliyor":  # çağrı çıkmaz: yalnız ayar yazılır
             if run_state.snapshot()["running"]:
                 self.send_json({"error": "Bir iş sürüyor; bitince onayla."}, HTTPStatus.CONFLICT)
                 return
-            line = front_kadro_uygula(card)
+            claimed = claim_front_card(card["id"], "uygulaniyor")  # çift tık ayarı iki kez yazmasın
+            if claimed is None:
+                self.send_json({"error": "Bu kart onay beklemiyor."}, HTTPStatus.BAD_REQUEST)
+                return
+            line = front_kadro_uygula(claimed)
             self.send_json({**front_payload(), "not": line})
             return
         if card["tur"] not in ("gorev", "gelistirme") or card.get("durum") != "bekliyor":
@@ -7863,12 +7961,17 @@ class AppHandler(BaseHTTPRequestHandler):
             set_front_card(card["id"], "vazgecildi")
             self.send_json({"error": "Odası artık yok (arşivlenmiş olabilir)."}, HTTPStatus.CONFLICT)
             return
+        claimed = claim_front_card(card["id"])  # iş parçacığı başlamadan kart "çalışıyor" olur: ikinci tık yeni iş açamaz
+        if claimed is None:
+            self.send_json({"error": "Bu kart onay beklemiyor."}, HTTPStatus.BAD_REQUEST)
+            return
         job_id = uuid.uuid4().hex
         if not run_state.begin(job_id):
+            set_front_card(card["id"], "bekliyor")  # başka iş sürüyor: kart sonra onaylanabilsin
             self.send_json({"error": "Bir iş sürüyor; bitince başlat."}, HTTPStatus.CONFLICT)
             return
         mark_activity()
-        threading.Thread(target=run_front_task, args=(job_id, card), daemon=True, name=f"kapi-{job_id[:8]}").start()
+        threading.Thread(target=run_front_task, args=(job_id, claimed), daemon=True, name=f"kapi-{job_id[:8]}").start()
         self.send_json({**front_payload(), "job_id": job_id}, HTTPStatus.ACCEPTED)
 
     def handle_meeting(self, body: Any) -> None:
@@ -7879,9 +7982,8 @@ class AppHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
-        if operation == "ekran_kaldir":
-            if konular.ekran_bekleyen(KONULAR_DIR, topic, room):
-                konular.ekran_gonderildi(KONULAR_DIR, topic, room)
+        if operation == "ekran_kaldir":  # paylaşım durdu: bekleyen kare gönderilmez, dosyası da silinir
+            konular.ekran_sil(KONULAR_DIR, topic, room)
             self.send_json({"ok": True})
             return
         if operation not in ("bitir", "ac"):
@@ -8135,10 +8237,15 @@ class AppHandler(BaseHTTPRequestHandler):
             if answer not in ("evet", "kis", "hayir"):
                 self.send_json({"error": "Geçersiz karar."}, HTTPStatus.BAD_REQUEST)
                 return
-            if not run_state.answer_approval(answer):
-                self.send_json({"error": "Onay bekleyen bir iş yok."}, HTTPStatus.CONFLICT)
-                return
-            self.send_json({"tamam": True})
+            approval_id = body.get("id") if isinstance(body, dict) else ""
+            if not isinstance(approval_id, str) or len(approval_id) > 40:
+                approval_id = ""
+            if run_state.answer_approval(answer, approval_id):
+                self.send_json({"tamam": True})
+            elif run_state.was_answered(approval_id):  # yenile + tıkla: aynı onay zaten cevaplandı, ikinci tık sessizce geçer
+                self.send_json({"tamam": True, "tekrar": True})
+            else:
+                self.send_json({"error": "Onay bekleyen bir iş yok ya da bu onay eskimiş."}, HTTPStatus.CONFLICT)
             return
 
         if path == "/api/hesap":

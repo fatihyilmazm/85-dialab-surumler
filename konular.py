@@ -2735,6 +2735,36 @@ def limit_cevabi_mi(text: str) -> bool:
     return 0 < len(body) <= LIMIT_CEVAP_EN_COK and body.count("\n") <= 3 and limit_mi(body)
 
 
+# Bağlantı kesilince araçlar aynı biçimde yazmaz; bilinen kalıplar. Yalnız ARAÇ HATASINA bakılır (yanıt metnine değil).
+# Amaç: ağ yokken model adı değiştirip boşuna ikinci kez denememek (hepsi aynı yerde takılır, çağrı sayacı şişer).
+BAGLANTI_KALIPLARI = re.compile(
+    "|".join(
+        (
+            r"unable to connect",
+            r"connection[ _-]?(?:refused|reset|closed|aborted|error|failed|timed out)",
+            r"\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout|enetunreach|ehostunreach)\b",
+            r"getaddrinfo",
+            r"network (?:is )?(?:unreachable|error|down)",
+            r"(?:could not|couldn't|cannot|can't|failed to) resolve",
+            r"name or service not known",
+            r"temporary failure in name resolution",
+            r"fetch failed",
+            r"error sending request",
+            r"stream disconnected",
+            r"socket hang up",
+            r"no (?:internet|network) connection",
+            r"internet connection (?:appears|seems|is) (?:to be )?(?:offline|down|lost)",
+        )
+    ),
+    re.IGNORECASE,
+)
+
+
+def baglanti_kesik_mi(text: str) -> bool:
+    """Araç hata metni "bağlantı yok / sunucuya ulaşılamadı" mı? (model adı ya da giriş sorunu değil)."""
+    return bool(text) and BAGLANTI_KALIPLARI.search(text) is not None
+
+
 _AYLAR = {m: i for i, m in enumerate(
     ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
 _SURE_BIRIM = {"d": 86400, "h": 3600, "m": 60, "s": 1}
@@ -5595,6 +5625,7 @@ def kapi_coz(text: str) -> dict:
 TOPLANTI_RAPOR_GECMIS = 14000  # rapor çağrısına giden toplantı metninin en çok uzunluğu
 EKRAN_DOSYA = "ekran.jpg"
 EKRAN_MAX = 3 * 1024 * 1024  # paylaşılan ekran karesi en çok 3 MB
+EKRAN_OMUR = 10 * 60  # kare bu kadar süre içinde bir mesajla gitmediyse eskir: bir daha gönderilmez, dosyası silinir
 
 
 def toplanti_kurali(toplanti: dict | None) -> str:
@@ -5697,7 +5728,7 @@ def ekran_kaydet(root: Path, topic_id: str, room_id: str, data: bytes) -> None:
 
 
 def ekran_bekleyen(root: Path, topic_id: str | None, room_id: str | None) -> Path | None:
-    """Bu odada konuşmacılara gidecek ekran karesi (yoksa None)."""
+    """Bu odada konuşmacılara gidecek ekran karesi (yoksa None). Eskiyen kare (EKRAN_OMUR) gitmez ve silinir."""
     if not topic_id or not room_id:
         return None
     try:
@@ -5706,16 +5737,33 @@ def ekran_bekleyen(root: Path, topic_id: str | None, room_id: str | None) -> Pat
         return None
     meta = _read_json(folder / "oda.json").get("ekran")
     path = folder / EKRAN_DOSYA
-    return path if isinstance(meta, dict) and meta.get("bekliyor") and path.is_file() else None
+    if not (isinstance(meta, dict) and meta.get("bekliyor") and path.is_file()):
+        return None
+    stamp = meta.get("z")
+    if not isinstance(stamp, (int, float)) or isinstance(stamp, bool) or time.time() - stamp > EKRAN_OMUR:
+        ekran_sil(root, topic_id, room_id)  # kullanıcı paylaşımı çoktan bırakmış olabilir: eski kare sızmasın
+        return None
+    return path
+
+
+def ekran_sil(root: Path, topic_id: str, room_id: str) -> None:
+    """Paylaşılan ekran karesini diskten siler ve bekleyen işaretini kaldırır (kare yoksa sessizce geçer).
+    Paylaşım durunca, kare gidince ve eskiyince çağrılır: kullanıcının ekranı odanın klasöründe kalmaz."""
+    folder = room_dir(root, topic_id, room_id)
+    for name in (EKRAN_DOSYA, EKRAN_DOSYA + ".tmp"):
+        try:
+            (folder / name).unlink()
+        except OSError:
+            pass
+    meta = _read_json(folder / "oda.json")
+    if "ekran" in meta:
+        meta.pop("ekran")
+        _write_json(folder / "oda.json", meta)
 
 
 def ekran_gonderildi(root: Path, topic_id: str, room_id: str) -> None:
-    """Kare bir tur boyunca konuşmacılara gitti; bir daha gitmez (dosya bir sonraki paylaşıma kadar durur)."""
-    folder = room_dir(root, topic_id, room_id)
-    meta = _read_json(folder / "oda.json")
-    if isinstance(meta.get("ekran"), dict) and meta["ekran"].get("bekliyor"):
-        meta["ekran"] = {**meta["ekran"], "bekliyor": False}
-        _write_json(folder / "oda.json", meta)
+    """Kare bir tur boyunca konuşmacılara gitti; bir daha gitmez ve kopyası da kalmaz."""
+    ekran_sil(root, topic_id, room_id)
 
 
 # ---- zamanlı tur: bir konunun ana odasına belirli saatte kendiliğinden mesaj gider -----------------------
