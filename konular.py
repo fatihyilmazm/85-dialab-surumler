@@ -19,14 +19,18 @@ notlar ve belge konuya aittir, odalar arasında ortaktır. Yalnızca standart k�
 from __future__ import annotations
 
 import datetime
+import io
 import json
 import os
 import re
 import shutil
 import time
+import struct
 import unicodedata
 import uuid
 import xml.etree.ElementTree as ET
+import zipfile
+import zlib
 from fractions import Fraction
 from pathlib import Path
 from urllib.parse import quote
@@ -7507,6 +7511,14 @@ ARAC_KURGU_DIL = """ARAÇ: kurgu (kurgu listesi: Premiere Pro, DaVinci Resolve v
 Sınır: yalnız düz kesme ve tek video izi; geçiş, efekt, renk, yazı, hız ve müzik yok, onları kurgucu programda yapar. En çok 200 adım. Plan seviyesinde "dosya" yazma. Premiere'de açıldığını görmediysen 'denenmedi' de."""
 
 
+ARAC_MEDYA_UZANTI = (".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg")  # panel JS'indeki MEDYA_UZANTI ile aynı
+ARAC_PREMIERE_ADIM_MAX = 50
+ARAC_PREMIERE_DIL = """ARAÇ: premiere (şu an AÇIK olan Premiere Pro projesine canlı bağlantı; Dialab eklentisi Premiere'in içinde çalışır). Premiere'i sen açmazsın: DURUM'da projeyi, sıraları, aktif sıranın kliplerini ve işaretleri görürsün. Kullanıcı planı onaylarsa uygulama eklentiye bırakır, eklenti Premiere'de uygular. Var olan sıraya, klibe ya da dosyaya dokunmaz: yalnız işaret ekler ve dosya içe aktarır; hiçbir şey silinmez ya da kaydedilmez (kullanıcı Cmd+Z ile geri alır).
+{"islem":"isaret","sira":"aktif","zaman":12.5,"ad":"kesim","sure":0,"renk":2,"not":"Burada kes"} (zaman saniye; sira "aktif" ya da DURUM'daki bir sıra adı; sure, renk 0-7 ve not isteğe bağlı)
+{"islem":"ice_aktar","dosya":"cekim/a.mp4"} (klasöre göre göreli yol; .mp4 .mov .m4v .mp3 .wav .aif .aiff .m4a .png .jpg .jpeg; Project panelinde "Dialab" klasörüne gelir)
+Sınır: kesme, silme, klip yerleştirme, efekt ve renk yok; sıra kurmak için kurgu aracı (XML) var. En çok 50 adım. Premiere'de olanı kendin görmedin: DURUM'a ve sonuca güven, görmediğini 'denenmedi' de."""
+
+
 def _arac_kurgu_kontrol(adim: dict) -> None:
     if adim["islem"] == "klip" and "son" in adim and adim["son"] <= adim.get("bas", 0):
         raise ValueError("son, bas'tan büyük olmalı.")
@@ -7623,6 +7635,29 @@ ARAC_KATALOG: dict[str, dict] = {
                 "etiket": "İşaret", "degistirir": False, "uretir": True,
                 "alanlar": {"zaman": ("sayi", 0, 86400), "ad": ("metin", 60)},
                 "zorunlu": ("zaman", "ad"),
+            },
+        },
+    },
+    # Premiere eklentisi (0.47.0): açık projeye canlı bağlantı. Dialab ile eklenti arasında yalnız bir klasör vardır (DATA_DIR/premiere), ağ yok.
+    "premiere": {
+        "ad": "Premiere (canlı)",
+        "meslek": "Açık Premiere Pro projesini görür, işaret koyar ve dosya içe aktarır",
+        "uc": "eklenti",
+        "dil": ARAC_PREMIERE_DIL,
+        "adim_max": ARAC_PREMIERE_ADIM_MAX,
+        "ozet_satiri": "Bu plan açık Premiere projesine işaret koyar ve dosya içe aktarır; hiçbir şey silinmez ya da kaydedilmez. Geri almak için Premiere'de Cmd+Z.",
+        "durum_dosya": "Klasördeki medya dosyaları (dosya alanına yazılır): ",
+        "durum_bos": "Klasörde medya dosyası yok; içe aktarma yazma, yalnız işaret koyabilirsin.",
+        "islemler": {
+            "isaret": {
+                "etiket": "İşaret", "degistirir": False, "uretir": False,
+                "alanlar": {"sira": ("metin", 60), "zaman": ("sayi", 0, 86400), "ad": ("metin", 60), "sure": ("sayi", 0, 86400), "renk": ("tam", 0, 7), "not": ("metin", 200)},
+                "zorunlu": ("zaman", "ad"),
+            },
+            "ice_aktar": {
+                "etiket": "İçe aktar", "degistirir": False, "uretir": False,
+                "alanlar": {"dosya": ("yol", ARAC_MEDYA_UZANTI)},
+                "zorunlu": ("dosya",),
             },
         },
     },
@@ -7845,7 +7880,7 @@ def arac_plan_ozet(plan: dict) -> list[str]:
         lines.append(f"Kaynak: {plan['dosya']}. Orijinal dosyaya hiçbir şey yazılmaz.")
     elif "dosya" in katalog:
         lines.append("Kaynak yok: programın varsayılan boş sahnesiyle başlanır.")
-    if katalog["uc"] not in ("api", "dosya"):
+    if katalog["uc"] not in ("api", "dosya", "eklenti"):
         if not degistirir and not uretir:
             lines.append("Bu plan yalnız okur: hiçbir dosya yazılmaz.")
         else:
@@ -7884,6 +7919,8 @@ def arac_durum_metni(arac_id: str, durum: Any) -> str:
         bos = katalog.get("durum_bos", "Klasörde .blend dosyası yok; dosya alanını boş bırakıp varsayılan sahneyle başlayabilirsin.")
         if bos:
             lines.append(bos)
+    for satir in (durum.get("satirlar") or [])[:30]:
+        lines.append(re.sub(r"\s+", " ", str(satir))[:300])
     if durum.get("okunamayan"):
         lines.append("Okunamayan (kullanma): " + ", ".join(str(d) for d in durum["okunamayan"][:10]))
     if durum.get("tavan") is not None:
@@ -8091,6 +8128,69 @@ def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
 # çalıştırır; plan JSON'u yalnız değer taşır (kod değil), bu betik sabit işlemleri uygular. Orijinal dosya hiçbir zaman
 # kaydedilmez: değişiklik `save_as_mainfile(copy=True)` ile çıktı klasörüne yeni kopya olur. Her adımın sonucu
 # "@@DIALAB@@ {json}" satırı olarak yazılır (ilerleme ve sonuç).
+# ---- Premiere eklentisi (0.47.0): paket ---------------------------------------------------------------
+# Eklenti dosyaları static/ altında düz durur (güncelleyici yalnız orayı bilir); .ccx paketi çalışma anında kurulur.
+
+PREMIERE_EKLENTI_ID = "com.dialab.premiere"
+PREMIERE_EKLENTI_SURUM = "0.1.1"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
+PREMIERE_EKLENTI_DOSYALAR = {"index.html": "premiere_panel.html", "index.js": "premiere_panel.js"}
+
+
+def premiere_manifest() -> dict[str, Any]:
+    """UXP manifest v5. Yerel dosya izni tam: köprü klasörü ve planın dosyaları için gerekir, başka bir şey okunmaz."""
+    return {
+        "manifestVersion": 5,
+        "id": PREMIERE_EKLENTI_ID,
+        "name": "Dialab",
+        "version": PREMIERE_EKLENTI_SURUM,
+        "main": "index.html",
+        "host": {"app": "premierepro", "minVersion": "25.6.0"},
+        "entrypoints": [
+            {
+                "type": "panel",
+                "id": "dialabPanel",
+                "label": {"default": "Dialab"},
+                "minimumSize": {"width": 230, "height": 140},
+                "maximumSize": {"width": 800, "height": 900},
+                "preferredDockedSize": {"width": 280, "height": 220},
+                "preferredFloatingSize": {"width": 320, "height": 260},
+            }
+        ],
+        "icons": [{"path": "icons/icon.png", "width": 24, "height": 24, "scale": [1], "theme": ["all"], "species": ["pluginList"]}],
+        "requiredPermissions": {"localFileSystem": "fullAccess"},
+    }
+
+
+def _png_duz(boyut: int, renk: tuple) -> bytes:
+    """Tek renkli kare PNG (simge için; dış kitaplık yok)."""
+    satir = b"\x00" + bytes(renk) * boyut
+    ham = zlib.compress(satir * boyut, 9)
+
+    def parca(ad: bytes, veri: bytes) -> bytes:
+        govde = ad + veri
+        return struct.pack(">I", len(veri)) + govde + struct.pack(">I", zlib.crc32(govde) & 0xFFFFFFFF)
+
+    return b"\x89PNG\r\n\x1a\n" + parca(b"IHDR", struct.pack(">IIBBBBB", boyut, boyut, 8, 2, 0, 0, 0)) + parca(b"IDAT", ham) + parca(b"IEND", b"")
+
+
+def premiere_ccx(static_dir: Path) -> bytes:
+    """Premiere eklentisinin .ccx paketi (zip). Aynı girdiden aynı bayt çıkar."""
+    dosyalar: dict[str, bytes] = {
+        "manifest.json": (json.dumps(premiere_manifest(), ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        "icons/icon.png": _png_duz(24, (38, 132, 255)),
+    }
+    for hedef, kaynak in PREMIERE_EKLENTI_DOSYALAR.items():
+        dosyalar[hedef] = (Path(static_dir) / kaynak).read_bytes()
+    tampon = io.BytesIO()
+    with zipfile.ZipFile(tampon, "w", zipfile.ZIP_DEFLATED) as z:
+        for ad in sorted(dosyalar):
+            bilgi = zipfile.ZipInfo(ad, (2026, 12, 22, 0, 0, 0))
+            bilgi.compress_type = zipfile.ZIP_DEFLATED
+            bilgi.external_attr = 0o644 << 16
+            z.writestr(bilgi, dosyalar[ad])
+    return tampon.getvalue()
+
+
 ARAC_BLENDER_BETIK = r'''
 import json, math, os, sys
 

@@ -126,6 +126,18 @@
     kutu.append(okuSol);
 
     const ek = apiBilgi ? apiSatirlari(kutu, arac, apiBilgi) : {};
+    if (arac.uc === "eklenti") {
+      const paket = dugmeYap("Paketi hazırla");
+      const paketSag = document.createElement("span");
+      paketSag.className = "version-actions";
+      paketSag.append(paket);
+      const paketNot = document.createElement("small");
+      paketNot.className = "as-note";
+      const paketSol = satirYap("Premiere eklentisi", "Premiere'i kapat, hazırlanan .ccx dosyasına çift tıkla, Creative Cloud'da Install'a bas. Sonra Premiere'de Window > UXP Plugins > Dialab panelini aç ve açık bırak.", paketSag);
+      paketSol.firstChild.append(paketNot);
+      kutu.append(paketSol);
+      paket.addEventListener("click", () => paketHazirla(paket, paketNot));
+    }
 
     acik.input.addEventListener("change", () => ayarYaz({ arac: arac.id, acik: acik.input.checked }));
     konu.input.addEventListener("change", () => ayarYaz({ arac: arac.id, bu_konu: konu.input.checked }));
@@ -224,6 +236,8 @@
         if (document.activeElement !== blok.ucret) blok.ucret.value = String(a.ucret ?? 0);
       } else if (blok.arac.uc === "dosya") {
         blok.durum.textContent = "Program gerekmez; Dialab dosyayı kendisi yazar.";
+      } else if (blok.arac.uc === "eklenti") {
+        blok.durum.textContent = "Premiere'in içindeki Dialab eklentisi gerekir (aşağıdan paketi hazırla).";
       } else {
         blok.durum.textContent = guncel.kurulu ? "Program bulundu." : "Program bu bilgisayarda bulunamadı.";
       }
@@ -271,11 +285,26 @@
         not.textContent = `Hazır: bugün ${durum.bugun || 0}/${durum.tavan} istek.`;
       } else if (durum.hazir && arac.uc === "dosya") {
         not.textContent = `Hazır: ${(durum.dosyalar || []).length} video okundu.`;
+      } else if (durum.hazir && arac.uc === "eklenti") {
+        not.textContent = durum.proje ? `Bağlı: açık proje ${durum.proje}.` : "Bağlı: Premiere'de açık proje yok.";
       } else if (durum.hazir) {
         not.textContent = `Hazır: sürüm ${durum.surum || "?"}, ${(durum.dosyalar || []).length} dosya, ${(durum.modeller || []).length} model.`;
       } else {
         not.textContent = durum.hata || "Hazır değil.";
       }
+    } catch (error) {
+      not.textContent = error.message;
+    } finally {
+      dugme.disabled = false;
+    }
+  }
+
+  async function paketHazirla(dugme, not) {
+    dugme.disabled = true;
+    not.textContent = "Hazırlanıyor…";
+    try {
+      const data = await api("/api/arac", { method: "POST", body: JSON.stringify({ islem: "premiere_paket" }) });
+      not.textContent = `Hazır: ${data.paket.yol} (çalışma klasörünün içinde).`;
     } catch (error) {
       not.textContent = error.message;
     } finally {

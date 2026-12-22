@@ -9431,9 +9431,199 @@ def arac_kurgu_calistir(plan: dict[str, Any], a: dict[str, Any], job: dict[str, 
     }
 
 
+# ---- Premiere eklentisi (0.47.0): açık projeye canlı bağlantı ----
+# Dialab ile Premiere'in içindeki eklenti arasında yalnız bir klasör vardır: DATA_DIR/premiere (ağ yok). Eklenti `durum.json` yazar
+# (proje, sıralar, aktif sıranın klipleri, işaretler); onaylanmış plan `gelen/<kimlik>.json` olarak bırakılır, eklenti uygular ve
+# `giden/<kimlik>.json` yazar. Eklenti yalnız işaret ekler ve dosya içe aktarır; plan metni kod olarak çalışmaz.
+PREMIERE_KLASOR = "premiere"
+PREMIERE_TAZE = 20  # eklentinin son yazışı bundan eskiyse "bağlı değil"
+PREMIERE_BEKLE = 90  # bir planın sonucunu en çok bu kadar bekle (sn)
+PREMIERE_DURUM_MAX = 400_000
+PREMIERE_PAKET = "Dialab_Premiere.ccx"
+PREMIERE_BAGLI_DEGIL = (
+    "Premiere eklentisi bağlı değil. Premiere'i aç, Window > UXP Plugins > Dialab panelini aç ve açık bırak. "
+    "Eklenti kurulu değilse Ayarlar, Araçlar bölümünden eklenti paketini hazırla."
+)
+
+
+def premiere_klasor() -> Path:
+    return DATA_DIR / PREMIERE_KLASOR
+
+
+def premiere_hazirla() -> Path:
+    kok = premiere_klasor()
+    for alt in ("", "gelen", "giden"):
+        yol = kok / alt if alt else kok
+        yol.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(yol, 0o700)
+        except OSError:
+            pass
+    return kok
+
+
+def premiere_temiz(deger: Any, uzunluk: int = 60) -> str:
+    """Projeden gelen ad modele gider: denetim karakterleri ve ``` (sahte plan bloğu) atılır."""
+    metin = "".join(c for c in str(deger) if unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cs")).replace("`", "'")
+    return re.sub(r"\s+", " ", metin).strip()[:uzunluk]
+
+
+def premiere_durum_oku() -> dict[str, Any] | None:
+    """Eklentinin yazdığı durum; yoksa, bozuksa ya da eskiyse None."""
+    yol = premiere_klasor() / "durum.json"
+    try:
+        if yol.stat().st_size > PREMIERE_DURUM_MAX:
+            return None
+        raw = json.loads(yol.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("zaman"), (int, float)) or isinstance(raw.get("zaman"), bool):
+        return None
+    if abs(time.time() - raw["zaman"] / 1000.0) > PREMIERE_TAZE:
+        return None
+    return raw
+
+
+def premiere_sn(deger: Any) -> str:
+    return f"{deger:g}" if isinstance(deger, (int, float)) and not isinstance(deger, bool) else "?"
+
+
+def premiere_satirlari(durum: dict[str, Any]) -> list[str]:
+    """Modelin göreceği proje özeti (kısa; adlar temizlenir)."""
+    if not durum.get("proje"):
+        return ["Premiere'de açık proje yok; kullanıcıdan bir proje açmasını iste."]
+    siralar = [s for s in (durum.get("siralar") or []) if isinstance(s, dict)]
+    satirlar = [f"Açık proje: {premiere_temiz(durum.get('proje'))}. Sıra sayısı: {len(siralar)}."]
+    for s in siralar[:10]:
+        ek = []
+        if s.get("aktif"):
+            ek.append("AKTİF")
+        if s.get("sure") is not None:
+            ek.append(f"{premiere_sn(s.get('sure'))} sn")
+        if s.get("video_iz") is not None:
+            ek.append(f"{s.get('video_iz')} video izi, {s.get('ses_iz')} ses izi")
+        satirlar.append(f"Sıra “{premiere_temiz(s.get('ad'))}” ({', '.join(ek)})" if ek else f"Sıra “{premiere_temiz(s.get('ad'))}”")
+        isaretler = [i for i in (s.get("isaretler") or []) if isinstance(i, dict)]
+        if isaretler:
+            satirlar.append("  İşaretler: " + "; ".join(f"{premiere_temiz(i.get('ad'), 40)} @{premiere_sn(i.get('sn'))}" for i in isaretler[:15]) + (f" (+{len(isaretler) - 15})" if len(isaretler) > 15 else ""))
+        klipler = [k for k in (s.get("klipler") or []) if isinstance(k, dict)]
+        if klipler:
+            satirlar.append("  Klipler (video): " + "; ".join(f"V{k.get('iz')} {premiere_temiz(k.get('ad'), 40)} {premiere_sn(k.get('bas'))}-{premiere_sn(k.get('son'))}" for k in klipler[:30]) + (f" (+{len(klipler) - 30})" if len(klipler) > 30 else ""))
+    if len(siralar) > 10:
+        satirlar.append(f"(+{len(siralar) - 10} sıra daha)")
+    return satirlar
+
+
+def arac_premiere_durum(a: dict[str, Any]) -> dict[str, Any]:
+    durum = premiere_durum_oku()
+    if durum is None:
+        return {"hazir": False, "hata": PREMIERE_BAGLI_DEGIL}
+    if durum.get("hata"):
+        return {"hazir": False, "hata": "Premiere eklentisi hata veriyor: " + premiere_temiz(durum["hata"], 200)}
+    klasor = a.get("klasor") or ""
+    dosyalar = arac_tara(Path(klasor), konular.ARAC_MEDYA_UZANTI)[:ARAC_KURGU_LISTE] if klasor and Path(klasor).is_dir() else []
+    return {
+        "hazir": True, "surum": premiere_temiz(durum.get("eklenti", ""), 20), "dosyalar": dosyalar, "satirlar": premiere_satirlari(durum),
+        "baglanti": True, "proje": premiere_temiz(durum.get("proje") or "", 100), "siralar": [premiere_temiz(s.get("ad")) for s in (durum.get("siralar") or []) if isinstance(s, dict)][:40],
+    }
+
+
+def premiere_siralari_denetle(plan: dict[str, Any]) -> None:
+    """Bağlıysa: işaretin sırası projede var mı (onaydan önce, ValueError)."""
+    durum = premiere_durum_oku()
+    if durum is None or not durum.get("proje"):
+        return
+    adlar = {premiere_temiz(s.get("ad")) for s in (durum.get("siralar") or []) if isinstance(s, dict)}
+    for sira, adim in enumerate(plan["adimlar"], 1):
+        if adim["islem"] == "isaret":
+            hedef = adim.get("sira", "aktif")
+            if hedef != "aktif" and premiere_temiz(hedef) not in adlar:
+                raise ValueError(f"{sira}. adım: “{hedef}” adında sıra yok. Var olanlar: {', '.join(sorted(adlar)) or 'yok'}.")
+
+
+def premiere_plani_yaz(plan: dict[str, Any], klasor: str) -> tuple[str, Path]:
+    """Eklentiye bırakılacak planı kurar: yollar burada, klasörün içinde olduğu denetlenerek mutlak yola çevrilir."""
+    kimlik = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    adimlar: list[dict[str, Any]] = []
+    for adim in plan["adimlar"]:
+        if adim["islem"] == "isaret":
+            adimlar.append({**{k: v for k, v in adim.items() if k != "islem"}, "islem": "isaret", "sira": adim.get("sira", "aktif")})
+        else:
+            adimlar.append({"islem": "ice_aktar", "dosyalar": [str(arac_icinde(klasor, adim["dosya"]))]})
+    kok = premiere_hazirla()
+    yol = kok / "gelen" / f"{kimlik}.json"
+    gecici = yol.with_suffix(".json.tmp")
+    gecici.write_text(json.dumps({"surum": 1, "id": kimlik, "adimlar": adimlar}, ensure_ascii=False), encoding="utf-8")
+    os.chmod(gecici, 0o600)
+    gecici.replace(yol)
+    return kimlik, yol
+
+
+def arac_premiere_calistir(plan: dict[str, Any], a: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
+    if premiere_durum_oku() is None:
+        return {"tamam": False, "hata": PREMIERE_BAGLI_DEGIL}
+    try:
+        kimlik, plan_yolu = premiere_plani_yaz(plan, a.get("klasor") or "")
+    except (OSError, ValueError) as exc:
+        return {"tamam": False, "hata": f"Plan eklentiye bırakılamadı: {exc}"}
+    sonuc_yolu = premiere_klasor() / "giden" / f"{kimlik}.json"
+    bitis = time.time() + PREMIERE_BEKLE
+    while time.time() < bitis:
+        if sonuc_yolu.exists():
+            break
+        if job.get("durduruldu"):
+            try:
+                plan_yolu.unlink()
+            except OSError:
+                pass
+            return {"tamam": False, "durduruldu": True, "adimlar": []}
+        time.sleep(0.4)
+    else:
+        try:
+            plan_yolu.unlink()  # geç kalan plan, Premiere sonradan açılınca habersiz uygulanmasın
+        except OSError:
+            pass
+        return {"tamam": False, "hata": "Premiere eklentisi zamanında yanıt vermedi. Panel açık mı? Plan uygulanmadı."}
+    try:
+        ham = json.loads(sonuc_yolu.read_text(encoding="utf-8"))
+        sonuc_yolu.unlink()
+    except (OSError, ValueError):
+        return {"tamam": False, "hata": "Eklentinin sonucu okunamadı."}
+    if not isinstance(ham, dict):
+        return {"tamam": False, "hata": "Eklentinin sonucu okunamadı."}
+    etiketler = konular.ARAC_KATALOG["premiere"]["islemler"]
+    satirlar = []
+    for sira, kayit in enumerate([x for x in (ham.get("adimlar") or []) if isinstance(x, dict)], 1):
+        etiket = etiketler.get(kayit.get("islem"), {}).get("etiket", "Adım")
+        satirlar.append(f"{sira}. {etiket}: " + ("tamam" if kayit.get("tamam") else "yapılamadı") + (f" ({premiere_temiz(kayit.get('not'), 160)})" if kayit.get("not") else ""))
+    out: dict[str, Any] = {"tamam": ham.get("tamam") is True, "adimlar": [], "satirlar": satirlar}
+    if ham.get("hata"):
+        out["hata"] = premiere_temiz(ham["hata"], 200)
+    elif not out["tamam"] and len(satirlar) < len(plan["adimlar"]):
+        out["uyarilar"] = [f"{len(plan['adimlar']) - len(satirlar)} adım çalıştırılmadı (önceki adım yapılamadı)."]
+    if out["tamam"]:
+        out["satirlar"].append("Premiere'de geri almak için Cmd+Z.")
+    return out
+
+
+def premiere_paket_yaz(klasor: str) -> dict[str, Any]:
+    """Eklenti paketini (.ccx) araç klasöründeki çıktı klasörüne yazar. Hiçbir program açılmaz; kurulumu kullanıcı yapar."""
+    if not klasor or not Path(klasor).is_dir():
+        raise ValueError("Önce Araçlar bölümünden bir klasör seç; paket oraya yazılır.")
+    hedef = Path(klasor).resolve() / ARAC_CIKTI_KLASOR / "Dialab_Premiere_Eklenti"
+    try:
+        hedef.mkdir(parents=True, exist_ok=True)
+        (hedef / PREMIERE_PAKET).write_bytes(konular.premiere_ccx(ROOT / "static"))
+    except OSError as exc:
+        raise ValueError(f"Paket yazılamadı: {exc}") from exc
+    premiere_hazirla()
+    return {"yol": f"{ARAC_CIKTI_KLASOR}/Dialab_Premiere_Eklenti/{PREMIERE_PAKET}", "klasor": str(hedef)}
+
+
 ARAC_CALISTIRICI: dict[str, dict[str, Any]] = {
     "blender": {"kurulu": arac_blender_yol, "durum": arac_blender_durum, "calistir": arac_blender_calistir},
     "kurgu": {"kurulu": lambda: "dahili", "durum": arac_kurgu_durum, "calistir": arac_kurgu_calistir},  # program ve internet gerekmez
+    "premiere": {"kurulu": lambda: "eklenti", "durum": arac_premiere_durum, "calistir": arac_premiere_calistir},  # Premiere içindeki eklenti ile klasör üzerinden
     "higgsfield": {"kurulu": functools.partial(arac_api_kurulu, "higgsfield"), "durum": functools.partial(arac_api_durum, "higgsfield"), "calistir": arac_api_calistir},
     "magnific": {"kurulu": functools.partial(arac_api_kurulu, "magnific"), "durum": functools.partial(arac_api_durum, "magnific"), "calistir": arac_api_calistir},
 }
@@ -9500,7 +9690,9 @@ def arac_is_baslat(plan: dict[str, Any], a: dict[str, Any]) -> dict[str, Any]:
 
 def arac_plan_denetle(plan: dict[str, Any], a: dict[str, Any]) -> list[str]:
     """Çalıştırmadan önce dosyaların klasörde olduğunu doğrular (ValueError). Önizlemeye eklenecek satırları verir."""
-    if not a["klasor"]:
+    # Premiere (canlı): yalnız işaret koyan plan klasör istemez; içe aktarılacak dosya varsa klasör şart.
+    klasorsuz = konular.ARAC_KATALOG[plan["arac"]]["uc"] == "eklenti" and all(adim["islem"] == "isaret" for adim in plan["adimlar"])
+    if not a["klasor"] and not klasorsuz:
         raise ValueError("Araç klasörü seçilmemiş. Ayarlar, Araçlar bölümünden seç.")
     if plan["dosya"]:
         arac_icinde(a["klasor"], plan["dosya"])
@@ -9512,6 +9704,8 @@ def arac_plan_denetle(plan: dict[str, Any], a: dict[str, Any]) -> list[str]:
     uc = konular.ARAC_KATALOG[plan["arac"]]["uc"]
     if uc == "api":
         arac_api_tavan_kontrol(plan, a)
+    if uc == "eklenti":
+        premiere_siralari_denetle(plan)
     if uc == "dosya":  # videolar okunur, süreyi aşan klip ve sıra dışı işaret şimdi (onaydan önce) reddedilir
         _, yer, _ = arac_kurgu_hazirla(plan, a["klasor"])
         return [arac_kurgu_ozet(plan, yer)]
@@ -9529,6 +9723,9 @@ def arac_islem(body: Any) -> dict[str, Any]:
     if action == "anahtar":
         arac_anahtar_yaz(body.get("arac"), body.get("alan"), body.get("deger"))
         return arac_payload()
+    if action == "premiere_paket":  # Premiere eklentisinin .ccx paketini yazar (program açmaz; kurulumu kullanıcı yapar)
+        paket = premiere_paket_yaz(arac_ayar()["premiere"]["klasor"])
+        return {**arac_payload(), "paket": paket}
     if action == "is":
         return arac_is_goster(body.get("is"))
     if action == "durdur":
