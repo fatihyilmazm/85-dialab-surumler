@@ -1317,3 +1317,5 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .ekip-preview:empty { display: none; }
 .ekip-reuse-note { color: var(--muted); font-size: 11.5px; }
 
+.arac-blok + .arac-blok { margin-top: 22px; }
+.arac-blok h3 { margin: 0 0 2px; }

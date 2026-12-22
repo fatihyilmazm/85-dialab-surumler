@@ -4984,6 +4984,7 @@ function devTopicActive() {
 
 function messageExtraActions(message, meta) {
   if (typeof window.resolveMesajEylemleri === "function") window.resolveMesajEylemleri(message, meta);
+  if (typeof window.aracMesajEylemleri === "function") window.aracMesajEylemleri(message, meta);
   if (!devTopicActive() || message.actor === "fatih") return;
   const send = document.createElement("button");
   send.type = "button";
@@ -5401,6 +5402,7 @@ function showAppSection(sec) {
   if (appSettings.current === "ogrenilen") refreshOgrenilen();
   if (appSettings.current === "resolve" && typeof window.resolveAyarYukle === "function") window.resolveAyarYukle();
   if (appSettings.current === "resolve" && typeof window.gorevAyarYukle === "function") window.gorevAyarYukle();
+  if (appSettings.current === "araclar" && typeof window.aracAyarYukle === "function") window.aracAyarYukle();
   if (appSettings.current === "ses") renderVoiceSettings();
 }
 

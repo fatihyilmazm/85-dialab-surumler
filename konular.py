@@ -7395,3 +7395,638 @@ try:
 except Exception as exc:
     print(json.dumps({"baglandi": False, "tamam": False, "hata": "Resolve işlemi başarısız: %s" % exc}, ensure_ascii=False))
 '''
+
+
+# ---- Araç köprüsü (0.39.0): her programa açık ortak yapı ----
+# Modeller yalnız metin yazar: yanıtın sonuna ```arac bloğu (JSON plan) koyar, kullanıcı onaylarsa UYGULAMA sabit işlemlerle
+# programı çalıştırır. Yeni araç eklemek = ARAC_KATALOG'a bir giriş (işlemler, alan türleri, modele tarif) + çalıştırıcı
+# (app.py `arac_calistir`). Plan doğrulama, özet, tarif, durum metni, onay, iş takibi ve ayar ekranı hepsi ortaktır.
+# Kurallar her araçta aynı: onaysız çalışmaz, orijinal dosyaya yazılmaz (yeni kopya ve çıktı klasörü), ek model çağrısı yok.
+# Alan türleri: ("yol", uzantılar) klasöre göre göreli dosya yolu; ("ad",) güvenli dosya adı; ("metin", uzunluk);
+# ("secim", seçenekler); ("sayi", alt, üst); ("tam", alt, üst); ("uclu", alt, üst); ("ikili", alt, üst); ("evet",).
+ARAC_ADIM_MAX = 30
+ARAC_DURUM_MAX = 2800
+ARAC_KARE_MAX = 600
+ARAC_AD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
+ARAC_MODEL_UZANTI = (".glb", ".gltf", ".obj", ".fbx", ".usd", ".usda", ".usdc", ".usdz", ".stl", ".ply")
+
+ARAC_GIRIS = """ARAÇ KÖPRÜSÜ (bu konuda açık)
+Programlara sen dokunamazsın, yalnız metin yazarsın. Bir programda iş önereceksen yanıtının sonuna ```arac bloğu (JSON) koy: uygulama planı kullanıcıya gösterir, kullanıcı onaylarsa uygulama çalıştırır; onaysız hiçbir şey çalışmaz. Bloğu yalnız aşağıdaki araçlardan biri işine gerekiyorsa yaz, yanıtta en çok bir blok olsun. DURUM'da olmayan dosya, nesne ya da ad uydurma; oku adımının sonucuna güven.
+Biçim: {"arac":"araç adı","ad":"kısa başlık","dosya":"kaynak dosya (araca göre, isteğe bağlı)","adimlar":[...]} en çok 30 adım, sırayla uygulanır."""
+
+
+def _arac_blender_kontrol(adim: dict) -> None:
+    if adim["islem"] == "ayar" and "kare_bas" in adim and "kare_son" in adim and adim["kare_son"] < adim["kare_bas"]:
+        raise ValueError("kare_son kare_bas'tan küçük olamaz.")
+    if adim["islem"] == "animasyon" and "kare_bas" in adim and "kare_son" in adim:
+        if adim["kare_son"] < adim["kare_bas"]:
+            raise ValueError("kare_son kare_bas'tan küçük olamaz.")
+        if adim["kare_son"] - adim["kare_bas"] + 1 > ARAC_KARE_MAX:
+            raise ValueError(f"animasyon en çok {ARAC_KARE_MAX} kare olabilir.")
+
+
+ARAC_BLENDER_DIL = """ARAÇ: blender (3B, animasyon, görsel efekt). Blender arka planda, pencere açmadan çalışır. Orijinal dosyaya hiç yazılmaz: değişiklikler ve çıktılar çıktı klasöründe yeni bir kopyada olur. "dosya": klasördeki .blend (boşsa Blender'ın varsayılan sahnesi). Nesne, kamera, ışık adlarını oku adımından al.
+{"islem":"oku"} (yalnız okur: nesneler, kameralar, ışıklar, malzemeler, çözünürlük, kare aralığı)
+{"islem":"ayar","cozunurluk":[1920,1080],"yuzde":100,"fps":24,"kare_bas":1,"kare_son":120,"motor":"eevee|cycles|workbench","ornek":64} (hepsi isteğe bağlı)
+{"islem":"ekle","tur":"kup|kure|duzlem|silindir|koni|metin|kamera|nokta_isik|gunes_isik","ad":"Baslik","konum":[0,0,1],"olcek":[1,1,1],"metin":"Merhaba"} (metin yalnız tur metin için)
+{"islem":"nesne","ad":"Cube","konum":[0,0,1],"donus":[0,0,45],"olcek":[1,1,1],"gizle":false} (dönüş derece; hepsi isteğe bağlı)
+{"islem":"sil","ad":"Cube"}
+{"islem":"kamera","ad":"Camera","odak":35,"aktif":true}
+{"islem":"isik","ad":"Light","guc":1000,"renk":[1,0.9,0.8]}
+{"islem":"malzeme","nesne":"Cube","renk":[0.8,0.1,0.1],"metal":0,"puruz":0.5} (nesnenin ilk malzemesi, Principled BSDF)
+{"islem":"ice_aktar","dosya":"modeller/araba.glb"} (.glb .gltf .obj .fbx .usd .usdz .stl .ply; klasöre göre göreli yol)
+{"islem":"render","kare":1,"ad":"kare","bicim":"png|jpg"} (tek kare; aktif kamera gerekir)
+{"islem":"animasyon","kare_bas":1,"kare_son":48,"ad":"klip","bicim":"mp4|png"} (en çok 600 kare; uzun sürer; mp4'te çözünürlük çift sayı olsun)
+{"islem":"dis_aktar","ad":"model","bicim":"glb|fbx|obj|usd"}
+Sınır: modifier, animasyon anahtarı ve python yok. Render bilgisayarı yorar, yapay zekâ kredisi harcamaz; süreyi tahmin etme. Yazdığın sayı başlangıç değeridir; görmediğini 'denenmedi' diye yaz. Sonucu uygulama odaya Araç sonucu olarak yazar."""
+
+ARAC_KATALOG: dict[str, dict] = {
+    "blender": {
+        "ad": "Blender",
+        "meslek": "3B, animasyon, görsel efekt",
+        "uc": "komut",  # masaüstü programı komut satırından, pencere açmadan
+        "dil": ARAC_BLENDER_DIL,
+        "dosya": ("yol", (".blend",)),
+        "kontrol": _arac_blender_kontrol,
+        "islemler": {
+            "oku": {"etiket": "Sahneyi oku", "degistirir": False, "uretir": False, "alanlar": {}},
+            "ayar": {
+                "etiket": "Render ayarı", "degistirir": True, "uretir": False,
+                "alanlar": {
+                    "cozunurluk": ("ikili", 16, 16384), "yuzde": ("tam", 1, 100), "fps": ("tam", 1, 240),
+                    "kare_bas": ("tam", 0, 1000000), "kare_son": ("tam", 0, 1000000),
+                    "motor": ("secim", ("eevee", "cycles", "workbench")), "ornek": ("tam", 1, 8192),
+                },
+                "en_az_biri": ("cozunurluk", "yuzde", "fps", "kare_bas", "kare_son", "motor", "ornek"),
+            },
+            "ekle": {
+                "etiket": "Nesne ekle", "degistirir": True, "uretir": False,
+                "alanlar": {
+                    "tur": ("secim", ("kup", "kure", "duzlem", "silindir", "koni", "metin", "kamera", "nokta_isik", "gunes_isik")),
+                    "ad": ("metin", 60), "konum": ("uclu", -100000, 100000), "olcek": ("uclu", 0.0001, 10000), "metin": ("metin", 200),
+                },
+                "zorunlu": ("tur",),
+            },
+            "nesne": {
+                "etiket": "Nesneyi değiştir", "degistirir": True, "uretir": False,
+                "alanlar": {
+                    "ad": ("metin", 63), "konum": ("uclu", -100000, 100000), "donus": ("uclu", -3600, 3600),
+                    "olcek": ("uclu", 0.0001, 10000), "gizle": ("evet",),
+                },
+                "zorunlu": ("ad",), "en_az_biri": ("konum", "donus", "olcek", "gizle"),
+            },
+            "sil": {"etiket": "Nesneyi sil", "degistirir": True, "uretir": False, "alanlar": {"ad": ("metin", 63)}, "zorunlu": ("ad",)},
+            "kamera": {
+                "etiket": "Kamera", "degistirir": True, "uretir": False,
+                "alanlar": {"ad": ("metin", 63), "odak": ("sayi", 8, 400), "aktif": ("evet",)},
+                "zorunlu": ("ad",),
+            },
+            "isik": {
+                "etiket": "Işık", "degistirir": True, "uretir": False,
+                "alanlar": {"ad": ("metin", 63), "guc": ("sayi", 0, 10000000), "renk": ("uclu", 0, 1)},
+                "zorunlu": ("ad",), "en_az_biri": ("guc", "renk"),
+            },
+            "malzeme": {
+                "etiket": "Malzeme", "degistirir": True, "uretir": False,
+                "alanlar": {"nesne": ("metin", 63), "renk": ("uclu", 0, 1), "metal": ("sayi", 0, 1), "puruz": ("sayi", 0, 1)},
+                "zorunlu": ("nesne",), "en_az_biri": ("renk", "metal", "puruz"),
+            },
+            "ice_aktar": {
+                "etiket": "Model içe aktar", "degistirir": True, "uretir": False,
+                "alanlar": {"dosya": ("yol", ARAC_MODEL_UZANTI)}, "zorunlu": ("dosya",),
+            },
+            "render": {
+                "etiket": "Tek kare render", "degistirir": False, "uretir": True,
+                "alanlar": {"kare": ("tam", 0, 1000000), "ad": ("ad",), "bicim": ("secim", ("png", "jpg"))},
+            },
+            "animasyon": {
+                "etiket": "Animasyon render", "degistirir": False, "uretir": True,
+                "alanlar": {"kare_bas": ("tam", 0, 1000000), "kare_son": ("tam", 0, 1000000), "ad": ("ad",), "bicim": ("secim", ("mp4", "png"))},
+            },
+            "dis_aktar": {
+                "etiket": "Model dışa aktar", "degistirir": False, "uretir": True,
+                "alanlar": {"ad": ("ad",), "bicim": ("secim", ("glb", "fbx", "obj", "usd"))}, "zorunlu": ("ad",),
+            },
+        },
+    },
+}
+
+
+def arac_katalog_ozet() -> list[dict]:
+    """Ayarlar ekranına: hangi araçlar var (model ve dosya bilgisi yok)."""
+    return [
+        {"id": aid, "ad": a["ad"], "meslek": a["meslek"], "uc": a["uc"]}
+        for aid, a in ARAC_KATALOG.items()
+    ]
+
+
+def arac_plan_ayikla(text: Any) -> dict | None:
+    """Yanıttaki ```arac bloğunu (JSON nesnesi) verir; blok yoksa None. Blok var ama okunamıyorsa ValueError."""
+    if not isinstance(text, str):
+        return None
+    found = re.search(r"```arac[ \t]*\n(.*?)```", text, re.S | re.I)
+    if not found:
+        return None
+    try:
+        value = json.loads(found.group(1).strip())
+    except ValueError as exc:
+        raise ValueError("```arac bloğundaki JSON okunamadı; virgül ve tırnakları kontrol et.") from exc
+    if not isinstance(value, dict):
+        raise ValueError("Plan bir JSON nesnesi olmalı: {\"arac\": ..., \"adimlar\": [...]}.")
+    return value
+
+
+def _arac_yol(value: Any, ad: str, uzantilar: tuple) -> str:
+    if not isinstance(value, str) or not value or len(value) > 200:
+        raise ValueError(f"{ad} boş olmayan, en çok 200 karakterlik bir dosya yolu olmalı.")
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs") for c in value):
+        raise ValueError(f"{ad} görünmeyen karakter içeremez.")
+    if value.startswith(("/", "~")) or "\\" in value:
+        raise ValueError(f"{ad} araç klasörüne göre göreli olmalı (başında / ya da ~ olmaz).")
+    if any(part in ("", ".", "..") for part in value.split("/")):
+        raise ValueError(f"{ad} içinde boş, . ya da .. bölümü olamaz.")
+    if not value.lower().endswith(uzantilar):
+        raise ValueError(f"{ad} şu türlerden biri olmalı: {', '.join(uzantilar)}.")
+    return value
+
+
+def _arac_deger(ad: str, tur: tuple, deger: Any) -> Any:
+    kind = tur[0]
+    if deger is None:
+        raise ValueError(f"{ad} boş olamaz.")
+    if kind == "yol":
+        return _arac_yol(deger, ad, tur[1])
+    if kind == "ad":
+        if not isinstance(deger, str) or not ARAC_AD_RE.match(deger):
+            raise ValueError(f"{ad} harf, rakam, _ ve - içeren en çok 40 karakterlik bir ad olmalı.")
+        return deger
+    if kind == "metin":
+        return _resolve_temiz_satir(deger, ad, tur[1])
+    if kind == "secim":
+        secilen = deger.lower().strip() if isinstance(deger, str) else ""
+        if secilen not in tur[1]:
+            raise ValueError(f"{ad} şunlardan biri olmalı: {', '.join(tur[1])}.")
+        return secilen
+    if kind == "sayi":
+        return _resolve_sayi(deger, ad, tur[1], tur[2])
+    if kind == "tam":
+        if isinstance(deger, bool) or not isinstance(deger, int) or not tur[1] <= deger <= tur[2]:
+            raise ValueError(f"{ad} {tur[1]} ile {tur[2]} arasında bir tam sayı olmalı.")
+        return deger
+    if kind == "uclu":
+        return _resolve_uclu(deger, ad, [0.0, 0.0, 0.0], tur[1], tur[2])
+    if kind == "ikili":
+        if not isinstance(deger, list) or len(deger) != 2 or any(isinstance(v, bool) or not isinstance(v, int) or not tur[1] <= v <= tur[2] for v in deger):
+            raise ValueError(f"{ad} iki tam sayı olmalı ({tur[1]} ile {tur[2]} arası).")
+        return list(deger)
+    if kind == "evet":
+        if not isinstance(deger, bool):
+            raise ValueError(f"{ad} true ya da false olmalı.")
+        return deger
+    raise ValueError(f"{ad}: bilinmeyen alan türü.")
+
+
+def _arac_adim(katalog: dict, sira: int, adim: Any) -> dict:
+    if not isinstance(adim, dict):
+        raise ValueError(f"{sira}. adım bir JSON nesnesi olmalı.")
+    islem = adim.get("islem")
+    spec = katalog["islemler"].get(islem) if isinstance(islem, str) else None
+    if spec is None:
+        raise ValueError(f"{sira}. adımda bilinmeyen işlem: {islem}. İzin verilenler: {', '.join(katalog['islemler'])}.")
+    try:
+        for key in adim:
+            if key != "islem" and key not in spec["alanlar"]:
+                raise ValueError(f"bilinmeyen alan: {key}. Bu işlemin alanları: {', '.join(spec['alanlar']) or 'yok'}.")
+        out: dict[str, Any] = {"islem": islem}
+        for key, tur in spec["alanlar"].items():
+            if key in adim:
+                out[key] = _arac_deger(key, tur, adim[key])
+        for key in spec.get("zorunlu", ()):
+            if key not in out:
+                raise ValueError(f"{key} gerekli.")
+        biri = spec.get("en_az_biri", ())
+        if biri and not any(key in out for key in biri):
+            raise ValueError("şunlardan en az biri gerekli: " + ", ".join(biri) + ".")
+        if katalog.get("kontrol"):
+            katalog["kontrol"](out)
+        return out
+    except ValueError as exc:
+        raise ValueError(f"{sira}. adım ({islem}): {exc}") from exc
+
+
+def arac_plan_dogrula(raw: Any) -> dict:
+    """Plan JSON'unu denetler ve temizler (ValueError). Bilinmeyen araç, işlem ya da alan reddedilir; sessizce yok sayılmaz."""
+    if not isinstance(raw, dict):
+        raise ValueError("Plan bir JSON nesnesi olmalı: {\"arac\": ..., \"adimlar\": [...]}.")
+    arac = raw.get("arac")
+    katalog = ARAC_KATALOG.get(arac) if isinstance(arac, str) else None
+    if katalog is None:
+        raise ValueError(f"Bilinmeyen araç: {arac}. Tanınanlar: {', '.join(ARAC_KATALOG)}.")
+    ham = raw.get("adimlar")
+    if not isinstance(ham, list) or not ham:
+        raise ValueError("Planda en az bir adım olmalı.")
+    if len(ham) > ARAC_ADIM_MAX:
+        raise ValueError(f"Planda en çok {ARAC_ADIM_MAX} adım olabilir.")
+    adimlar = [_arac_adim(katalog, i, a) for i, a in enumerate(ham, 1)]
+    dosya = raw.get("dosya")
+    if dosya in (None, ""):
+        dosya = ""
+    elif "dosya" in katalog:
+        dosya = _arac_yol(dosya, "dosya", katalog["dosya"][1])
+    else:
+        raise ValueError(f"{katalog['ad']} planında dosya olmaz.")
+    ad = raw.get("ad")
+    ad = _resolve_temiz_satir(ad, "plan adı", 60) if ad else f"{katalog['ad']} planı"
+    return {"arac": arac, "ad": ad, "dosya": dosya, "adimlar": adimlar}
+
+
+def arac_plan_etkisi(plan: dict) -> tuple[bool, bool]:
+    """(sahneyi değiştirir, çıktı dosyası üretir): ikisi de yoksa plan yalnız okur."""
+    islemler = ARAC_KATALOG[plan["arac"]]["islemler"]
+    return (
+        any(islemler[a["islem"]]["degistirir"] for a in plan["adimlar"]),
+        any(islemler[a["islem"]]["uretir"] for a in plan["adimlar"]),
+    )
+
+
+def _arac_deger_metni(deger: Any) -> str:
+    if isinstance(deger, list):
+        return "[" + ", ".join(f"{v:g}" if isinstance(v, float) else str(v) for v in deger) + "]"
+    if isinstance(deger, bool):
+        return "evet" if deger else "hayır"
+    return f"{deger:g}" if isinstance(deger, float) else str(deger)
+
+
+def arac_plan_ozet(plan: dict) -> list[str]:
+    """Kullanıcının onaylamadan önce göreceği satırlar: ne yapılacak, nereye yazılacak."""
+    katalog = ARAC_KATALOG[plan["arac"]]
+    degistirir, uretir = arac_plan_etkisi(plan)
+    lines = [f"Plan: {plan['ad']} ({katalog['ad']})"]
+    if plan["dosya"]:
+        lines.append(f"Kaynak: {plan['dosya']}. Orijinal dosyaya hiçbir şey yazılmaz.")
+    elif "dosya" in katalog:
+        lines.append("Kaynak yok: programın varsayılan boş sahnesiyle başlanır.")
+    if not degistirir and not uretir:
+        lines.append("Bu plan yalnız okur: hiçbir dosya yazılmaz.")
+    else:
+        lines.append("Değişiklikler yeni bir kopyaya, çıktılar çıktı klasöründe yeni bir alt klasöre yazılır.")
+    for sira, adim in enumerate(plan["adimlar"], 1):
+        etiket = katalog["islemler"][adim["islem"]]["etiket"]
+        alanlar = ", ".join(f"{k} {_arac_deger_metni(v)}" for k, v in adim.items() if k != "islem")
+        lines.append(f"{sira}. {etiket}" + (f": {alanlar}" if alanlar else ""))
+    return lines
+
+
+def arac_dil(arac_ids: list[str]) -> str:
+    """Modele giden tarif: ortak giriş + her açık aracın kısa tarifi."""
+    parcalar = [ARAC_KATALOG[a]["dil"] for a in arac_ids if a in ARAC_KATALOG]
+    return (ARAC_GIRIS + "\n\n" + "\n\n".join(parcalar)) if parcalar else ""
+
+
+def arac_durum_metni(arac_id: str, durum: Any) -> str:
+    """Programdan okunan durumu modellere gidecek kısa metne çevirir (ARAC_DURUM_MAX karakteri aşmaz)."""
+    katalog = ARAC_KATALOG.get(arac_id)
+    if katalog is None:
+        return ""
+    BAS = f"{katalog['ad'].upper()} DURUMU"
+    if not isinstance(durum, dict) or not durum.get("hazir"):
+        hata = re.sub(r"\s+", " ", str((durum or {}).get("hata") or "bilinmeyen sebep"))[:300]
+        return f"{BAS}: {katalog['ad']} kullanılamıyor ({hata}). Plan yazma; kullanıcıya bağlantıyı düzeltmesini söyle."
+    lines = [f"{BAS} (şimdi okundu): {katalog['ad']} {durum.get('surum', '')}".rstrip() + "."]
+    dosyalar = durum.get("dosyalar") or []
+    lines.append(
+        "Klasördeki dosyalar (dosya alanına yazılır): " + ", ".join(str(d) for d in dosyalar[:40])
+        + (f" … (+{len(dosyalar) - 40} dosya daha)" if len(dosyalar) > 40 else "")
+        if dosyalar else "Klasörde .blend dosyası yok; dosya alanını boş bırakıp varsayılan sahneyle başlayabilirsin."
+    )
+    modeller = durum.get("modeller") or []
+    if modeller:
+        lines.append("İçe aktarılabilir modeller: " + ", ".join(str(d) for d in modeller[:30]))
+    cikti = durum.get("cikti") or []
+    if cikti:
+        lines.append("Son çıktı klasörleri (çıktı klasörü içinde): " + ", ".join(str(d) for d in cikti[:6]))
+    return "\n".join(lines)[:ARAC_DURUM_MAX]
+
+
+# Blender'ın kendi Python'unda çalışan betik. Uygulama bunu `blender -b --factory-startup --disable-autoexec --python` ile
+# çalıştırır; plan JSON'u yalnız değer taşır (kod değil), bu betik sabit işlemleri uygular. Orijinal dosya hiçbir zaman
+# kaydedilmez: değişiklik `save_as_mainfile(copy=True)` ile çıktı klasörüne yeni kopya olur. Her adımın sonucu
+# "@@DIALAB@@ {json}" satırı olarak yazılır (ilerleme ve sonuç).
+ARAC_BLENDER_BETIK = r'''
+import json, math, os, sys
+
+import bpy
+
+ISARET = "@@DIALAB@@ "
+GIRDI = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
+KLASOR = os.path.realpath(GIRDI["klasor"])
+CIKTI = GIRDI["cikti"]
+KARE_MAX = int(GIRDI.get("kare_max", 600))
+sahne = bpy.context.scene
+
+
+def say(veri):
+    print(ISARET + json.dumps(veri, ensure_ascii=False), flush=True)
+
+
+def temiz_hata(exc):
+    satirlar = [s.strip() for s in str(exc).strip().splitlines() if s.strip()]
+    return (satirlar[-1] if satirlar else exc.__class__.__name__)[:300]
+
+
+def klasorde(goreli):
+    yol = os.path.realpath(os.path.join(KLASOR, goreli))
+    if yol != KLASOR and not yol.startswith(KLASOR + os.sep):
+        raise ValueError("dosya araç klasörünün dışında")
+    if not os.path.isfile(yol):
+        raise ValueError("dosya yok: " + goreli)
+    return yol
+
+
+def nesne_bul(ad):
+    nesne = bpy.data.objects.get(ad)
+    if nesne is None:
+        raise ValueError("nesne yok: " + ad)
+    return nesne
+
+
+def motor_adi(ad):
+    # Motor listesi dinamiktir (enum_items yalnız bir kısmını verir); adayı doğrudan atamayı dener, olmayan ad TypeError verir.
+    for aday in {"eevee": ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"), "cycles": ("CYCLES",), "workbench": ("BLENDER_WORKBENCH",)}[ad]:
+        try:
+            sahne.render.engine = aday
+            return aday
+        except TypeError:
+            continue
+    raise ValueError("bu Blender'da motor yok: " + ad)
+
+
+def oku(a):
+    nesneler = list(bpy.data.objects)
+    render = sahne.render
+    return {
+        "sahne": sahne.name, "surum": bpy.app.version_string, "motor": render.engine,
+        "cozunurluk": [render.resolution_x, render.resolution_y], "yuzde": render.resolution_percentage,
+        "fps": render.fps, "kare_bas": sahne.frame_start, "kare_son": sahne.frame_end, "kare": sahne.frame_current,
+        "aktif_kamera": sahne.camera.name if sahne.camera else "",
+        "nesne_sayisi": len(nesneler),
+        "nesneler": [
+            {"ad": o.name, "tur": o.type, "konum": [round(v, 3) for v in o.location], "gizli": bool(o.hide_render)}
+            for o in nesneler[:80]
+        ],
+        "kameralar": [o.name for o in nesneler if o.type == "CAMERA"],
+        "isiklar": [{"ad": o.name, "tur": o.data.type, "guc": round(o.data.energy, 3)} for o in nesneler if o.type == "LIGHT"],
+        "malzemeler": [m.name for m in bpy.data.materials][:40],
+    }
+
+
+def ayar(a):
+    r = sahne.render
+    if "cozunurluk" in a:
+        r.resolution_x, r.resolution_y = a["cozunurluk"]
+    if "yuzde" in a:
+        r.resolution_percentage = a["yuzde"]
+    if "fps" in a:
+        r.fps, r.fps_base = a["fps"], 1.0
+    if "kare_bas" in a:
+        sahne.frame_start = a["kare_bas"]
+    if "kare_son" in a:
+        sahne.frame_end = a["kare_son"]
+    if sahne.frame_end < sahne.frame_start:
+        raise ValueError("kare_son kare_bas'tan küçük olamaz")
+    if "motor" in a:
+        r.engine = motor_adi(a["motor"])
+    if "ornek" in a:
+        if r.engine == "CYCLES":
+            sahne.cycles.samples = a["ornek"]
+        else:
+            sahne.eevee.taa_render_samples = a["ornek"]
+    return {"motor": r.engine, "cozunurluk": [r.resolution_x, r.resolution_y], "kare_bas": sahne.frame_start, "kare_son": sahne.frame_end}
+
+
+def ekle(a):
+    tur, konum = a["tur"], a.get("konum", [0, 0, 0])
+    if tur in ("kamera", "nokta_isik", "gunes_isik"):
+        if tur == "kamera":
+            veri = bpy.data.cameras.new(a.get("ad", "Camera"))
+        else:
+            veri = bpy.data.lights.new(a.get("ad", "Light"), "POINT" if tur == "nokta_isik" else "SUN")
+        nesne = bpy.data.objects.new(a.get("ad", veri.name), veri)
+        sahne.collection.objects.link(nesne)
+        nesne.location = konum
+    else:
+        islem = {
+            "kup": lambda: bpy.ops.mesh.primitive_cube_add(location=konum),
+            "kure": lambda: bpy.ops.mesh.primitive_uv_sphere_add(location=konum),
+            "duzlem": lambda: bpy.ops.mesh.primitive_plane_add(location=konum),
+            "silindir": lambda: bpy.ops.mesh.primitive_cylinder_add(location=konum),
+            "koni": lambda: bpy.ops.mesh.primitive_cone_add(location=konum),
+            "metin": lambda: bpy.ops.object.text_add(location=konum),
+        }[tur]
+        islem()
+        nesne = bpy.context.active_object
+        if tur == "metin" and "metin" in a:
+            nesne.data.body = a["metin"]
+    if "ad" in a:
+        nesne.name = a["ad"]
+    if "olcek" in a:
+        nesne.scale = a["olcek"]
+    if tur == "kamera" and sahne.camera is None:
+        sahne.camera = nesne
+    return {"nesne": nesne.name}
+
+
+def nesne(a):
+    o = nesne_bul(a["ad"])
+    if "konum" in a:
+        o.location = a["konum"]
+    if "donus" in a:
+        o.rotation_mode = "XYZ"
+        o.rotation_euler = [math.radians(v) for v in a["donus"]]
+    if "olcek" in a:
+        o.scale = a["olcek"]
+    if "gizle" in a:
+        o.hide_viewport = o.hide_render = a["gizle"]
+    return {"nesne": o.name}
+
+
+def sil(a):
+    o = nesne_bul(a["ad"])
+    ad = o.name
+    bpy.data.objects.remove(o, do_unlink=True)
+    return {"silinen": ad}
+
+
+def kamera(a):
+    o = nesne_bul(a["ad"])
+    if o.type != "CAMERA":
+        raise ValueError(a["ad"] + " bir kamera değil")
+    if "odak" in a:
+        o.data.lens = a["odak"]
+    if a.get("aktif", True):
+        sahne.camera = o
+    return {"aktif_kamera": sahne.camera.name if sahne.camera else ""}
+
+
+def isik(a):
+    o = nesne_bul(a["ad"])
+    if o.type != "LIGHT":
+        raise ValueError(a["ad"] + " bir ışık değil")
+    if "guc" in a:
+        o.data.energy = a["guc"]
+    if "renk" in a:
+        o.data.color = a["renk"]
+    return {"guc": round(o.data.energy, 3)}
+
+
+def malzeme(a):
+    o = nesne_bul(a["nesne"])
+    if not hasattr(o.data, "materials"):
+        raise ValueError(a["nesne"] + " malzeme taşıyamaz")
+    m = o.active_material or (o.data.materials[0] if len(o.data.materials) else None)
+    if m is None:
+        m = bpy.data.materials.new("Dialab_" + o.name)
+        o.data.materials.append(m)
+    if m.node_tree is None:
+        m.use_nodes = True
+    bsdf = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None:
+        raise ValueError("malzemede Principled BSDF yok")
+    if "renk" in a:
+        bsdf.inputs["Base Color"].default_value = (a["renk"][0], a["renk"][1], a["renk"][2], 1.0)
+    if "metal" in a:
+        bsdf.inputs["Metallic"].default_value = a["metal"]
+    if "puruz" in a:
+        bsdf.inputs["Roughness"].default_value = a["puruz"]
+    return {"malzeme": m.name, "baska_kullanici": max(m.users - 1, 0)}
+
+
+def ice_aktar(a):
+    yol = klasorde(a["dosya"])
+    uzanti = os.path.splitext(yol)[1].lower()
+    once = set(bpy.data.objects)
+    wm, sc = bpy.ops.wm, bpy.ops.import_scene
+    if uzanti in (".glb", ".gltf"):
+        sc.gltf(filepath=yol)
+    elif uzanti == ".obj":
+        (wm.obj_import if hasattr(wm, "obj_import") else sc.obj)(filepath=yol)
+    elif uzanti == ".fbx":
+        sc.fbx(filepath=yol)
+    elif uzanti in (".usd", ".usda", ".usdc", ".usdz"):
+        wm.usd_import(filepath=yol)
+    elif uzanti == ".stl":
+        (wm.stl_import if hasattr(wm, "stl_import") else bpy.ops.import_mesh.stl)(filepath=yol)
+    elif uzanti == ".ply":
+        (wm.ply_import if hasattr(wm, "ply_import") else bpy.ops.import_mesh.ply)(filepath=yol)
+    else:
+        raise ValueError("bu dosya türü içe aktarılamaz")
+    yeni = [o.name for o in bpy.data.objects if o not in once]
+    return {"yeni_nesne": len(yeni), "adlar": yeni[:12]}
+
+
+def bicim_ayarla(video, jpg=False):
+    # Blender 5'te video çıktısı için önce media_type VIDEO olmalı (FFMPEG dosya biçimi yalnız o zaman listede); eski sürümde alan yoktur.
+    ayarlar = sahne.render.image_settings
+    if hasattr(ayarlar, "media_type"):
+        ayarlar.media_type = "VIDEO" if video else "IMAGE"
+    ayarlar.file_format = "FFMPEG" if video else ("JPEG" if jpg else "PNG")
+
+
+def cikti_dosyalari(taban):
+    return sorted(f for f in os.listdir(CIKTI) if f.startswith(taban))
+
+
+def render(a):
+    if sahne.camera is None:
+        raise ValueError("sahnede aktif kamera yok")
+    kare = a.get("kare", sahne.frame_current)
+    taban = "%s_%04d" % (a.get("ad", "render"), kare)
+    sahne.frame_set(kare)
+    bicim_ayarla(False, a.get("bicim") == "jpg")
+    sahne.render.use_file_extension = True
+    sahne.render.filepath = os.path.join(CIKTI, taban)
+    bpy.ops.render.render(write_still=True)
+    return {"dosyalar": cikti_dosyalari(taban)}
+
+
+def animasyon(a):
+    if sahne.camera is None:
+        raise ValueError("sahnede aktif kamera yok")
+    bas, son = a.get("kare_bas", sahne.frame_start), a.get("kare_son", sahne.frame_end)
+    if son < bas:
+        raise ValueError("kare_son kare_bas'tan küçük olamaz")
+    if son - bas + 1 > KARE_MAX:
+        raise ValueError("animasyon en çok %d kare olabilir" % KARE_MAX)
+    sahne.frame_start, sahne.frame_end = bas, son
+    ad = a.get("ad", "animasyon")
+    sahne.render.use_file_extension = True
+    sahne.render.filepath = os.path.join(CIKTI, ad + "_")
+    if a.get("bicim", "mp4") == "mp4":
+        try:
+            bicim_ayarla(True)
+        except TypeError:
+            raise ValueError("bu Blender mp4 yazamıyor; bicim png ile dene")
+        sahne.render.ffmpeg.format = "MPEG4"
+        sahne.render.ffmpeg.codec = "H264"
+        sahne.render.ffmpeg.audio_codec = "NONE"
+    else:
+        bicim_ayarla(False)
+    bpy.ops.render.render(animation=True)
+    dosyalar = cikti_dosyalari(ad + "_")
+    return {"kare_sayisi": son - bas + 1, "dosyalar": dosyalar[:5], "toplam_dosya": len(dosyalar)}
+
+
+def dis_aktar(a):
+    bicim = a.get("bicim", "glb")
+    dosya = a["ad"] + "." + bicim
+    yol = os.path.join(CIKTI, dosya)
+    wm, ex = bpy.ops.wm, bpy.ops.export_scene
+    if bicim == "glb":
+        ex.gltf(filepath=yol, export_format="GLB")
+    elif bicim == "fbx":
+        ex.fbx(filepath=yol)
+    elif bicim == "obj":
+        (wm.obj_export if hasattr(wm, "obj_export") else ex.obj)(filepath=yol)
+    else:
+        wm.usd_export(filepath=yol)
+    if not os.path.isfile(yol):
+        raise ValueError("dosya yazılamadı: " + dosya)
+    return {"dosyalar": [dosya]}
+
+
+ISLEMLER = {
+    "oku": oku, "ayar": ayar, "ekle": ekle, "nesne": nesne, "sil": sil, "kamera": kamera, "isik": isik,
+    "malzeme": malzeme, "ice_aktar": ice_aktar, "render": render, "animasyon": animasyon, "dis_aktar": dis_aktar,
+}
+
+
+def ana():
+    sonuclar = []
+    degisti = False
+    for sira, adim in enumerate(GIRDI["adimlar"], 1):
+        say({"adim": sira, "islem": adim["islem"], "basladi": True})
+        try:
+            sonuc = ISLEMLER[adim["islem"]](adim) or {}
+            sonuc.update({"adim": sira, "islem": adim["islem"], "tamam": True})
+            degisti = degisti or adim["islem"] in GIRDI.get("degistirir", [])
+        except Exception as exc:
+            sonuc = {"adim": sira, "islem": adim["islem"], "tamam": False, "hata": temiz_hata(exc)}
+        say(sonuc)
+        sonuclar.append(sonuc)
+        if not sonuc["tamam"]:
+            break
+    kopya = ""
+    if GIRDI.get("kaydet") and degisti:
+        try:
+            bpy.ops.wm.save_as_mainfile(filepath=os.path.join(CIKTI, "sahne.blend"), copy=True)
+            kopya = "sahne.blend"
+        except Exception as exc:
+            say({"uyari": "kopya kaydedilemedi: " + temiz_hata(exc)})
+    say({"son": True, "kopya": kopya, "adim_sayisi": len(sonuclar), "tamam": all(s["tamam"] for s in sonuclar) and len(sonuclar) == len(GIRDI["adimlar"])})
+
+
+try:
+    ana()
+except Exception as exc:
+    say({"son": True, "tamam": False, "hata": "Blender betiği başarısız: " + temiz_hata(exc)})
+'''

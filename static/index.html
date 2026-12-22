@@ -841,6 +841,7 @@
           <button type="button" class="as-tab" data-sec="zamanli"><span aria-hidden="true">⏲</span> Zamanlı turlar</button>
           <button type="button" class="as-tab" data-sec="ogrenilen"><span aria-hidden="true">✚</span> Öğrenilenler</button>
           <button type="button" class="as-tab" data-sec="resolve"><span aria-hidden="true">◐</span> Resolve köprüsü</button>
+          <button type="button" class="as-tab" data-sec="araclar"><span aria-hidden="true">✦</span> Araçlar</button>
           <button type="button" class="as-tab" data-sec="gizlilik"><span aria-hidden="true">⌂</span> Gizlilik ve veriler</button>
           <hr />
           <button type="button" class="as-tab" data-sec="guncelleme"><span aria-hidden="true">↻</span> Güncelleme ve sürüm</button>
@@ -1072,6 +1073,11 @@
                 <span class="version-actions"><button type="button" id="gorevUyandirKaydet" class="ghost-button small">Kaydet</button> <button type="button" id="gorevUyandirDene" class="ghost-button small">Dene</button></span>
               </div>
             </div>
+          </section>
+
+          <section class="as-sec" data-sec="araclar" data-title="Araçlar" hidden>
+            <p class="field-hint">Odadaki yapay zekâlar Blender gibi programlar için plan yazabilir. Yanıtın altında "Araç planını çalıştır" düğmesi çıkar; planı görüp onaylarsan uygulama programı çalıştırır. Yapay zekâlar yine yalnız metin yazar ve ek çağrı harcanmaz. Onay vermeden hiçbir şey çalışmaz. Orijinal dosyalarına hiç yazılmaz: değişiklikler ve çıktılar çalışma klasörünün içindeki Dialab_Cikti altına yeni kopya olarak gider. Programlar bu bilgisayarda, internete çıkmadan çalışır.</p>
+            <div id="aracListe"></div>
           </section>
 
           <section class="as-sec" data-sec="gizlilik" data-title="Gizlilik ve veriler" hidden>
@@ -1349,6 +1355,35 @@
       <p id="resMesaj" class="settings-message" role="status"></p>
     </aside>
 
+    <div id="aracBackdrop" class="backdrop" hidden></div>
+    <aside id="aracPanel" class="settings-panel destek-panel" aria-label="Araç planı" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">ARAÇ KÖPRÜSÜ · onayınla çalışır</p>
+          <h2 id="aracBaslik">Araç planı</h2>
+        </div>
+        <button id="aracKapat" class="close-button" type="button" aria-label="Araç planını kapat">×</button>
+      </div>
+      <section class="destek-section">
+        <div class="settings-group">
+          <p id="aracUyari" class="field-hint" hidden></p>
+          <ul id="aracOzet" class="field-hint"></ul>
+          <p class="field-hint">Yapay zekâ çağrısı harcamaz. Çalıştır'a basmadan hiçbir şey çalışmaz; orijinal dosyaya yazılmaz.</p>
+          <p id="aracIlerleme" class="field-hint" role="status" hidden></p>
+          <div class="clean-actions">
+            <button id="aracCalistir" type="button" class="update-now">Çalıştır</button>
+            <button id="aracDurdur" type="button" class="ghost-button small" hidden>Durdur</button>
+            <button id="aracVazgec" type="button" class="ghost-button small">Kapat</button>
+          </div>
+        </div>
+        <div id="aracSonucKutu" class="settings-group" hidden>
+          <h3>Sonuç</h3>
+          <ul id="aracSonuc" class="field-hint"></ul>
+        </div>
+      </section>
+      <p id="aracMesaj" class="settings-message" role="status"></p>
+    </aside>
+
     <div id="gorevBackdrop" class="backdrop" hidden></div>
     <aside id="gorevPanel" class="settings-panel destek-panel" aria-label="Claude'dan gelen işler" aria-hidden="true">
       <div class="settings-head">
@@ -1403,6 +1438,7 @@
     <script src="/senaryo.js" defer></script>
     <script src="/mekan.js" defer></script>
     <script src="/resolve.js" defer></script>
+    <script src="/arac.js" defer></script>
     <script src="/gorev.js" defer></script>
   </body>
 </html>

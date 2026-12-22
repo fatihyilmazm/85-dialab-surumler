@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+import glob
 import hashlib
 import html
 import io
@@ -3779,6 +3780,7 @@ def run_speakers(
     answers: list[tuple[dict[str, Any], str]] = []
     total_rounds = info["rounds"]
     room_block = room_block + resolve_room_block()  # Resolve köprüsü açıksa tarif + güncel durum (ek çağrı yok)
+    room_block = room_block + arac_room_block()  # Araç köprüsü (Blender vb.) açıksa tarif + güncel durum (ek çağrı yok)
     # Belge varsa modellere tamamı değil, içindekiler + mesajla ilgili bölümler gider.
     try:
         document = belge.context_for(ctx().docs, user_message)
@@ -4150,7 +4152,7 @@ def ask_room_moderator(
             children, budget, parent, konular.toplanti_bilgi(KONULAR_DIR, ctx().konu, ctx().oda) if ctx().konu else None
         ),
     )
-    prompt = profile_block(moderator=True) + yol_room_block() + resolve_moderator_block() + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
+    prompt = profile_block(moderator=True) + yol_room_block() + resolve_moderator_block() + arac_moderator_block() + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
     with CALL_LOCK:
         CALLS["toplam"] += 1
     engine = moderator["motor"]
@@ -7509,6 +7511,558 @@ def resolve_oto(room: Oda) -> None:
     PENDING.append((room, text))
 
 
+# ---- Araç köprüsü (0.39.0): her programa açık ortak yapı (ilk araç: Blender) ----
+# Modeller yalnız metin yazar; yanıtın sonuna ```arac planı koyar (konular.ARAC_KATALOG). Plan kullanıcıya gösterilir,
+# yalnız "Çalıştır" onayıyla çalışır. Ayar DATA_DIR/arac.json'da durur (varsayılan KAPALI; arkadaş paketinde de kapalı).
+# Orijinal dosyaya hiçbir zaman yazılmaz: değişiklik ve çıktılar araç klasöründeki Dialab_Cikti/<plan>_<zaman>/ altına gider.
+# Ek model çağrısı yok. Çalıştırıcılar ARAC_CALISTIRICI'dadır; yeni araç = katalog girişi + bir durum ve bir çalıştırıcı işlevi.
+ARAC_DOSYA = "arac.json"
+ARAC_CIKTI_KLASOR = "Dialab_Cikti"
+ARAC_OKU_ZAMAN = 90  # yalnız okuyan plan en çok bu kadar sürer (sn)
+ARAC_UYGULA_ZAMAN = 1800  # render dahil bir plan en çok 30 dk
+ARAC_ONBELLEK_SURE = 45
+ARAC_ISARET = "@@DIALAB@@ "
+ARAC_TARAMA_DERINLIK = 4
+ARAC_TARAMA_MAX = 3000
+ARAC_ISLER_TUTULAN = 20
+ARAC_SONUC_MAX = 3500
+ARAC_KILIT = threading.Lock()
+ARAC_ONBELLEK: dict[str, dict[str, Any]] = {}
+ARAC_ISLER: dict[str, dict[str, Any]] = {}
+ARAC_SURUM: dict[str, tuple[float, str]] = {}
+
+
+def _arac_temiz(value: Any) -> str:
+    return "".join(c for c in str(value) if unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cs"))
+
+
+def arac_ayar() -> dict[str, dict[str, Any]]:
+    try:
+        raw = json.loads((DATA_DIR / ARAC_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    kayit = raw.get("araclar") if isinstance(raw, dict) else None
+    kayit = kayit if isinstance(kayit, dict) else {}
+    out: dict[str, dict[str, Any]] = {}
+    for aid in konular.ARAC_KATALOG:
+        a = kayit.get(aid) if isinstance(kayit.get(aid), dict) else {}
+        klasor = a.get("klasor")
+        out[aid] = {
+            "acik": a.get("acik") is True,
+            "konular": [t for t in (a.get("konular") or []) if isinstance(t, str)][:50],
+            "klasor": klasor if isinstance(klasor, str) and len(klasor) <= 300 else "",
+        }
+    return out
+
+
+def arac_klasor_dogrula(value: str) -> str:
+    folder = Path(value).expanduser()
+    if len(value) > 300 or not folder.is_absolute() or any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+        raise ValueError("Klasör yolu tam yol olmalı (örnek: /Users/ad/Documents/Blender).")
+    folder = Path(os.path.normpath(folder))
+    home = Path.home()
+    if (
+        any(part.startswith(".") for part in folder.parts[1:])
+        or any(str(folder) == bad or str(folder).startswith(bad + "/") for bad in KOPRU_YASAK_YOL)
+        or folder == home
+        or folder in home.parents
+    ):
+        raise ValueError("Bu klasör seçilemez (kök, ev klasörünün kendisi, gizli ya da sistem klasörü).")
+    if not folder.is_dir():
+        raise ValueError("Klasör bulunamadı. Önce klasörü oluştur, sonra yolunu yaz.")
+    return str(folder)
+
+
+def arac_ayar_yaz(body: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(body, dict) or body.get("arac") not in konular.ARAC_KATALOG:
+        raise ValueError("Bilinmeyen araç.")
+    aid = body["arac"]
+    tum = arac_ayar()
+    a = tum[aid]
+    if "acik" in body:
+        if not isinstance(body["acik"], bool):
+            raise ValueError("Araç ayarı açık/kapalı olmalı.")
+        a["acik"] = body["acik"]
+    if "klasor" in body:
+        value = body["klasor"]
+        if not isinstance(value, str):
+            raise ValueError("Klasör yolu yazı olmalı (boşaltmak için boş bırak).")
+        a["klasor"] = arac_klasor_dogrula(value.strip()) if value.strip() else ""
+    if "bu_konu" in body:
+        if not isinstance(body["bu_konu"], bool):
+            raise ValueError("Konu ayarı açık/kapalı olmalı.")
+        topic = ACTIVE["konu"]
+        if not topic:
+            raise ValueError("Önce bir konu aç.")
+        others = [t for t in a["konular"] if t != topic]
+        a["konular"] = others + [topic] if body["bu_konu"] else others
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / ARAC_DOSYA, {"araclar": tum})
+    ARAC_ONBELLEK.clear()
+    return tum
+
+
+def arac_blender_yol() -> str:
+    adaylar = [os.environ.get("AI_CHAT_BLENDER", "")]
+    if not adaylar[0]:
+        for kok in ("/Applications", str(Path.home() / "Applications")):
+            adaylar += sorted(glob.glob(kok + "/Blender*.app/Contents/MacOS/Blender"), reverse=True)
+    for yol in adaylar:
+        if yol and os.path.isfile(yol) and os.access(yol, os.X_OK):
+            return yol
+    return "" if adaylar[0] else (shutil.which("blender") or "")
+
+
+def _arac_ortam() -> dict[str, str]:
+    return {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR") if key in os.environ}
+
+
+def arac_blender_surum(yol: str) -> str:
+    try:
+        degisim = os.path.getmtime(yol)
+    except OSError:
+        return ""
+    eski = ARAC_SURUM.get(yol)
+    if eski and eski[0] == degisim:
+        return eski[1]
+    try:
+        done = subprocess.run([yol, "--version"], capture_output=True, text=True, timeout=30, env=_arac_ortam(), cwd=tempfile.gettempdir())
+        ilk = next((s.strip() for s in (done.stdout or "").splitlines() if s.strip().lower().startswith("blender")), "")
+    except (OSError, subprocess.SubprocessError):
+        ilk = ""
+    surum = _arac_temiz(ilk.replace("Blender", "", 1).strip())[:40]
+    if surum:
+        ARAC_SURUM[yol] = (degisim, surum)
+    return surum
+
+
+def arac_tara(klasor: Path, uzantilar: tuple[str, ...]) -> list[str]:
+    """Klasördeki (en çok 4 seviye) dosyalar, klasöre göre göreli. Gizli klasörlere ve bağlantılara girmez; çıktı klasörü sona sıralanır."""
+    kok = str(klasor)
+    bulunan: list[str] = []
+    try:
+        for yol, dizinler, dosyalar in os.walk(kok):
+            dizinler[:] = sorted(d for d in dizinler if not d.startswith(".") and not os.path.islink(os.path.join(yol, d)))
+            if yol[len(kok):].count(os.sep) >= ARAC_TARAMA_DERINLIK:
+                dizinler[:] = []
+            for dosya in sorted(dosyalar):
+                if not dosya.startswith(".") and dosya.lower().endswith(uzantilar) and not os.path.islink(os.path.join(yol, dosya)):
+                    bulunan.append(os.path.relpath(os.path.join(yol, dosya), kok))
+            if len(bulunan) > ARAC_TARAMA_MAX:
+                break
+    except OSError:
+        pass
+    bulunan.sort(key=lambda p: (p.startswith(ARAC_CIKTI_KLASOR + "/"), p.count("/"), p))
+    return [_arac_temiz(p) for p in bulunan]
+
+
+def arac_blender_durum(a: dict[str, Any]) -> dict[str, Any]:
+    yol = arac_blender_yol()
+    if not yol:
+        return {"hazir": False, "hata": "Blender bulunamadı (Applications klasöründe Blender.app yok)."}
+    klasor = a.get("klasor") or ""
+    if not klasor or not Path(klasor).is_dir():
+        return {"hazir": False, "hata": "Blender klasörü seçilmemiş ya da yok. Ayarlar, Araçlar bölümünden seç."}
+    kok = Path(klasor)
+    try:
+        calismalar = sorted((p for p in (kok / ARAC_CIKTI_KLASOR).iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        calismalar = []
+    return {
+        "hazir": True,
+        "surum": arac_blender_surum(yol),
+        "dosyalar": arac_tara(kok, (".blend",)),
+        "modeller": arac_tara(kok, konular.ARAC_MODEL_UZANTI),
+        "cikti": [_arac_temiz(p.name) for p in calismalar[:6]],
+    }
+
+
+def arac_icinde(klasor: str, goreli: str) -> Path:
+    kok = Path(klasor).resolve()
+    yol = (kok / goreli).resolve()
+    if yol != kok and kok not in yol.parents:
+        raise ValueError(f"dosya araç klasörünün dışında: {goreli}")
+    if not yol.is_file():
+        raise ValueError(f"dosya yok: {goreli}")
+    return yol
+
+
+def arac_durum(aid: str, zorla: bool = False) -> dict[str, Any]:
+    """Programın şimdiki durumu (ücretsiz; modele giden metin buradan). 45 sn önbellek."""
+    with ARAC_KILIT:
+        now = time.time()
+        eski = ARAC_ONBELLEK.get(aid)
+        if not zorla and eski and now - eski["zaman"] < ARAC_ONBELLEK_SURE:
+            return eski["durum"]
+    durum = ARAC_CALISTIRICI[aid]["durum"](arac_ayar()[aid])
+    with ARAC_KILIT:
+        ARAC_ONBELLEK[aid] = {"zaman": time.time(), "durum": durum}
+    return durum
+
+
+def arac_room_block() -> str:
+    """Bu konuda açık araçların tarifi + güncel durumu (aksi halde boş). Ek çağrı harcamaz."""
+    topic = ctx().konu
+    if not topic:
+        return ""
+    ayar = arac_ayar()
+    acik = [aid for aid, a in ayar.items() if a["acik"] and topic in a["konular"]]
+    if not acik:
+        return ""
+    return konular.arac_dil(acik) + "\n\n" + "\n\n".join(konular.arac_durum_metni(aid, arac_durum(aid)) for aid in acik) + "\n\n"
+
+
+def arac_moderator_block() -> str:
+    topic = ctx().konu
+    if not topic:
+        return ""
+    ayar = arac_ayar()
+    acik = [aid for aid, a in ayar.items() if a["acik"] and topic in a["konular"]]
+    if not acik:
+        return ""
+    adlar = ", ".join(konular.ARAC_KATALOG[a]["ad"] for a in acik)
+    return (
+        f"ARAÇ KÖPRÜSÜ AÇIK ({adlar}). Ekip programlara yalnız ```arac planıyla dokunur; planı işin uzmanı yazar, sen yazmazsın. "
+        "Aşağıdaki durum şimdi okundu ve ekibin her çağrısına da girer; 'durum gelmedi' deme, ona göre görev ver.\n\n"
+        + "\n\n".join(konular.arac_durum_metni(aid, arac_durum(aid)) for aid in acik) + "\n\n"
+    )
+
+
+def arac_payload() -> dict[str, Any]:
+    ayar = arac_ayar()
+    topic = ACTIVE["konu"]
+    katalog = []
+    for item in konular.arac_katalog_ozet():
+        yol = ARAC_CALISTIRICI[item["id"]]["kurulu"]()
+        katalog.append({**item, "kurulu": bool(yol)})
+    return {
+        "katalog": katalog,
+        "ayar": {aid: {**a, "bu_konu": bool(topic) and topic in a["konular"]} for aid, a in ayar.items()},
+        "konu": topic,
+    }
+
+
+def _arac_slug(ad: str) -> str:
+    ascii_ad = unicodedata.normalize("NFKD", ad.replace("ı", "i").replace("İ", "I")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9]+", "-", ascii_ad).strip("-")[:30] or "plan"
+
+
+def arac_surec_oldur(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (OSError, AttributeError):
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+
+    def sert() -> None:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (OSError, AttributeError):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+
+    threading.Timer(5, sert).start()
+
+
+def arac_blender_calistir(plan: dict[str, Any], a: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
+    """Blender'ı pencere açmadan, sabit betikle çalıştırır. Plan yalnız değer taşır; kaynak dosya kaydedilmez."""
+    yol = arac_blender_yol()
+    if not yol:
+        return {"tamam": False, "hata": "Blender bulunamadı."}
+    klasor = a["klasor"]
+    try:
+        kaynak = arac_icinde(klasor, plan["dosya"]) if plan["dosya"] else None
+        for adim in plan["adimlar"]:
+            if adim["islem"] == "ice_aktar":
+                arac_icinde(klasor, adim["dosya"])
+    except ValueError as exc:
+        return {"tamam": False, "hata": str(exc)}
+    degistirir, uretir = konular.arac_plan_etkisi(plan)
+    islemler = konular.ARAC_KATALOG["blender"]["islemler"]
+    cikti: Path | None = None
+    if degistirir or uretir:
+        taban = Path(klasor).resolve() / ARAC_CIKTI_KLASOR
+        stamp = f"{_arac_slug(plan['ad'])}_{time.strftime('%Y%m%d-%H%M%S')}"
+        cikti, sayac = taban / stamp, 1
+        while cikti.exists():
+            sayac += 1
+            cikti = taban / f"{stamp}-{sayac}"
+        try:
+            cikti.mkdir(parents=True)
+        except OSError as exc:
+            return {"tamam": False, "hata": f"Çıktı klasörü açılamadı: {exc}"}
+    tmp = Path(tempfile.mkdtemp(prefix="dialab_arac_"))
+    sonuc: dict[str, Any] = {"adimlar": [], "cikti": (f"{ARAC_CIKTI_KLASOR}/{cikti.name}" if cikti else "")}
+    uyarilar: list[str] = []
+    son: dict[str, Any] = {}
+    kuyruk: deque[str] = deque(maxlen=6)
+    try:
+        (tmp / "betik.py").write_text(konular.ARAC_BLENDER_BETIK, encoding="utf-8")
+        (tmp / "girdi.json").write_text(
+            json.dumps(
+                {
+                    "klasor": str(Path(klasor).resolve()),
+                    "cikti": str(cikti) if cikti else "",
+                    "adimlar": plan["adimlar"],
+                    "kaydet": degistirir,
+                    "degistirir": [k for k, v in islemler.items() if v["degistirir"]],
+                    "kare_max": konular.ARAC_KARE_MAX,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        komut = [yol, "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "3"]
+        if kaynak:
+            komut.append(str(kaynak))
+        komut += ["--python", str(tmp / "betik.py"), "--", str(tmp / "girdi.json")]
+        try:
+            proc = subprocess.Popen(
+                komut, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                env=_arac_ortam(), cwd=str(tmp), start_new_session=True,
+            )
+        except OSError as exc:
+            return {**sonuc, "tamam": False, "hata": f"Blender başlatılamadı: {exc}"}
+        job["surec"] = proc
+        if job.get("durduruldu"):
+            arac_surec_oldur(proc)
+        limit = ARAC_UYGULA_ZAMAN if (degistirir or uretir) else ARAC_OKU_ZAMAN
+
+        def zaman_asimi() -> None:
+            job["zaman_asimi"] = True
+            arac_surec_oldur(proc)
+
+        sayac_zaman = threading.Timer(limit, zaman_asimi)
+        sayac_zaman.start()
+        try:
+            for satir in proc.stdout or []:
+                if not satir.startswith(ARAC_ISARET):
+                    kuyruk.append(_arac_temiz(satir.rstrip())[:200])
+                    continue
+                try:
+                    veri = json.loads(satir[len(ARAC_ISARET):])
+                except ValueError:
+                    continue
+                if not isinstance(veri, dict):
+                    continue
+                if veri.get("basladi"):
+                    job["adim"] = int(veri.get("adim") or 0)
+                    job["islem"] = str(veri.get("islem") or "")
+                elif veri.get("son"):
+                    son = veri
+                elif "uyari" in veri:
+                    uyarilar.append(_arac_temiz(veri["uyari"])[:200])
+                elif "adim" in veri:
+                    sonuc["adimlar"].append(veri)
+            proc.wait()
+        finally:
+            sayac_zaman.cancel()
+            if proc.stdout:
+                proc.stdout.close()
+        if cikti:
+            try:
+                sonuc["dosyalar"] = [
+                    f"{p.name} ({max(p.stat().st_size // 1024, 1)} KB)" for p in sorted(cikti.iterdir()) if p.is_file()
+                ][:30]
+            except OSError:
+                sonuc["dosyalar"] = []
+        sonuc["uyarilar"] = uyarilar
+        sonuc["kopya"] = son.get("kopya") or ""
+        if job.get("durduruldu"):
+            return {**sonuc, "tamam": False, "durduruldu": True, "hata": "Durduruldu."}
+        if job.get("zaman_asimi"):
+            return {**sonuc, "tamam": False, "hata": f"Blender {limit // 60} dakikada bitmedi, durduruldu."}
+        if not son:
+            ipucu = " | ".join(kuyruk)[-300:]
+            return {**sonuc, "tamam": False, "hata": f"Blender beklenmedik şekilde kapandı (kod {proc.returncode})." + (f" Son satırlar: {ipucu}" if ipucu else "")}
+        sonuc["tamam"] = son.get("tamam") is True
+        if son.get("hata"):
+            sonuc["hata"] = str(son["hata"])
+        return sonuc
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _arac_blender_adim_metni(adim: dict[str, Any]) -> str:
+    if not adim.get("tamam"):
+        return "yapılamadı: " + _arac_temiz(adim.get("hata") or "bilinmeyen hata")
+    islem = adim.get("islem")
+    if islem == "oku":
+        kes = lambda liste, n: ", ".join(str(x) for x in liste[:n]) + (f" … (+{len(liste) - n})" if len(liste) > n else "")  # noqa: E731
+        nesneler = [f"{o.get('ad')} ({o.get('tur')})" for o in (adim.get("nesneler") or [])]
+        parcalar = [
+            f"sahne {adim.get('sahne')}, Blender {adim.get('surum')}, motor {adim.get('motor')}",
+            f"{(adim.get('cozunurluk') or [0, 0])[0]}x{(adim.get('cozunurluk') or [0, 0])[1]} (%{adim.get('yuzde')}), {adim.get('fps')} fps",
+            f"kare {adim.get('kare_bas')}-{adim.get('kare_son')}",
+            f"aktif kamera {adim.get('aktif_kamera') or 'yok'}",
+            f"{adim.get('nesne_sayisi', len(nesneler))} nesne: {kes(nesneler, 30) or 'yok'}",
+        ]
+        isiklar = [f"{i.get('ad')} ({i.get('tur')}, {i.get('guc')} W)" for i in (adim.get("isiklar") or [])]
+        if isiklar:
+            parcalar.append("ışıklar: " + kes(isiklar, 10))
+        malzemeler = adim.get("malzemeler") or []
+        if malzemeler:
+            parcalar.append("malzemeler: " + kes(malzemeler, 15))
+        return "; ".join(parcalar)
+    if islem == "ekle":
+        return f"eklendi: {adim.get('nesne')}"
+    if islem == "sil":
+        return f"silindi: {adim.get('silinen')}"
+    if islem == "ice_aktar":
+        return f"{adim.get('yeni_nesne', 0)} nesne geldi: {', '.join(str(x) for x in (adim.get('adlar') or [])[:8])}"
+    if islem in ("render", "animasyon", "dis_aktar"):
+        dosyalar = adim.get("dosyalar") or []
+        ek = f" (+{adim['toplam_dosya'] - len(dosyalar)} dosya daha)" if adim.get("toplam_dosya", 0) > len(dosyalar) else ""
+        return "yazıldı: " + (", ".join(str(d) for d in dosyalar) or "dosya yok") + ek
+    if islem == "malzeme" and adim.get("baska_kullanici"):
+        return f"tamam ({adim.get('malzeme')} başka {adim['baska_kullanici']} yerde de kullanılıyor, onlar da değişti)"
+    return "tamam"
+
+
+def arac_sonuc_satirlari(plan: dict[str, Any], sonuc: dict[str, Any]) -> list[str]:
+    katalog = konular.ARAC_KATALOG[plan["arac"]]
+    ok = sonuc.get("tamam") is True
+    lines = [f"Araç sonucu: {plan['ad']} ({katalog['ad']}) · " + ("tamam" if ok else ("durduruldu" if sonuc.get("durduruldu") else "tamamlanamadı"))]
+    verilen = {s.get("adim"): s for s in sonuc.get("adimlar") or []}
+    for sira, adim in enumerate(plan["adimlar"], 1):
+        etiket = katalog["islemler"][adim["islem"]]["etiket"]
+        got = verilen.get(sira)
+        lines.append(f"{sira}. {etiket}: " + (_arac_blender_adim_metni(got) if got else "çalışmadı"))
+    if sonuc.get("hata") and not any("yapılamadı" in l for l in lines):
+        lines.append("Hata: " + _arac_temiz(sonuc["hata"]))
+    if sonuc.get("cikti"):
+        dosyalar = sonuc.get("dosyalar") or []
+        lines.append(f"Çıktı klasörü: {sonuc['cikti']}/" + (f" ({', '.join(dosyalar[:10])})" if dosyalar else " (boş)"))
+        if sonuc.get("kopya"):
+            lines.append("Değişiklikler yeni kopyada: " + sonuc["kopya"] + ". Orijinal dosyaya dokunulmadı.")
+    elif ok:
+        lines.append("Hiçbir dosya yazılmadı.")
+    for uyari in sonuc.get("uyarilar") or []:
+        lines.append("Uyarı: " + uyari)
+    return lines
+
+
+ARAC_CALISTIRICI: dict[str, dict[str, Any]] = {
+    "blender": {"kurulu": arac_blender_yol, "durum": arac_blender_durum, "calistir": arac_blender_calistir},
+}
+
+
+def arac_is_goster(is_id: Any) -> dict[str, Any]:
+    with ARAC_KILIT:
+        job = ARAC_ISLER.get(is_id) if isinstance(is_id, str) else None
+        if job is None:
+            raise ValueError("İş bulunamadı (uygulama yeniden açılmış olabilir).")
+        return {k: v for k, v in job.items() if k not in ("surec", "zaman_asimi")}
+
+
+def arac_is_durdur(is_id: Any) -> dict[str, Any]:
+    with ARAC_KILIT:
+        job = ARAC_ISLER.get(is_id) if isinstance(is_id, str) else None
+    if job is None:
+        raise ValueError("İş bulunamadı.")
+    if job["durum"] == "calisiyor":
+        job["durduruldu"] = True
+        proc = job.get("surec")
+        if proc is not None:
+            arac_surec_oldur(proc)
+    return arac_is_goster(is_id)
+
+
+def arac_is_calis(is_id: str, plan: dict[str, Any], a: dict[str, Any], room: Oda) -> None:
+    job = ARAC_ISLER[is_id]
+    try:
+        sonuc = ARAC_CALISTIRICI[plan["arac"]]["calistir"](plan, a, job)
+    except Exception as exc:  # çalıştırıcı hatası işi askıda bırakmasın
+        hata_kaydet("arac", f"{plan['arac']}: {type(exc).__name__}: {exc}")
+        sonuc = {"tamam": False, "hata": f"Beklenmedik hata: {type(exc).__name__}"}
+    lines = arac_sonuc_satirlari(plan, sonuc)
+    metin = "\n".join(lines)[:ARAC_SONUC_MAX]
+    job["surec"] = None
+    job["ozet"] = lines
+    job["tamam"] = sonuc.get("tamam") is True
+    try:
+        with odada(room):
+            append_message("fatih", metin, label="Araç sonucu", olay={"tur": "arac"})
+            kopru_yaz("islem", f"Araç sonucu: {plan['ad']}", metin)
+    except (OSError, ValueError):
+        pass
+    ARAC_ONBELLEK.pop(plan["arac"], None)
+    job["durum"] = "durduruldu" if sonuc.get("durduruldu") else ("bitti" if job["tamam"] else "hata")  # en son: sonuç odaya yazıldıktan sonra
+
+
+def arac_is_baslat(plan: dict[str, Any], a: dict[str, Any]) -> dict[str, Any]:
+    with ARAC_KILIT:
+        if any(j["arac"] == plan["arac"] and j["durum"] == "calisiyor" for j in ARAC_ISLER.values()):
+            raise ValueError("Bu araçta başka bir iş sürüyor; bitmesini bekle ya da durdur.")
+        is_id = uuid.uuid4().hex[:12]
+        ARAC_ISLER[is_id] = {
+            "id": is_id, "arac": plan["arac"], "ad": plan["ad"], "durum": "calisiyor", "adim": 0, "toplam": len(plan["adimlar"]),
+            "islem": "", "ozet": [], "tamam": False, "baslangic": time.time(),
+        }
+        for eski in list(ARAC_ISLER)[:-ARAC_ISLER_TUTULAN]:
+            if ARAC_ISLER[eski]["durum"] != "calisiyor":
+                ARAC_ISLER.pop(eski, None)
+    threading.Thread(target=arac_is_calis, args=(is_id, plan, a, ctx()), daemon=True).start()
+    return {"is": is_id, "toplam": len(plan["adimlar"])}
+
+
+def arac_plan_denetle(plan: dict[str, Any], a: dict[str, Any]) -> None:
+    """Çalıştırmadan önce dosyaların klasörde olduğunu doğrular (ValueError)."""
+    if not a["klasor"]:
+        raise ValueError("Araç klasörü seçilmemiş. Ayarlar, Araçlar bölümünden seç.")
+    if plan["dosya"]:
+        arac_icinde(a["klasor"], plan["dosya"])
+    for adim in plan["adimlar"]:
+        if adim["islem"] == "ice_aktar":
+            arac_icinde(a["klasor"], adim["dosya"])
+
+
+def arac_islem(body: Any) -> dict[str, Any]:
+    """/api/arac: ayar, oku (durum), onizle (hiçbir şey çalıştırmaz), uygula (kullanıcının onayı şart), is, durdur."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    action = body.get("islem")
+    if action == "ayar":
+        arac_ayar_yaz(body)
+        return arac_payload()
+    if action == "is":
+        return arac_is_goster(body.get("is"))
+    if action == "durdur":
+        return arac_is_durdur(body.get("is"))
+    if action == "oku":
+        aid = body.get("arac")
+        if aid not in konular.ARAC_KATALOG:
+            raise ValueError("Bilinmeyen araç.")
+        return {**arac_payload(), "durum": arac_durum(aid, zorla=True)}
+    if action not in ("onizle", "uygula"):
+        raise ValueError("Geçersiz istek.")
+    raw = konular.arac_plan_ayikla(body.get("metin"))
+    if raw is None:
+        raise ValueError("Bu yanıtta ```arac planı yok.")
+    plan = konular.arac_plan_dogrula(raw)
+    a = arac_ayar()[plan["arac"]]
+    ad = konular.ARAC_KATALOG[plan["arac"]]["ad"]
+    if not a["acik"]:
+        raise ValueError(f"{ad} köprüsü kapalı. Ayarlar, Araçlar bölümünden aç.")
+    arac_plan_denetle(plan, a)
+    durum = arac_durum(plan["arac"], zorla=action == "uygula")
+    if action == "onizle":
+        return {
+            "arac": plan["arac"], "ad": plan["ad"], "ozet": konular.arac_plan_ozet(plan), "adim": len(plan["adimlar"]),
+            "uyari": "" if durum.get("hazir") else str(durum.get("hata") or f"{ad} hazır değil."),
+        }
+    if body.get("onay") is not True:
+        raise ValueError(f"{ad}'i çalıştırmak için onayın gerekir.")
+    if not durum.get("hazir"):
+        raise ValueError(str(durum.get("hata") or f"{ad} hazır değil."))
+    return arac_is_baslat(plan, a)
+
+
 # ---- Rapor köprüsü (0.30.0): oda raporları ve Resolve sonuçları Mac'te bir klasöre düşer, Claude projesi oradan okur ----
 # Varsayılan KAPALI. Klasörü kullanıcı seçer (DATA_DIR/kopru.json). Yalnız şunlar yazılır: "Raporla bitir" raporu,
 # Resolve uygulama sonucu ve kullanıcının bir yanıtın altındaki düğmeyle gönderdiği metin. Sohbet geçmişi ve belgeler
@@ -8533,6 +9087,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/resolve":
             self.send_json({**resolve_payload(), "kopru": kopru_ayar()})
             return
+        if path == "/api/arac":
+            self.send_json(arac_payload())
+            return
         if path == "/api/gelen":
             self.send_json({"say": gelen_say()})
             return
@@ -9225,6 +9782,13 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/resolve":
             try:
                 self.send_json(resolve_islem(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/arac":
+            try:
+                self.send_json(arac_islem(body))
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
