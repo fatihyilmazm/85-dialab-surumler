@@ -7213,7 +7213,7 @@ def resolve_islem(body: Any) -> dict[str, Any]:
     raw = konular.resolve_plan_ayikla(body.get("metin"))
     if raw is None:
         raise ValueError("Bu yanıtta ```resolve planı yok.")
-    plan = konular.resolve_plan_dogrula(raw, free)
+    plan = konular.resolve_plan_hazirla(konular.resolve_plan_dogrula(raw, free), free)
     if action == "onizle":
         return {
             "ad": plan["ad"],
@@ -7276,7 +7276,7 @@ def resolve_oto(room: Oda) -> None:
             raw = konular.resolve_plan_ayikla(found)
             if raw is None:
                 raise ValueError("planın JSON'u okunamadı.")
-            plan = konular.resolve_plan_dogrula(raw, True)
+            plan = konular.resolve_plan_hazirla(konular.resolve_plan_dogrula(raw, True), True)
         except ValueError as exc:
             append_message("fatih", f"Resolve planı reddedildi, hiçbir şey yazılmadı: {exc}", label="Resolve sonucu", olay={"tur": "resolve"})
         else:

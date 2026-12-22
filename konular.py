@@ -6350,7 +6350,7 @@ Biçim: {"ad":"kısa başlık","adimlar":[...]} en çok 40 adım, sırayla uygul
 {"islem":"sablon","klip":"hepsi","dosya":"MCP/REF/SABLON.drx","gruptan_cikar":true} (hazır node ağacı, .drx)
 {"islem":"sifirla","klip":"hepsi"} (klibin gradelerini sıfırlar)
 {"islem":"kopya","ad":"isim"} (isteğe bağlı, tek ve en başta: timeline kopyası)
-{"islem":"olc","klip":15,"nokta":0.5} (yalnız okur, yazmaz: o tek klibin kare ortasını ölçer, nokta 0-1 arası klip içindeki yer. Sonuçta luma p5/p50/p97, ortalama RGB, renk açısı, gölge teal sapması olur (+ gölge mavi-yeşile kayar, − kırmızı/sıcağa). Önce/sonra karşılaştırmak için değişiklikten önce ve sonra ayrı olc adımı yaz. Sayılar küçük resimden gelir; kesin karar Parade ve vektörskopla verilir)
+{"islem":"olc","klip":15,"nokta":0.5} (yalnız okur, yazmaz: o tek klibin kare ortasını ölçer, nokta 0-1 arası klip içindeki yer. Sonuçta luma p5/p50/p97, ortalama RGB, renk açısı, gölge teal sapması olur (+ gölge mavi-yeşile kayar, − kırmızı/sıcağa). Yazdığın tek klibi uygulama yazmadan önce ve sonra kendiliğinden ölçer; CDL, şablon ve sıfırlamadan önce kopya alır. Başka nokta ya da klip ölçmek istersen olc adımı yaz. Sayılar küçük resimden gelir; kesin karar Parade ve vektörskopla verilir)
 Sınır: node eklenemez, CST/OFX ayarı yazılamaz, silme, render ve kayıt yok. Yazdığın sayı ölçüm değil başlangıç değeridir; ölçmediğini 'ölçülmedi' diye yaz. Sonucu uygulama odaya Resolve sonucu olarak yazar."""
 
 
@@ -6495,6 +6495,41 @@ def resolve_plan_dogrula(raw: Any, serbest: bool = False) -> dict:
     return {"ad": ad, "adimlar": adimlar, "otomatik_kopya": otomatik}
 
 
+RESOLVE_OLC_OTO_MAX = 4  # yazılan klip başına kendiliğinden önce/sonra ölçüm: en çok bu kadar klip
+RESOLVE_KOPYA_ISTEYEN = ("cdl", "sablon", "sifirla")  # eski değeri okunamaz ya da ağacı değiştirir: geri dönüş kopyadır
+
+
+def resolve_plan_hazirla(plan: dict, serbest: bool) -> dict:
+    """Doğrulanmış plana güvenlik adımlarını ekler (modellere çağrı kaybettirmez, ölçüm ücretsizdir):
+    1) serbest projede de CDL, şablon ya da sıfırlama varsa başa kopya: eski değer okunamaz, geri dönüş kopya timeline'dır;
+    2) yazılan her tek klip için yazmadan önce ve sonra ölçüm (en çok 4 klip, aynı nokta). Modelin yazdığı ölçüm korunur."""
+    adimlar = [dict(a) for a in plan["adimlar"]]
+    otomatik = bool(plan.get("otomatik_kopya"))
+    yazanlar = [i for i, a in enumerate(adimlar) if a["islem"] in RESOLVE_YAZAN]
+    if not yazanlar:
+        return {**plan, "adimlar": adimlar, "otomatik_kopya": otomatik}
+    if serbest and adimlar[0]["islem"] != "kopya" and any(adimlar[i]["islem"] in RESOLVE_KOPYA_ISTEYEN for i in yazanlar):
+        adimlar.insert(0, {"islem": "kopya", "ad": ""})
+        otomatik = True
+        yazanlar = [i + 1 for i in yazanlar]
+    hedefler: list[Any] = []
+    for i in yazanlar:
+        klip = adimlar[i]["klip"]
+        if klip != "hepsi" and klip not in hedefler:
+            hedefler.append(klip)
+    ilk, son = yazanlar[0], yazanlar[-1]
+    for klip in hedefler[:RESOLVE_OLC_OTO_MAX]:
+        olcumler = [(i, a) for i, a in enumerate(adimlar) if a["islem"] == "olc" and a["klip"] == klip]
+        nokta = olcumler[0][1]["nokta"] if olcumler else 0.5
+        if len(adimlar) < RESOLVE_ADIM_MAX and not any(i < ilk for i, _ in olcumler):
+            adimlar.insert(ilk, {"islem": "olc", "klip": klip, "nokta": nokta, "oto": True})
+            ilk += 1
+            son += 1
+        if len(adimlar) < RESOLVE_ADIM_MAX and not any(i > son for i, _ in olcumler):
+            adimlar.append({"islem": "olc", "klip": klip, "nokta": nokta, "oto": True})
+    return {**plan, "adimlar": adimlar, "otomatik_kopya": otomatik}
+
+
 def _resolve_secici_metni(klip: Any) -> str:
     if klip == "hepsi":
         return "tüm klipler"
@@ -6521,7 +6556,7 @@ def resolve_plan_ozet(plan: dict, serbest: bool) -> list[str]:
         if islem == "kopya":
             continue
         if islem == "olc":
-            what = f"kare ölçülür (klibin %{adim['nokta'] * 100:g} noktası, yalnız okur)"
+            what = f"kare ölçülür (klibin %{adim['nokta'] * 100:g} noktası, yalnız okur)" + (" · önce/sonra karşılaştırma için kendiliğinden eklendi" if adim.get("oto") else "")
         elif islem == "cdl":
             fmt = lambda v: " ".join(f"{x:g}" for x in v)  # noqa: E731
             what = (
@@ -6858,7 +6893,8 @@ def uygula(r, girdi):
     if kopya is None and not serbest and yazar:
         kopya = {"islem": "kopya", "ad": ""}
     if kopya is not None:
-        ad = temiz_ad(kopya.get("ad") or (str(tl.GetName()) + "_DIALAB")) + "_" + time.strftime("%H%M%S")
+        taban = re.sub(r"(?:_DIALAB(?:_\d{6})?)+$", "", str(tl.GetName()))  # önceki turların ekleri birikmesin
+        ad = temiz_ad(kopya.get("ad") or (taban + "_DIALAB")) + "_" + time.strftime("%H%M%S")
         yeni = tl.DuplicateTimeline(ad)
         if not yeni:
             rapor.update(tamam=False, hata="Timeline kopyası alınamadı; hiçbir şey yazılmadı.")
