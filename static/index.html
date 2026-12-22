@@ -799,6 +799,7 @@
           <button type="button" class="as-tab" data-sec="kullanim"><span aria-hidden="true">▤</span> Kullanım</button>
           <button type="button" class="as-tab" data-sec="zamanli"><span aria-hidden="true">⏲</span> Zamanlı turlar</button>
           <button type="button" class="as-tab" data-sec="ogrenilen"><span aria-hidden="true">✚</span> Öğrenilenler</button>
+          <button type="button" class="as-tab" data-sec="resolve"><span aria-hidden="true">◐</span> Resolve köprüsü</button>
           <button type="button" class="as-tab" data-sec="gizlilik"><span aria-hidden="true">⌂</span> Gizlilik ve veriler</button>
           <hr />
           <button type="button" class="as-tab" data-sec="guncelleme"><span aria-hidden="true">↻</span> Güncelleme ve sürüm</button>
@@ -977,6 +978,30 @@
             <div class="version-actions">
               <button type="button" id="ogrenilenEkle" class="ghost-button small">Kartları ekle (çağrı harcamaz)</button>
               <button type="button" id="ogrenilenIstem" class="ghost-button small">Kart biçimini kopyala</button>
+            </div>
+          </section>
+
+          <section class="as-sec" data-sec="resolve" data-title="Resolve köprüsü" hidden>
+            <p class="field-hint">Odadaki yapay zekâlar DaVinci Resolve için renk planı yazabilir. Yanıtın altında "Resolve'a uygula" düğmesi çıkar; planı görüp onaylarsan uygulama Resolve'a yazar. Yapay zekâlar yine yalnız metin yazar ve ek çağrı harcanmaz. Onay vermeden hiçbir şey yazılmaz. Yazma hep timeline kopyasında olur; yalnız serbest dediğin projede doğrudan yazılır. Resolve Studio açık olmalı ve Tercihler, Sistem, Genel bölümünde Harici betik "Yerel" seçili olmalı.</p>
+            <label class="as-row">
+              <div><b>Resolve köprüsü</b><small>Kapalıyken hiçbir odaya Resolve tarifi girmez.</small></div>
+              <span class="check-line"><input id="resAcik" type="checkbox" aria-label="Resolve köprüsü açık" /> Açık</span>
+            </label>
+            <label class="as-row">
+              <div><b>Bu konuda kullan</b><small>Açık konunun odalarındaki her çağrıya kısa bir Resolve tarifi ve güncel Resolve durumu girer.</small></div>
+              <span class="check-line"><input id="resKonu" type="checkbox" aria-label="Bu konuda kullan" /> Bu konuda</span>
+            </label>
+            <div class="as-row">
+              <div><b>Serbest proje</b><small>Bu adlı Resolve projesinde kopya şartı yoktur, doğrudan yazılır. Boşsa her proje kopyada çalışır.</small></div>
+              <span class="version-actions"><input id="resSerbest" class="as-input" type="text" maxlength="80" autocomplete="off" placeholder="Resolve proje adı" aria-label="Serbest proje adı" /> <button type="button" id="resSerbestKaydet" class="ghost-button small">Kaydet</button></span>
+            </div>
+            <div class="as-row">
+              <div><b>Resolve'a bağlan ve oku</b><small id="resDurum" class="as-note"></small></div>
+              <span class="version-actions"><button type="button" id="resOku" class="ghost-button small">Resolve'u oku</button></span>
+            </div>
+            <div class="as-row">
+              <div><b>Rapor köprüsü klasörü</b><small>"Raporla bitir" raporları, Resolve sonuçları ve yanıtın altında "Claude'a gönder" dediğin metinler bu klasöre dosya olarak yazılır; Claude projesi oradan okur. Sohbet geçmişin ve belgelerin yazılmaz. Boşsa kapalıdır.</small></div>
+              <span class="version-actions"><input id="kopruKlasor" class="as-input" type="text" maxlength="300" autocomplete="off" placeholder="/Users/ad/Downloads/CLAUDE/Dialab_Koprusu" aria-label="Rapor köprüsü klasörü" /> <button type="button" id="kopruKaydet" class="ghost-button small">Kaydet</button></span>
             </div>
           </section>
 
@@ -1228,6 +1253,33 @@
       <p id="gelStatus" class="settings-message" role="status"></p>
     </aside>
 
+    <div id="resBackdrop" class="backdrop" hidden></div>
+    <aside id="resPanel" class="settings-panel destek-panel" aria-label="Resolve planı" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">RESOLVE · onayınla uygulanır</p>
+          <h2 id="resBaslik">Resolve planı</h2>
+        </div>
+        <button id="resKapat" class="close-button" type="button" aria-label="Resolve planını kapat">×</button>
+      </div>
+      <section class="destek-section">
+        <div class="settings-group">
+          <p id="resUyari" class="field-hint" hidden></p>
+          <ul id="resOzet" class="field-hint"></ul>
+          <p class="field-hint">Yapay zekâ çağrısı harcamaz. Uygula'ya basmadan Resolve'a hiçbir şey yazılmaz.</p>
+          <div class="clean-actions">
+            <button id="resUygula" type="button" class="update-now">Resolve'a uygula</button>
+            <button id="resVazgec" type="button" class="ghost-button small">Vazgeç</button>
+          </div>
+        </div>
+        <div id="resSonucKutu" class="settings-group" hidden>
+          <h3>Sonuç</h3>
+          <ul id="resSonuc" class="field-hint"></ul>
+        </div>
+      </section>
+      <p id="resMesaj" class="settings-message" role="status"></p>
+    </aside>
+
     <template id="messageTemplate">
       <article class="message">
         <div class="avatar"></div>
@@ -1246,5 +1298,6 @@
     <script src="/harita.js" defer></script>
     <script src="/senaryo.js" defer></script>
     <script src="/mekan.js" defer></script>
+    <script src="/resolve.js" defer></script>
   </body>
 </html>

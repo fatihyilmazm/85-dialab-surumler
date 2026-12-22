@@ -6093,9 +6093,10 @@ KADRO_SABLONLAR.append(
 # kullanıcı onları kendi Mac'inde "Değişmez ilkeler" adlı kural kartı olarak yazar (her çağrıya gider).
 # Motor karışımı kullanıcı kararıyla GPT ağırlıklı: 6 GPT, 3 Claude (teknik tarafta bir Claude).
 _CL_SINIR = (
-    " Araç çalıştıramaz, Resolve'a dokunamaz, görüntüye bakıp ölçemezsin. Ölçülmemiş şeyi 'denenmedi' diye "
+    " Araç çalıştıramaz, Resolve'a kendin dokunamaz, görüntüye bakıp ölçemezsin; Resolve köprüsü açıksa Resolve "
+    "işini yalnız ```resolve planı yazarak önerirsin, uygulama kullanıcı onaylarsa uygular. Ölçülmemiş şeyi 'denenmedi' diye "
     "işaretle; sayı, işlev ya da sürüm bilgisi uydurma. Odada 'Değişmez ilkeler' kartı varsa ona aykırı öneri "
-    "getirme. En çok 6 satır yaz."
+    "getirme. En çok 6 satır yaz (varsa plan bloğu hariç)."
 )
 KADRO_SABLONLAR.append(
     {
@@ -6266,3 +6267,451 @@ def mekan_istemi(adim: str, b: dict) -> str:
     else:
         parts += ["- Hatayı düzelt, mekânı olduğu gibi koru. Yanıtın bir ```sculta bloğu olsun (tam betik)."]
     return "\n".join(parts) + "\n"
+
+
+# ---- Resolve köprüsü (0.30.0) ---------------------------------------------------------------------------
+# Modeller yine yalnız METİN yazar: yanıtın sonuna bir ```resolve planı (JSON) koyarlar. Planı UYGULAMA süzer,
+# kullanıcıya gösterir; kullanıcı "Uygula" derse uygulama kullanıcının Mac'inde Resolve'un kendi Python
+# arayüzüyle yazar. Onaysız hiçbir şey yazılmaz; silme, render, proje kaydı, node ekleme yoktur. Orijinal timeline'a
+# yazılmaz: plan timeline KOPYASINDA uygulanır. Tek istisna kullanıcının "serbest proje" olarak adlandırdığı
+# Resolve projesidir (Ayarlar'da; varsayılan boş): orada doğrudan yazılabilir. Kişisel zevk ve LUT adları depoya girmez.
+
+RESOLVE_ADIM_MAX = 40
+RESOLVE_NODE_MAX = 30
+RESOLVE_DURUM_MAX = 3000
+RESOLVE_KLIP_GOSTER = 80
+RESOLVE_LUT_GOSTER = 40
+RESOLVE_ISLEMLER = ("kopya", "cdl", "lut", "node", "sablon", "sifirla")
+RESOLVE_LUT_UZANTI = (".cube", ".3dl", ".dat")
+RESOLVE_SABLON_UZANTI = (".drx",)
+
+RESOLVE_DIL = """RESOLVE KÖPRÜSÜ (bu konuda açık)
+Resolve'a sen dokunamazsın, yalnız metin yazarsın. Renk işi önereceksen yanıtının sonuna ```resolve bloğu (JSON) koy: uygulama planı kullanıcıya gösterir, kullanıcı onaylarsa Resolve'a o uygular; onaysız hiçbir şey yazılmaz. Bloğu yalnız Resolve ya da renk işi sana verilmişse yaz, diğerleri düz metinle söylesin. Yanıtta en çok bir blok olsun. Aşağıdaki RESOLVE DURUMU'nda olmayan klip ya da LUT uydurma; 'Değişmez ilkeler' kartına aykırı plan yazma.
+Biçim: {"ad":"kısa başlık","adimlar":[...]} en çok 40 adım, sırayla uygulanır. Her adımda "klip": dosya adı, durumdaki sıra numarası (1, 2…) ya da "hepsi".
+{"islem":"cdl","klip":"hepsi","node":2,"slope":[1,1,1],"offset":[0,0,0],"power":[1,1,1],"doygunluk":1} (slope 0.05-4, offset -1..1, power 0.1-4, doygunluk 0-4; yazmadığın değer nötr kalır)
+{"islem":"lut","klip":"hepsi","node":5,"dosya":"MCP/REF/Look/LOOK.cube"} (yalnız durumdaki listeden; .cube .3dl .dat)
+{"islem":"node","klip":"hepsi","node":3,"acik":false} (node aç/kapat)
+{"islem":"sablon","klip":"hepsi","dosya":"MCP/REF/SABLON.drx","gruptan_cikar":true} (hazır node ağacı, .drx)
+{"islem":"sifirla","klip":"hepsi"} (klibin gradelerini sıfırlar)
+{"islem":"kopya","ad":"isim"} (isteğe bağlı, tek ve en başta: timeline kopyası)
+Sınır: node eklenemez, CST/OFX ayarı yazılamaz, silme, render ve kayıt yok. Yazdığın sayı ölçüm değil başlangıç değeridir; ölçmediğini 'ölçülmedi' diye yaz. Sonucu uygulama odaya Resolve sonucu olarak yazar."""
+
+
+def _resolve_temiz_satir(value: Any, ad: str, uzun: int) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{ad} yazı olmalı.")
+    if not value.strip() or len(value) > uzun:
+        raise ValueError(f"{ad} boş olamaz ve en çok {uzun} karakter olabilir.")
+    for char in value:
+        if unicodedata.category(char) in ("Cc", "Cf", "Co", "Cs"):
+            raise ValueError(f"{ad} görünmeyen ya da denetim karakteri içeremez.")
+    return value.strip()
+
+
+def _resolve_sayi(value: Any, ad: str, dusuk: float, yuksek: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        raise ValueError(f"{ad} bir sayı olmalı.")
+    if not dusuk <= value <= yuksek:
+        raise ValueError(f"{ad} {dusuk:g} ile {yuksek:g} arasında olmalı.")
+    return round(float(value), 5)
+
+
+def _resolve_uclu(value: Any, ad: str, varsayilan: list, dusuk: float, yuksek: float) -> list:
+    if value is None:
+        return list(varsayilan)
+    if not isinstance(value, list) or len(value) != 3:
+        raise ValueError(f"{ad} üç sayı olmalı (R, G, B).")
+    return [_resolve_sayi(v, ad, dusuk, yuksek) for v in value]
+
+
+def _resolve_klip(value: Any) -> Any:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError("klip bir dosya adı, sıra numarası ya da \"hepsi\" olmalı.")
+    if isinstance(value, int):
+        if not 1 <= value <= 5000:
+            raise ValueError("klip sıra numarası 1'den başlar.")
+        return value
+    text = _resolve_temiz_satir(value, "klip", 160)
+    return "hepsi" if text.lower() == "hepsi" else text
+
+
+def _resolve_yol(value: Any, uzantilar: tuple) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError("dosya yolu boş olamaz.")
+    if len(value) > 200:
+        raise ValueError("dosya yolu çok uzun.")
+    for char in value:
+        if unicodedata.category(char) in ("Cc", "Cf", "Co", "Cs"):
+            raise ValueError("dosya yolunda görünmeyen karakter olamaz.")
+    if value.startswith(("/", "~")) or "\\" in value:
+        raise ValueError("dosya yolu LUT klasörüne göre göreli olmalı (başında / ya da ~ olmaz).")
+    if any(part in ("", ".", "..") for part in value.split("/")):
+        raise ValueError("dosya yolunda boş, . ya da .. bölümü olamaz.")
+    if not value.lower().endswith(uzantilar):
+        raise ValueError("dosya türü kabul edilmiyor (" + ", ".join(uzantilar) + ").")
+    return value
+
+
+def resolve_plan_ayikla(text: Any) -> dict | None:
+    """Yanıttaki ```resolve bloğunu (JSON nesnesi) verir; blok yoksa None. Blok var ama okunamıyorsa ValueError."""
+    if not isinstance(text, str):
+        return None
+    found = re.search(r"```resolve[ \t]*\n(.*?)```", text, re.S | re.I)
+    if not found:
+        return None
+    try:
+        value = json.loads(found.group(1).strip())
+    except ValueError as exc:
+        raise ValueError("```resolve bloğundaki JSON okunamadı; virgül ve tırnakları kontrol et.") from exc
+    if not isinstance(value, dict):
+        raise ValueError("Plan bir JSON nesnesi olmalı: {\"ad\": ..., \"adimlar\": [...]}.")
+    return value
+
+
+def _resolve_adim(sira: int, adim: Any) -> dict:
+    if not isinstance(adim, dict):
+        raise ValueError(f"{sira}. adım bir JSON nesnesi olmalı.")
+    islem = adim.get("islem")
+    if islem not in RESOLVE_ISLEMLER:
+        raise ValueError(f"{sira}. adımda bilinmeyen işlem: {islem}. İzin verilenler: {', '.join(RESOLVE_ISLEMLER)}.")
+    try:
+        if islem == "kopya":
+            ad = adim.get("ad") or ""
+            return {"islem": "kopya", "ad": _resolve_temiz_satir(ad, "kopya adı", 60) if ad else ""}
+        out: dict[str, Any] = {"islem": islem, "klip": _resolve_klip(adim.get("klip"))}
+        if islem in ("cdl", "lut", "node"):
+            node = adim.get("node")
+            if isinstance(node, bool) or not isinstance(node, int) or not 1 <= node <= RESOLVE_NODE_MAX:
+                raise ValueError(f"node 1 ile {RESOLVE_NODE_MAX} arasında bir tam sayı olmalı.")
+            out["node"] = node
+        if islem == "cdl":
+            out["slope"] = _resolve_uclu(adim.get("slope"), "slope", [1.0, 1.0, 1.0], 0.05, 4.0)
+            out["offset"] = _resolve_uclu(adim.get("offset"), "offset", [0.0, 0.0, 0.0], -1.0, 1.0)
+            out["power"] = _resolve_uclu(adim.get("power"), "power", [1.0, 1.0, 1.0], 0.1, 4.0)
+            sat = adim.get("doygunluk")
+            out["doygunluk"] = 1.0 if sat is None else _resolve_sayi(sat, "doygunluk", 0.0, 4.0)
+        elif islem == "lut":
+            out["dosya"] = _resolve_yol(adim.get("dosya"), RESOLVE_LUT_UZANTI)
+        elif islem == "node":
+            if not isinstance(adim.get("acik"), bool):
+                raise ValueError("acik true ya da false olmalı.")
+            out["acik"] = adim["acik"]
+        elif islem == "sablon":
+            out["dosya"] = _resolve_yol(adim.get("dosya"), RESOLVE_SABLON_UZANTI)
+            grup = adim.get("gruptan_cikar", False)
+            if not isinstance(grup, bool):
+                raise ValueError("gruptan_cikar true ya da false olmalı.")
+            out["gruptan_cikar"] = grup
+        return out
+    except ValueError as exc:
+        raise ValueError(f"{sira}. adım ({islem}): {exc}") from exc
+
+
+def resolve_plan_dogrula(raw: Any, serbest: bool = False) -> dict:
+    """Plan JSON'unu denetler ve temizler (ValueError). serbest değilse başa kopya adımı eklenir."""
+    if not isinstance(raw, dict):
+        raise ValueError("Plan bir JSON nesnesi olmalı: {\"ad\": ..., \"adimlar\": [...]}.")
+    adimlar_ham = raw.get("adimlar")
+    if not isinstance(adimlar_ham, list) or not adimlar_ham:
+        raise ValueError("Planda en az bir adım olmalı.")
+    if len(adimlar_ham) > RESOLVE_ADIM_MAX:
+        raise ValueError(f"Planda en çok {RESOLVE_ADIM_MAX} adım olabilir.")
+    adimlar = [_resolve_adim(i, a) for i, a in enumerate(adimlar_ham, 1)]
+    kopyalar = [i for i, a in enumerate(adimlar) if a["islem"] == "kopya"]
+    if kopyalar and kopyalar != [0]:
+        raise ValueError("kopya adımı tek olmalı ve en başta durmalı.")
+    if all(a["islem"] == "kopya" for a in adimlar):
+        raise ValueError("Planda kopyadan başka bir adım olmalı.")
+    otomatik = False
+    if not serbest and not kopyalar:
+        adimlar.insert(0, {"islem": "kopya", "ad": ""})
+        otomatik = True
+    ad = raw.get("ad")
+    ad = _resolve_temiz_satir(ad, "plan adı", 60) if ad else "Resolve planı"
+    return {"ad": ad, "adimlar": adimlar, "otomatik_kopya": otomatik}
+
+
+def _resolve_secici_metni(klip: Any) -> str:
+    if klip == "hepsi":
+        return "tüm klipler"
+    if isinstance(klip, int):
+        return f"{klip}. klip"
+    return str(klip)
+
+
+def resolve_plan_ozet(plan: dict, serbest: bool) -> list[str]:
+    """Kullanıcının onaylamadan önce göreceği satırlar: ne yazılacak, nereye."""
+    adimlar = plan["adimlar"]
+    kopya = adimlar[0]["islem"] == "kopya"
+    lines = [f"Plan: {plan['ad']}"]
+    if kopya:
+        lines.append("Önce timeline'ın kopyası alınır; her şey kopyada yapılır, orijinal timeline'a dokunulmaz.")
+    elif serbest:
+        lines.append("Bu proje serbest olarak işaretli: değişiklikler doğrudan geçerli timeline'a yazılır.")
+    else:
+        lines.append("Önce timeline'ın kopyası alınır; her şey kopyada yapılır, orijinal timeline'a dokunulmaz.")
+    for sira, adim in enumerate(adimlar, 1):
+        islem, hedef = adim["islem"], _resolve_secici_metni(adim.get("klip"))
+        if islem == "kopya":
+            continue
+        if islem == "cdl":
+            fmt = lambda v: " ".join(f"{x:g}" for x in v)  # noqa: E731
+            what = (
+                f"{adim['node']}. node CDL: slope {fmt(adim['slope'])}, offset {fmt(adim['offset'])}, "
+                f"power {fmt(adim['power'])}, doygunluk {adim['doygunluk']:g}"
+            )
+        elif islem == "lut":
+            what = f"{adim['node']}. node'a LUT: {adim['dosya']}"
+        elif islem == "node":
+            what = f"{adim['node']}. node'u " + ("aç" if adim["acik"] else "kapat")
+        elif islem == "sablon":
+            what = f"node ağacı şablonu: {adim['dosya']}" + (" (renk grubundan çıkarılır)" if adim["gruptan_cikar"] else "")
+        else:
+            what = "bütün gradeleri sıfırla"
+        lines.append(f"{sira}. {what} → {hedef}")
+    return lines
+
+
+def resolve_durum_metni(durum: Any) -> str:
+    """Resolve'dan okunan durumu modellere gidecek kısa metne çevirir (RESOLVE_DURUM_MAX karakteri aşmaz)."""
+    if not isinstance(durum, dict) or not durum.get("baglandi"):
+        hata = re.sub(r"\s+", " ", str((durum or {}).get("hata") or "bilinmeyen sebep"))[:300]
+        return f"RESOLVE DURUMU: Resolve'a bağlanılamadı ({hata}). Plan yazma; kullanıcıya bağlantıyı düzeltmesini söyle."
+    clips = durum.get("klipler") or []
+    rule = (
+        "Bu proje serbest: orijinal timeline'a doğrudan yazılabilir."
+        if durum.get("serbest")
+        else "Yazılanlar timeline kopyasında yapılır."
+    )
+    lines = [f"RESOLVE DURUMU (şimdi okundu): proje {durum.get('proje', '')}, timeline {durum.get('timeline', '')}, {len(clips)} klip. {rule}"]
+    for clip in clips[:RESOLVE_KLIP_GOSTER]:
+        labels = ", ".join(str(x) for x in (clip.get("etiketler") or [])[:9])
+        lines.append(f"{clip.get('sira')}. {clip.get('ad')} | {clip.get('kodek', '')} | {clip.get('node', '?')} node" + (f" | {labels}" if labels else ""))
+    if len(clips) > RESOLVE_KLIP_GOSTER:
+        lines.append(f"… (+{len(clips) - RESOLVE_KLIP_GOSTER} klip daha; adla ya da \"hepsi\" ile seç)")
+    luts = durum.get("lutlar") or []
+    if luts:
+        lines.append("LUT ve şablon dosyaları: " + ", ".join(luts[:RESOLVE_LUT_GOSTER]))
+    return "\n".join(lines)[:RESOLVE_DURUM_MAX]
+
+
+# Resolve'un kendi Python arayüzüyle konuşan yardımcı. Uygulama bunu `python3 -I -c` ile çalıştırır (yeni dosya yok),
+# girdiyi stdin'den JSON olarak verir, son satırdaki JSON'u okur. Yalnız aşağıdaki sabit işlemleri bilir; modelin yazdığı
+# hiçbir metin kod olarak çalıştırılmaz. Python 3.9 ile uyumlu kalmalıdır (Mac'in sistem Python'u).
+RESOLVE_YARDIMCI = r'''
+import json, os, re, sys, time
+
+TABAN = "/Library/Application Support/Blackmagic Design/DaVinci Resolve"
+IZINLI = ("kopya", "cdl", "lut", "node", "sablon", "sifirla")
+BAGLANTI_HATASI = ("Resolve'a bağlanılamadı. Resolve (Studio) açık olmalı ve Resolve > Tercihler > Sistem > Genel "
+                   "bölümünde Harici betik kullanımı 'Yerel' seçilmeli. Ücretsiz Resolve harici betiğe izin vermez.")
+
+
+def kucult(s):
+    return str(s).replace("ı", "i").replace("İ", "i").replace("I", "i").lower().strip()
+
+
+def baglan(girdi):
+    modul = girdi.get("modul") or (TABAN + "/Developer/Scripting/Modules")
+    os.environ.setdefault("RESOLVE_SCRIPT_API", TABAN + "/Developer/Scripting")
+    os.environ.setdefault("RESOLVE_SCRIPT_LIB", "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so")
+    sys.path.insert(0, modul)
+    try:
+        import DaVinciResolveScript as dvr
+        return dvr.scriptapp("Resolve")
+    except Exception:
+        return None
+
+
+def klipler(tl):
+    sonuc = []
+    for ti in range(1, int(tl.GetTrackCount("video") or 0) + 1):
+        for item in tl.GetItemListInTrack("video", ti) or []:
+            sonuc.append(item)
+    return sonuc
+
+
+def klip_adi(item):
+    try:
+        mpi = item.GetMediaPoolItem()
+        ad = mpi.GetClipProperty("File Name") if mpi else None
+    except Exception:
+        ad = None
+    return ad or item.GetName()
+
+
+def lut_koku(girdi):
+    return girdi.get("lut") or (TABAN + "/LUT")
+
+
+def lutlar(kok, sinir=60):
+    bulunan = []
+    try:
+        for yol, dizinler, dosyalar in os.walk(kok):
+            dizinler.sort()
+            if yol[len(kok):].count(os.sep) >= 5:
+                dizinler[:] = []
+            for d in sorted(dosyalar):
+                if d.lower().endswith((".cube", ".3dl", ".dat", ".drx")):
+                    bulunan.append(os.path.relpath(os.path.join(yol, d), kok))
+            if len(bulunan) > 3000:
+                break
+    except OSError:
+        pass
+    bulunan.sort(key=lambda p: (not p.startswith("MCP/"), p))
+    return bulunan[:sinir]
+
+
+def durum(r, girdi):
+    proje = r.GetProjectManager().GetCurrentProject()
+    if not proje:
+        return {"baglandi": False, "hata": "Resolve'da açık proje yok."}
+    tl = proje.GetCurrentTimeline()
+    if not tl:
+        return {"baglandi": False, "hata": "Projede açık timeline yok."}
+    ad = proje.GetName() or ""
+    serbest_ad = girdi.get("serbest_ad") or ""
+    cikti = []
+    for sira, item in enumerate(klipler(tl), 1):
+        try:
+            g = item.GetNodeGraph(1)
+            n = int(g.GetNumNodes())
+            etiket = [g.GetNodeLabel(i) or "" for i in range(1, min(n, 12) + 1)]
+        except Exception:
+            n, etiket = 0, []
+        try:
+            mpi = item.GetMediaPoolItem()
+            kodek = (mpi.GetClipProperty("Video Codec") if mpi else "") or ""
+        except Exception:
+            kodek = ""
+        cikti.append({"sira": sira, "ad": klip_adi(item), "kodek": kodek, "node": n, "etiketler": etiket})
+    return {"baglandi": True, "proje": ad, "timeline": tl.GetName(), "serbest": bool(serbest_ad) and kucult(ad) == kucult(serbest_ad),
+            "klipler": cikti, "lutlar": lutlar(lut_koku(girdi))}
+
+
+def sec(items, klip):
+    if klip == "hepsi":
+        return list(items)
+    if isinstance(klip, int):
+        return [items[klip - 1]] if 1 <= klip <= len(items) else []
+    hedef = kucult(klip)
+    sonuc = []
+    for item in items:
+        adlar = {kucult(klip_adi(item)), kucult(item.GetName())}
+        adlar |= {a.rsplit(".", 1)[0] for a in list(adlar)}
+        if hedef in adlar:
+            sonuc.append(item)
+    return sonuc
+
+
+def yol_coz(kok, goreli):
+    tam = os.path.join(kok, goreli)
+    gercek, gercek_kok = os.path.realpath(tam), os.path.realpath(kok)
+    if not (gercek + os.sep).startswith(gercek_kok + os.sep) or not os.path.isfile(gercek):
+        return None
+    return tam
+
+
+def temiz_ad(ad):
+    return re.sub(r"[^\w .\-]", "_", ad)[:60]
+
+
+def uygula(r, girdi):
+    plan = girdi.get("plan") or {}
+    adimlar = plan.get("adimlar") or []
+    for sira, adim in enumerate(adimlar, 1):
+        if not isinstance(adim, dict) or adim.get("islem") not in IZINLI:
+            return {"tamam": False, "baglandi": True, "hata": "%d. adımda izin verilmeyen işlem; hiçbir şey yazılmadı." % sira, "adimlar": []}
+    if not any(a.get("islem") != "kopya" for a in adimlar):
+        return {"tamam": False, "baglandi": True, "hata": "Planda yazılacak adım yok.", "adimlar": []}
+    proje = r.GetProjectManager().GetCurrentProject()
+    tl = proje.GetCurrentTimeline() if proje else None
+    if not tl:
+        return {"tamam": False, "baglandi": False, "hata": "Resolve'da açık proje ya da timeline yok.", "adimlar": []}
+    serbest_ad = girdi.get("serbest_ad") or ""
+    serbest = bool(serbest_ad) and kucult(proje.GetName() or "") == kucult(serbest_ad)
+    rapor = {"tamam": True, "baglandi": True, "serbest": serbest, "proje": proje.GetName(), "kopya": None, "adimlar": []}
+    kopya = adimlar[0] if adimlar[0].get("islem") == "kopya" else None
+    if kopya is None and not serbest:
+        kopya = {"islem": "kopya", "ad": ""}
+    if kopya is not None:
+        ad = temiz_ad(kopya.get("ad") or (str(tl.GetName()) + "_DIALAB")) + "_" + time.strftime("%H%M%S")
+        yeni = tl.DuplicateTimeline(ad)
+        if not yeni:
+            rapor.update(tamam=False, hata="Timeline kopyası alınamadı; hiçbir şey yazılmadı.")
+            return rapor
+        proje.SetCurrentTimeline(yeni)
+        tl = yeni
+        rapor["kopya"] = ad
+    items = klipler(tl)
+    kok = lut_koku(girdi)
+    if any(a.get("islem") in ("lut", "sablon") for a in adimlar):
+        try:
+            proje.RefreshLUTList()
+        except Exception:
+            pass
+    for sira, adim in enumerate(adimlar, 1):
+        islem = adim["islem"]
+        if islem == "kopya":
+            continue
+        sonuc = {"adim": sira, "islem": islem, "tamam": 0, "hata": []}
+        rapor["adimlar"].append(sonuc)
+        hedefler = sec(items, adim.get("klip"))
+        if not hedefler:
+            sonuc["hata"].append("Klip bulunamadı: %s" % adim.get("klip"))
+            continue
+        yol = None
+        if islem in ("lut", "sablon"):
+            yol = yol_coz(kok, adim.get("dosya", ""))
+            if yol is None:
+                sonuc["hata"].append("Dosya yok ya da LUT klasörünün dışında: %s" % adim.get("dosya"))
+                continue
+        for item in hedefler:
+            ad = klip_adi(item)
+            try:
+                g = item.GetNodeGraph(1)
+                if islem in ("cdl", "lut", "node") and not 1 <= int(adim["node"]) <= int(g.GetNumNodes()):
+                    sonuc["hata"].append("%s: %s. node yok (klipte %s node var)" % (ad, adim["node"], g.GetNumNodes()))
+                    continue
+                if islem == "cdl":
+                    f = lambda v: " ".join("%.5f" % x for x in v)
+                    ok = item.SetCDL({"NodeIndex": str(adim["node"]), "Slope": f(adim["slope"]), "Offset": f(adim["offset"]),
+                                      "Power": f(adim["power"]), "Saturation": "%.5f" % adim["doygunluk"]})
+                elif islem == "lut":
+                    ok = g.SetLUT(adim["node"], yol)
+                elif islem == "node":
+                    ok = g.SetNodeEnabled(adim["node"], bool(adim["acik"]))
+                elif islem == "sablon":
+                    if adim.get("gruptan_cikar") and item.GetColorGroup():
+                        item.RemoveFromColorGroup()
+                    ok = g.ApplyGradeFromDRX(yol, 0)
+                else:
+                    ok = g.ResetAllGrades()
+                if ok:
+                    sonuc["tamam"] += 1
+                else:
+                    sonuc["hata"].append("%s: Resolve kabul etmedi" % ad)
+            except Exception as exc:
+                sonuc["hata"].append("%s: %s" % (ad, exc))
+    if any(s["hata"] for s in rapor["adimlar"]):
+        rapor["tamam"] = False
+    return rapor
+
+
+def ana():
+    girdi = json.loads(sys.stdin.read())
+    r = baglan(girdi)
+    if not r:
+        cikti = {"baglandi": False, "tamam": False, "hata": BAGLANTI_HATASI}
+    elif girdi.get("islem") == "oku":
+        cikti = durum(r, girdi)
+    else:
+        cikti = uygula(r, girdi)
+    print(json.dumps(cikti, ensure_ascii=False))
+
+
+try:
+    ana()
+except Exception as exc:
+    print(json.dumps({"baglandi": False, "tamam": False, "hata": "Resolve işlemi başarısız: %s" % exc}, ensure_ascii=False))
+'''

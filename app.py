@@ -23,6 +23,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
@@ -3667,6 +3668,7 @@ def run_speakers(
     """
     answers: list[tuple[dict[str, Any], str]] = []
     total_rounds = info["rounds"]
+    room_block = room_block + resolve_room_block()  # Resolve köprüsü açıksa tarif + güncel durum (ek çağrı yok)
     # Belge varsa modellere tamamı değil, içindekiler + mesajla ilgili bölümler gider.
     try:
         document = belge.context_for(ctx().docs, user_message)
@@ -6382,6 +6384,7 @@ def finish_meeting(topic: str, room: str, info: dict[str, Any], with_report: boo
             else:
                 run_state.add_error(f"Toplantı raporu yazılamadı ({result.error}); ücretsiz özet yazıldı.")
         append_message(who or engine, text, label="Toplantı raporu", olay={"tur": "rapor"})
+        kopru_yaz("rapor", f"Toplantı raporu: {info.get('gundem') or kind.get('ad') or 'Toplantı'}", text)
     konular.toplanti_bitir(KONULAR_DIR, topic, room)
     return f"Toplantı bitti ({minutes} dk, {spent} çağrı)."
 
@@ -6822,6 +6825,291 @@ SECURITY_HEADERS = {
 }
 
 
+# ---- Resolve köprüsü (0.30.0) ---------------------------------------------------------------------------
+# Ayar DATA_DIR/resolve.json'da durur (varsayılan KAPALI; arkadaş paketinde de kapalı). Açıkken ve konu seçilmişse
+# o konunun odalarındaki her çağrıya kısa bir Resolve tarifi + güncel Resolve durumu girer (ek model çağrısı yok).
+# Resolve'a yalnız kullanıcının "Uygula" onayıyla ve konular.RESOLVE_YARDIMCI'daki sabit işlemlerle yazılır.
+RESOLVE_DOSYA = "resolve.json"
+RESOLVE_ONBELLEK: dict[str, Any] = {"zaman": 0.0, "durum": None}
+RESOLVE_ONBELLEK_SURE = 45  # saniye: aynı mesajın çağrıları Resolve'u yeniden okumasın
+RESOLVE_OKU_ZAMAN = 25
+RESOLVE_UYGULA_ZAMAN = 120
+RESOLVE_KILIT = threading.Lock()
+
+
+def resolve_ayar() -> dict[str, Any]:
+    try:
+        raw = json.loads((DATA_DIR / RESOLVE_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    topics = [t for t in (raw.get("konular") or []) if isinstance(t, str)][:50]
+    free = raw.get("serbest_proje")
+    return {
+        "acik": raw.get("acik") is True,
+        "konular": topics,
+        "serbest_proje": free if isinstance(free, str) and len(free) <= 80 else "",
+    }
+
+
+def resolve_ayar_yaz(body: Any) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    ayar = resolve_ayar()
+    if "acik" in body:
+        if not isinstance(body["acik"], bool):
+            raise ValueError("Resolve köprüsü ayarı açık/kapalı olmalı.")
+        ayar["acik"] = body["acik"]
+    if "serbest_proje" in body:
+        value = body["serbest_proje"]
+        if not isinstance(value, str) or len(value) > 80 or any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+            raise ValueError("Serbest proje adı en çok 80 karakterlik tek satır olmalı.")
+        ayar["serbest_proje"] = value.strip()
+    if "bu_konu" in body:
+        if not isinstance(body["bu_konu"], bool):
+            raise ValueError("Konu ayarı açık/kapalı olmalı.")
+        topic = ACTIVE["konu"]
+        if not topic:
+            raise ValueError("Önce bir konu aç.")
+        others = [t for t in ayar["konular"] if t != topic]
+        ayar["konular"] = others + [topic] if body["bu_konu"] else others
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / RESOLVE_DOSYA, ayar)
+    RESOLVE_ONBELLEK.update({"zaman": 0.0, "durum": None})
+    return ayar
+
+
+def resolve_calistir(islem: str, plan: dict[str, Any] | None = None, serbest_ad: str = "") -> dict[str, Any]:
+    """Yardımcı betiği ayrı bir Python işleminde çalıştırır (Resolve'un harici betik arayüzü). Çıktı JSON sözlüğüdür."""
+    girdi = {
+        "islem": islem,
+        "plan": plan,
+        "serbest_ad": serbest_ad or "",
+        "modul": os.environ.get("AI_CHAT_RESOLVE_MODUL", ""),
+        "lut": os.environ.get("AI_CHAT_RESOLVE_LUT", ""),
+    }
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR") if key in os.environ}
+    limit = RESOLVE_OKU_ZAMAN if islem == "oku" else RESOLVE_UYGULA_ZAMAN
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", konular.RESOLVE_YARDIMCI],
+            input=json.dumps(girdi, ensure_ascii=False),
+            capture_output=True,
+            text=True,
+            timeout=limit,
+            env=env,
+            cwd=tempfile.gettempdir(),
+        )
+    except subprocess.TimeoutExpired:
+        return {"baglandi": False, "tamam": False, "hata": f"Resolve {limit} saniyede yanıt vermedi (açık bir pencere ya da iş onu bekletiyor olabilir)."}
+    except OSError as exc:
+        return {"baglandi": False, "tamam": False, "hata": f"Resolve yardımcısı başlatılamadı: {exc}"}
+    for line in reversed((done.stdout or "").strip().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                value = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                return value
+    return {"baglandi": False, "tamam": False, "hata": "Resolve yardımcısından okunabilir yanıt gelmedi."}
+
+
+def resolve_oku(zorla: bool = False) -> dict[str, Any]:
+    """Resolve'un şimdiki durumu (proje, timeline, klipler, node sayıları, LUT listesi). Salt okunur; kısa süre önbelleğe alınır."""
+    with RESOLVE_KILIT:
+        now = time.time()
+        if not zorla and RESOLVE_ONBELLEK["durum"] is not None and now - RESOLVE_ONBELLEK["zaman"] < RESOLVE_ONBELLEK_SURE:
+            return RESOLVE_ONBELLEK["durum"]
+        state = resolve_calistir("oku", None, resolve_ayar()["serbest_proje"])
+        RESOLVE_ONBELLEK.update({"zaman": now, "durum": state})
+        return state
+
+
+def resolve_room_block() -> str:
+    """Köprü açık ve bu konu seçiliyse her çağrıya giren tarif + güncel durum (aksi halde boş)."""
+    ayar = resolve_ayar()
+    topic = ctx().konu
+    if not ayar["acik"] or not topic or topic not in ayar["konular"]:
+        return ""
+    return konular.RESOLVE_DIL + "\n\n" + konular.resolve_durum_metni(resolve_oku()) + "\n\n"
+
+
+def resolve_payload() -> dict[str, Any]:
+    ayar = resolve_ayar()
+    return {"ayar": {**ayar, "bu_konu": bool(ACTIVE["konu"]) and ACTIVE["konu"] in ayar["konular"]}, "konu": ACTIVE["konu"]}
+
+
+def resolve_sonuc_satirlari(plan: dict[str, Any], sonuc: dict[str, Any]) -> list[str]:
+    lines = [f"Resolve sonucu (plan: {plan['ad']})"]
+    if not sonuc.get("baglandi", True) and sonuc.get("hata"):
+        return lines + [sonuc["hata"]]
+    if sonuc.get("hata"):
+        lines.append(sonuc["hata"])
+    if sonuc.get("kopya"):
+        lines.append(f"Timeline kopyası: {sonuc['kopya']} (orijinale dokunulmadı).")
+    elif sonuc.get("serbest"):
+        lines.append("Serbest proje: doğrudan geçerli timeline'a yazıldı.")
+    for step in sonuc.get("adimlar") or []:
+        lines.append(f"- {step['adim']}. adım ({step['islem']}): {step['tamam']} klipte yapıldı" + (f"; sorun: {'; '.join(step['hata'][:3])}" if step["hata"] else ""))
+    lines.append("Tamamı yapıldı." if sonuc.get("tamam") else "Bazı adımlar yapılamadı.")
+    lines.append("Ölçüm değil: Resolve'a yazıldı, görüntüde kontrol edilmedi.")
+    return lines
+
+
+def resolve_islem(body: Any) -> dict[str, Any]:
+    """/api/resolve: ayar, oku, onizle (hiçbir şey yazmaz) ve uygula (kullanıcının onayı şart)."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    action = body.get("islem")
+    if action == "ayar":
+        resolve_ayar_yaz(body)
+        return resolve_payload()
+    if action not in ("oku", "onizle", "uygula"):
+        raise ValueError("Geçersiz istek.")
+    ayar = resolve_ayar()
+    if not ayar["acik"]:
+        raise ValueError("Resolve köprüsü kapalı. Resolve panelinden aç.")
+    if action == "oku":
+        return {**resolve_payload(), "durum": resolve_oku(zorla=True)}
+    state = resolve_oku(zorla=action == "uygula")
+    free = bool(state.get("serbest"))
+    raw = konular.resolve_plan_ayikla(body.get("metin"))
+    if raw is None:
+        raise ValueError("Bu yanıtta ```resolve planı yok.")
+    plan = konular.resolve_plan_dogrula(raw, free)
+    if action == "onizle":
+        return {
+            "ad": plan["ad"],
+            "ozet": konular.resolve_plan_ozet(plan, free),
+            "serbest": free,
+            "adim": len(plan["adimlar"]),
+            "uyari": "" if state.get("baglandi") else str(state.get("hata") or "Resolve'a bağlanılamadı."),
+        }
+    if body.get("onay") is not True:
+        raise ValueError("Resolve'a yazmak için onayın gerekir.")
+    result = resolve_calistir("uygula", plan, ayar["serbest_proje"])
+    RESOLVE_ONBELLEK.update({"zaman": 0.0, "durum": None})
+    lines = resolve_sonuc_satirlari(plan, result)
+    text = "\n".join(lines)
+    try:
+        append_message("fatih", text, label="Resolve sonucu", olay={"tur": "resolve"})
+    except (OSError, ValueError):
+        pass
+    kopru_yaz("resolve", f"Resolve sonucu: {plan['ad']}", text)
+    return {"sonuc": result, "ozet": lines}
+
+
+# ---- Rapor köprüsü (0.30.0): oda raporları ve Resolve sonuçları Mac'te bir klasöre düşer, Claude projesi oradan okur ----
+# Varsayılan KAPALI. Klasörü kullanıcı seçer (DATA_DIR/kopru.json). Yalnız şunlar yazılır: "Raporla bitir" raporu,
+# Resolve uygulama sonucu ve kullanıcının bir yanıtın altındaki düğmeyle gönderdiği metin. Sohbet geçmişi ve belgeler
+# ASLA yazılmaz. Dosyalar tarih sıralı adlıdır; SON.md en yenilerin listesidir. Yalnız kendi yazdığımız dosyalar silinir.
+KOPRU_DOSYA = "kopru.json"
+KOPRU_TUTULAN = 60
+KOPRU_LISTE = 15
+KOPRU_METIN_MAX = 40_000
+KOPRU_TURLER = ("rapor", "resolve", "not")
+KOPRU_AD_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?-(?:rapor|resolve|not)\.md$")
+KOPRU_YASAK_YOL = ("/System", "/usr", "/bin", "/sbin", "/etc", "/Library", "/private/etc", "/var/root", "/Applications")
+KOPRU_KILIT = threading.Lock()
+
+
+def kopru_ayar() -> dict[str, str]:
+    try:
+        raw = json.loads((DATA_DIR / KOPRU_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    folder = raw.get("klasor") if isinstance(raw, dict) else ""
+    return {"klasor": folder if isinstance(folder, str) else ""}
+
+
+def kopru_ayar_yaz(body: Any) -> dict[str, str]:
+    if not isinstance(body, dict) or not isinstance(body.get("klasor"), str):
+        raise ValueError("Klasör yolu yazı olmalı (kapatmak için boş bırak).")
+    value = body["klasor"].strip()
+    if value:
+        if len(value) > 300 or any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+            raise ValueError("Klasör yolu geçersiz.")
+        folder = Path(value).expanduser()
+        if not folder.is_absolute():
+            raise ValueError("Klasör yolu tam yol olmalı (örnek: /Users/ad/Downloads/CLAUDE/Dialab_Koprusu).")
+        if any(part.startswith(".") for part in folder.parts[1:]) or any(
+            str(folder) == bad or str(folder).startswith(bad + "/") for bad in KOPRU_YASAK_YOL
+        ):
+            raise ValueError("Bu klasör seçilemez (gizli ya da sistem klasörü).")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if not (folder / "SON.md").exists():
+                (folder / "SON.md").write_text("# Dialab köprüsü\n\nHenüz kayıt yok.\n", encoding="utf-8")
+        except OSError as exc:
+            raise ValueError(f"Klasöre yazılamadı: {exc}") from exc
+        value = str(folder)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / KOPRU_DOSYA, {"klasor": value})
+    return {"klasor": value}
+
+
+def kopru_yaz(tur: str, baslik: str, metin: str) -> str | None:
+    """Köprü klasörüne bir kayıt yazar. Klasör seçilmemişse ya da yazılamazsa sessizce None (akışı bozmaz)."""
+    folder_text = kopru_ayar()["klasor"]
+    if not folder_text or tur not in KOPRU_TURLER or not isinstance(metin, str) or not metin.strip():
+        return None
+    folder = Path(folder_text)
+    try:
+        room = ctx()
+        place = topic_entry(room.konu).get("name", "") if room.konu else ""
+        with KOPRU_KILIT:
+            folder.mkdir(parents=True, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            name, count = f"{stamp}-{tur}.md", 1
+            while (folder / name).exists():
+                count += 1
+                name = f"{stamp}-{count}-{tur}.md"
+            head = re.sub(r"\s+", " ", baslik).strip()[:120] or "Kayıt"
+            body = (
+                f"# {head}\n\n- Tür: {tur}\n- Zaman: {time.strftime('%d.%m.%Y %H:%M')}\n"
+                + (f"- Proje: {place}\n" if place else "")
+                + f"\n{metin.strip()[:KOPRU_METIN_MAX]}\n"
+            )
+            (folder / name).write_text(body, encoding="utf-8")
+            files = sorted((p for p in folder.iterdir() if p.is_file() and KOPRU_AD_RE.match(p.name)), key=lambda p: p.name)
+            for old in files[:-KOPRU_TUTULAN]:
+                old.unlink()
+            files = files[-KOPRU_TUTULAN:]
+            rows = []
+            for path in reversed(files[-KOPRU_LISTE:]):
+                try:
+                    title = path.read_text(encoding="utf-8").splitlines()[0].lstrip("# ").strip()
+                except (OSError, IndexError):
+                    title = path.name
+                rows.append(f"- {path.name}: {title}")
+            (folder / "SON.md").write_text(
+                "# Dialab köprüsü: son kayıtlar\n\nEn yeni üstte. Ayrıntı için dosyayı aç.\n\n" + "\n".join(rows) + "\n",
+                encoding="utf-8",
+            )
+        return name
+    except (OSError, ValueError):
+        return None
+
+
+def kopru_islem(body: Any) -> dict[str, Any]:
+    """/api/kopru: klasörü ayarla (ya da kapat), ya da kullanıcının seçtiği bir metni köprüye yaz."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    action = body.get("islem")
+    if action == "ayar":
+        return {"ayar": kopru_ayar_yaz(body)}
+    if action == "yaz":
+        if not kopru_ayar()["klasor"]:
+            raise ValueError("Köprü klasörü seçilmemiş.")
+        name = kopru_yaz("not", str(body.get("baslik") or "Gönderilen metin"), body.get("metin") or "")
+        if name is None:
+            raise ValueError("Köprüye yazılamadı (metin boş ya da klasöre erişilemiyor).")
+        return {"ayar": kopru_ayar(), "dosya": name}
+    raise ValueError("Geçersiz istek.")
+
+
 class AppHandler(BaseHTTPRequestHandler):
     server_version = "YaziOdasi/1.0"
     # Yarım kalan bir bağlantı sunucu iş parçacığını sonsuza dek tutmasın.
@@ -6912,6 +7200,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/gelistirici":
             self.send_json(gelistirici_durum())
+            return
+        if path == "/api/resolve":
+            self.send_json({**resolve_payload(), "kopru": kopru_ayar()})
             return
         if path == "/api/zamanli":
             self.send_json(zamanli_durum())
@@ -7568,6 +7859,20 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
             self.send_json(gelistirici_durum())
+            return
+
+        if path == "/api/resolve":
+            try:
+                self.send_json(resolve_islem(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/kopru":
+            try:
+                self.send_json(kopru_islem(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
         if path == "/api/ogrenilen":
