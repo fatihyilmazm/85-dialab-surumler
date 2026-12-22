@@ -6350,7 +6350,7 @@ Biçim: {"ad":"kısa başlık","adimlar":[...]} en çok 40 adım, sırayla uygul
 {"islem":"sablon","klip":"hepsi","dosya":"MCP/REF/SABLON.drx","gruptan_cikar":true} (hazır node ağacı, .drx)
 {"islem":"sifirla","klip":"hepsi"} (klibin gradelerini sıfırlar)
 {"islem":"kopya","ad":"isim"} (isteğe bağlı, tek ve en başta: timeline kopyası)
-{"islem":"olc","klip":15,"nokta":0.5} (yalnız okur, yazmaz: o tek klibin kare ortasını ölçer, nokta 0-1 arası klip içindeki yer. Sonuçta luma p5/p50/p97, ortalama RGB, renk açısı, gölge teal sapması olur. Önce/sonra karşılaştırmak için değişiklikten önce ve sonra ayrı olc adımı yaz. Sayılar küçük resimden gelir; kesin karar Parade ve vektörskopla verilir)
+{"islem":"olc","klip":15,"nokta":0.5} (yalnız okur, yazmaz: o tek klibin kare ortasını ölçer, nokta 0-1 arası klip içindeki yer. Sonuçta luma p5/p50/p97, ortalama RGB, renk açısı, gölge teal sapması olur (+ gölge mavi-yeşile kayar, − kırmızı/sıcağa). Önce/sonra karşılaştırmak için değişiklikten önce ve sonra ayrı olc adımı yaz. Sayılar küçük resimden gelir; kesin karar Parade ve vektörskopla verilir)
 Sınır: node eklenemez, CST/OFX ayarı yazılamaz, silme, render ve kayıt yok. Yazdığın sayı ölçüm değil başlangıç değeridir; ölçmediğini 'ölçülmedi' diye yaz. Sonucu uygulama odaya Resolve sonucu olarak yazar."""
 
 

@@ -7182,7 +7182,9 @@ def resolve_sonuc_satirlari(plan: dict[str, Any], sonuc: dict[str, Any]) -> list
     if measured:
         lines.append(
             "Ölçüm notu: sayılar Resolve'un küçük resminden (video seviyesinden açılmış; gerçek parade'de siyah ~40-60 görünür). "
-            "Karşılaştırma için aynı klibi önce ve sonra ölç; kesin karar Parade ve vektörskopla verilir."
+            "Karşılaştırma için aynı klibi önce ve sonra ölç; kesin karar Parade ve vektörskopla verilir. "
+            "Gölgede teal sapması = en koyu %20 pikselde (G+B)/2 − R: + gölge mavi-yeşile kayar, − kırmızı/sıcağa; 0'a yakın nötr. "
+            "Işıkta sıcaklık = en açık %5 pikselde R − B."
         )
     if not wrote and measured:
         lines.append("Yalnız ölçüldü, hiçbir şey yazılmadı.")
