@@ -1,17 +1,17 @@
 {
-  "surum": "0.38.0",
-  "notlar": "Claude'dan gelen görevler onaysız çalışabilir: Ayarlar › Resolve köprüsü › \"Claude'a bağlı projeler\" listesinde bir projeyi \"Onaysız\" işaretlersen Claude'un o projeye bıraktığı görev kart beklemeden hemen çalışır (motordayken sesle yönetmek için). Varsayılan kapalı ve sınırlı: görev başına en çok 30 çağrı, günde en çok 200 çağrı (Ayarlar'dan değişir, 0 hepsini kapatır); aşacaksa ya da çağrı sayısı hesaplanamıyorsa görev yine kartta onayını bekler, nedeni kartta yazar. Harcanan çağrı köprüdeki başladı ve yanıt kayıtlarında yazar, odada da her zamanki gibi görünür. Oda ve proje açma, uyandırma ve diğer kurallar aynı.",
+  "surum": "0.38.1",
+  "notlar": "Ayarlar penceresi kaydırma düzeltmesi: pencere kısa olduğunda (ör. 650-700 piksel yüksek ekran) alt satırlar kesiliyordu ve tekerlekle kaydırılamıyordu; örneğin Resolve köprüsü bölümünde \"Claude'a bağlı projeler\", \"Görevler onaysız çalışsın\" ve \"Claude'u anında uyandır\" satırlarına inilemiyordu. Artık içerik pencere içinde kayar.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "71929e5e0444cdca4bb006e235f46186a150c770c34050694d123ae1f9159f1f",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "8ca1b0be262e3278f47eb53b592f649318b926a5ce9d6a4ceca65ce4e8be8629",
+    "VERSION": "eb3cd4f6051f5a6680cc7714422909a174f91a4ecb8be514b30aa24d918a9db6",
     "app.py": "bc4978691e1b98bce803e0bf71ca1f2b41a09536d2c939417217595ca7d1e082",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "96940b3a62e0e96a7dd142f9a19c85674032bc7b96bbfb485535b3be714a0f1c",
     "konular.py": "fb0fe52608e0a4a9f69f23b1fb39b1abdfa5e27bb38f65c6968eb03548698bee",
     "static/app.js": "ea92fe01398490f9cb42a493e6b14ccb6d78169522c177c2a97f2ccc5b873e1c",
-    "static/degisiklikler.js": "d329029f1577f22baa08bac38fc834a9e964c815cad6dec241ad90c82364d4f4",
+    "static/degisiklikler.js": "e6181e346d8bb4db04199c106a77c751ec25a6c16a8e5c45941e4ba3a6bac5aa",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
     "static/dil_en.js": "3f95b6256c5dbf6ea7c41c644ba8925841aae1c4b5ca4ea6bc31b2a6981a5a30",
     "static/gorev.js": "7f37d51c29a4677e36251279f2dbf23b22be8daeb2b251dc0577c98642dc4548",
@@ -22,6 +22,6 @@
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "732a772af461c18bdbe48ce86c156c13238386e11775bef1f947370294e15ec4",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "9df2d77edd5e120410298dfdad2cf719f728bce0a477833795596ad8674482cc"
+    "static/styles.css": "18c73de7aea9dea57896dedc31df8b0670b76731ae2158ebe66768a13ea44c55"
   }
 }
