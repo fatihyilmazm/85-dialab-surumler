@@ -796,6 +796,7 @@ KADRO_AMAC_MAX = 600
 KADRO_AD_MAX = 30
 KADRO_NEDEN_MAX = 200
 KADRO_ROL_MAX = 4000
+KADRO_KISILIK_MAX = 600  # kişilik (ton ve tavır) kısa kalsın: istemi şişirmez
 KADRO_MAX_UYE = 18  # 3 ana yapay zekâ + en çok 15 adlı üye (app.MAX_EXTRAS + 3)
 ENGINES = ("gpt", "claude", "gemini")
 _ENGINE_LABELS = {"gpt": "GPT", "claude": "Claude", "gemini": "Gemini"}
@@ -838,6 +839,18 @@ def kadro_save(path: Path, amac: Any, unvan: Any = None, hazir: bool = True, tur
     }
     _write_json(path, data)
     return data
+
+
+def kisilik_temizle(value: Any, name: str) -> str:
+    """Üyenin kişiliği (ton ve tavır): boş olabilir, yazı olmalı, en çok KADRO_KISILIK_MAX karakter."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"'{name}' kişiliği yazı olmalı.")
+    text = re.sub(r"[ \t]+", " ", _clean_text(value, KADRO_KISILIK_MAX + 1))
+    if len(text) > KADRO_KISILIK_MAX:
+        raise ValueError(f"'{name}' kişiliği en fazla {KADRO_KISILIK_MAX} karakter olabilir.")
+    return text
 
 
 def _clean_name(value: Any) -> str:
@@ -886,6 +899,7 @@ def kadro_uyeler_dogrula(raw: Any) -> list[dict]:
                 "son": bool(item.get("son", False)) and not main,
                 "tetik": "" if main else tetik_temizle(item.get("tetik", ""), name),
                 "seviye": _kadro_seviye(item.get("seviye", ""), name),
+                "kisilik": kisilik_temizle(item.get("kisilik"), name),
             }
         )
     return cast
@@ -938,7 +952,7 @@ def kadro_oneri_duzelt(raw: Any, limit: int = 4) -> list[dict]:
                 "ana": False,
                 "son": False,
                 "tetik": "",
-                "seviye": "",
+                "seviye": "", "kisilik": "",
             }
         )
         if len(cast) >= limit:
@@ -1772,7 +1786,7 @@ def _sablon_uyeleri(sablon: dict) -> list[dict]:
                     "ana": False,
                     "son": uye[2],
                     "tetik": rol["tetik"] if uye[3] else "",
-                    "seviye": "",
+                    "seviye": "", "kisilik": "",
                 }
             )
         else:  # (ad, yapay zekâ, rol, neden, açık[, son[, tetik]])
@@ -1786,7 +1800,7 @@ def _sablon_uyeleri(sablon: dict) -> list[dict]:
                     "ana": False,
                     "son": len(uye) > 5 and bool(uye[5]),
                     "tetik": uye[6] if len(uye) > 6 else "",
-                    "seviye": "",
+                    "seviye": "", "kisilik": "",
                 }
             )
     return _siradisi_ekle(cast if sablon.get("adli") else kadro_ana_ata(cast))
@@ -1800,7 +1814,7 @@ def _siradisi_ekle(cast: list[dict]) -> list[dict]:
     rol = ROLLER["siradisi"]
     member = {
         "ad": rol["ad"], "motor": rol["motor"], "rol": rol["rol"], "neden": rol["neden"],
-        "acik": True, "ana": False, "son": False, "tetik": rol["tetik"], "seviye": "",
+        "acik": True, "ana": False, "son": False, "tetik": rol["tetik"], "seviye": "", "kisilik": "",
     }
     at = next((i for i, m in enumerate(cast) if m["son"]), len(cast))
     return cast[:at] + [member] + cast[at:]
@@ -2744,6 +2758,181 @@ def kullanim_ekle(
     _write_json(path, data)
 
 
+def kullanim_kisi_toplam(path: Path | None) -> dict[str, dict[str, int]]:
+    """Saklanan günlerdeki (son KULLANIM_GUN gün) çağrı ve hata sayısı, kişi adına göre. Model çağırmaz."""
+    data = _read_json(path) if path is not None and path.is_file() else {}
+    days = data.get("gunler") if isinstance(data.get("gunler"), dict) else {}
+    out: dict[str, dict[str, int]] = {}
+    for day in days.values():
+        for key, row in (day.items() if isinstance(day, dict) else ()):
+            if isinstance(row, dict):
+                total = out.setdefault(key.split("\t")[0], {"cagri": 0, "hata": 0})
+                total["cagri"] += _sayi(row.get("cagri"))
+                total["hata"] += _sayi(row.get("hata"))
+    return out
+
+
+# ---- Ekip analizi (0.48.0) --------------------------------------------------------------------------
+# Odadaki kayıtlardan sayılır: kim ne kadar konuştu, ne kadar uzun yazdı, kim kimin adını anarak üstüne koydu,
+# kimi kullanıcı doğrudan çağırdı. Model çağırmaz, hiçbir yere yazmaz, sonuca sohbet metni girmez.
+# Puan, sıralama ve kazanan yok (pozitif sinerji): gözlemler yalnız denge ve eksik içindir; üye sırası kadronun sırasıdır.
+EKIP_ANALIZ_MIN = 6  # bundan az yanıtla gözlem yazılmaz
+ALAN_AD = {
+    "renk": "Renk", "montaj": "Kurgu", "sosyal": "Sosyal medya", "cekim": "Çekim", "uretim": "Yapay zekâ üretimi",
+    "strateji": "Strateji", "yapi": "Yapı", "karakter": "Karakter", "diyalog": "Diyalog", "sahne": "Sahne",
+    "bicim": "Biçim", "surec": "Süreç",
+}
+
+
+def _analiz_metin(text: str) -> str:
+    """Adları aramak için: şapkasız küçük harf, yalnız harf-rakam sözcükleri (Esin'in -> 'esin in')."""
+    return " " + " ".join(re.findall(r"[a-z0-9]+", bilgi_fold(text or ""))) + " "
+
+
+def _ortalama(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def ekip_analizi(
+    mesajlar: list[dict],
+    uyeler: list[dict],
+    sureler: dict[str, list[float]] | None = None,
+    kullanim: dict[str, dict[str, int]] | None = None,
+) -> dict:
+    """Odanın ekip analizi. mesajlar: [{actor, label, text}] (sohbetten), uyeler: kadro üyeleri (ad, motor, rol, acik, ana,
+    son, tetik, token, kisilik), sureler: {kişi: [saniye]}, kullanim: {kişi: {cagri, hata}} (kişi = sohbetteki yazar adı)."""
+
+    def author(member: dict) -> str:
+        return _ad_anahtar(_ENGINE_LABELS.get(member["motor"], "") if member.get("ana") else member["ad"])
+
+    def lookup(table: dict | None, member: dict) -> Any:
+        wanted = author(member)
+        return next((v for k, v in (table or {}).items() if _ad_anahtar(k) == wanted), None)
+
+    members = []
+    for item in uyeler:
+        names = {_analiz_metin(item["ad"]).strip()}
+        if item.get("ana"):
+            names.add(_ENGINE_LABELS.get(item["motor"], "").lower())
+        members.append(
+            {
+                "uye": item, "yazar": author(item), "adlar": {n for n in names if n},
+                "uzunluk": [], "soru": 0, "anma": 0, "anilan": 0, "cagrilan": 0,
+            }
+        )
+    by_author = {m["yazar"]: m for m in members}
+    users = 0
+    for message in mesajlar:
+        text = str(message.get("text") or "")
+        if message.get("actor") == "fatih":
+            users += 1
+            seen: set[str] = set()
+            for tag in re.findall(r"(?<![\w])@([\w]+)", bilgi_fold(text)):
+                key = _ad_anahtar(tag)
+                for m in members:
+                    if key and key == m["uye"].get("token") and key not in seen:
+                        m["cagrilan"] += 1
+                        seen.add(key)
+            continue
+        label = message.get("label")
+        who = by_author.get(_ad_anahtar(label) if label else _ad_anahtar(_ENGINE_LABELS.get(str(message.get("actor")), "")))
+        if who is None:
+            continue
+        who["uzunluk"].append(len(text.strip()))
+        who["soru"] += 1 if "?" in text else 0
+        padded = _analiz_metin(text)
+        named = [m for m in members if m is not who and any(f" {n} " in padded for n in m["adlar"])]
+        who["anma"] += 1 if named else 0
+        for m in named:
+            m["anilan"] += 1
+
+    total = sum(len(m["uzunluk"]) for m in members)
+    enough = total >= EKIP_ANALIZ_MIN
+    rows = []
+    for m in members:
+        item = m["uye"]
+        count = len(m["uzunluk"])
+        times = lookup(sureler, item) or []
+        used = lookup(kullanim, item) or {}
+        role = str(item.get("rol") or "")
+        area = bilgi_konu(item["ad"], role)
+        rows.append(
+            {
+                "token": item.get("token", ""), "ad": item["ad"], "motor": item["motor"], "acik": bool(item.get("acik", True)),
+                "mesaj": count, "pay": round(100 * count / total) if total else 0,
+                "ort": round(_ortalama(m["uzunluk"])), "en_uzun": max(m["uzunluk"], default=0),
+                "soru": m["soru"], "anma": m["anma"], "anilan": m["anilan"], "cagrilan": m["cagrilan"],
+                "sure": round(_ortalama(times)) if times else 0,
+                "cagri": _sayi(used.get("cagri")), "hata": _sayi(used.get("hata")),
+                "alan": ALAN_AD.get(area or "", ""), "yetenek": (re.split(r"(?<=[.!?])\s", role.strip())[0] if role.strip() else "")[:110],
+                "kisilik": bool(str(item.get("kisilik") or "").strip()),
+                "guclu": [], "gozlem": [], "_u": m["uzunluk"], "_t": times,
+            }
+        )
+
+    def others(row: dict, key: str) -> list[float]:
+        return [x for r in rows if r is not row for x in r[key]]
+
+    always = [r for r, m in zip(rows, members) if r["acik"] and not m["uye"].get("tetik")]
+    always_ids = {id(r) for r in always}
+    typical = sorted(r["mesaj"] for r in always)
+    median = typical[len(typical) // 2] if typical else 0
+    for r, m in zip(rows, members):
+        if r["alan"]:
+            r["guclu"].append(f"Alanı: {r['alan']}")
+        if r["anilan"] >= 2:
+            r["guclu"].append(f"Başkaları adını {r['anilan']} kez anarak üstüne koydu")
+        if r["mesaj"] >= 4 and r["anma"] / r["mesaj"] >= 0.5:
+            r["guclu"].append(f"Başkalarının fikrinin üstüne koyuyor ({r['anma']}/{r['mesaj']} yanıt)")
+        if r["cagrilan"] >= 2:
+            r["guclu"].append(f"Sen {r['cagrilan']} kez doğrudan çağırdın")
+        if not enough or not r["acik"]:
+            continue
+
+        def note(code: str, text: str, advice: str = "") -> None:
+            r["gozlem"].append({"kod": code, "metin": text, "oneri": advice})
+
+        rest_len, rest_time = others(r, "_u"), others(r, "_t")
+        rest_avg = _ortalama(rest_len)
+        if r["mesaj"] == 0 and not m["uye"].get("tetik"):
+            note("sessiz", "Odada açık ama hiç yanıt yazmadı.")
+        if r["mesaj"] >= 3 and len(rest_len) >= 3:
+            if r["ort"] >= 400 and r["ort"] >= 1.5 * rest_avg:
+                note("uzun", f"Ekibin geri kalanından uzun yazıyor (ort. {r['ort']} karakter, diğerleri {round(rest_avg)}).",
+                     "Kısa yazar; ayrıntıyı ancak istenirse verir.")
+            elif rest_avg >= 200 and r["ort"] <= 0.5 * rest_avg:
+                note("kisa", f"Ekibin geri kalanından çok kısa yazıyor (ort. {r['ort']} karakter, diğerleri {round(rest_avg)}).",
+                     "Kısa yazar ama gerekçesini de söyler.")
+        if r["mesaj"] >= 4 and rest_len and r["anma"] / r["mesaj"] < 0.2:
+            note("anmiyor", f"Başkasının adını anarak üstüne koymuyor ({r['anma']}/{r['mesaj']} yanıtta); odanın kuralı bu.",
+                 "Başkasının iyi fikrini adını anarak alır ve üstüne koyar.")
+        if r["mesaj"] >= 3 and r["soru"] / r["mesaj"] >= 0.6:
+            note("cok_soru", f"Yanıtlarının çoğunda soru soruyor ({r['soru']}/{r['mesaj']}).", "Soru sormak yerine somut öneri verir.")
+        if id(r) in always_ids and r["mesaj"] >= 1 and median >= 4 and r["mesaj"] <= median / 2:
+            note("az", f"Benzer üyelerden az konuştu ({r['mesaj']} yanıt; onlarda ortalama {median}).")
+        if r["cagri"] >= 4 and r["hata"] >= 2 and r["hata"] / r["cagri"] >= 0.25:
+            note("hata", f"Çağrılarının {r['hata']}/{r['cagri']} tanesi hata verdi (son günlerde, bütün odalarda).")
+        if r["sure"] >= 60 and rest_time and r["sure"] >= 2 * _ortalama(rest_time):
+            note("yavas", f"Yanıtı yavaş geliyor (ort. {r['sure']} sn, diğerleri {round(_ortalama(rest_time))} sn).")
+
+    general = []
+    if not enough:
+        general.append(f"Henüz yeterli kayıt yok: gözlem için en az {EKIP_ANALIZ_MIN} yanıt gerekir (şimdi {total}).")
+    else:
+        crowded = [r for r in always if len(always) >= 2 and r["mesaj"] >= 6 and r["pay"] > 1.5 * 100 / len(always)]
+        if crowded:
+            general.append("Söz payı " + ", ".join(f"{r['ad']} (%{r['pay']})" for r in crowded) + " üzerinde toplanmış.")
+        else:
+            general.append("Söz payı dengeli.")
+    untrained = [r["ad"] for r in rows if r["acik"] and not r["kisilik"]]
+    if untrained:
+        shown = ", ".join(untrained[:6]) + ("…" if len(untrained) > 6 else "")
+        general.append(f"Kişiliği anlatılmayan: {shown}. Kadro ekranında \"Kişiliği anlat\" ile eğitebilirsin.")
+    for r in rows:
+        r.pop("_u"), r.pop("_t")
+    return {"yeterli": enough, "yanit": total, "kullanici_mesaj": users, "uyeler": rows, "genel": general}
+
+
 def kullanim_ozet(path: Path | None, gun: str, simdi: float | None = None) -> dict:
     """Ekrandaki kullanım tablosu: bugünün satırları, bugünün ve son 7 günün toplamı."""
     data = _read_json(path) if path is not None and path.is_file() else {}
@@ -3523,7 +3712,7 @@ def ana_oda_ekibi() -> list[dict]:
             "ana": False,
             "son": False,
             "tetik": "",
-            "seviye": "",
+            "seviye": "", "kisilik": "",
         }
     ]
 
@@ -3831,7 +4020,7 @@ def _ekip_uye(row: tuple) -> dict:
         "ana": False,
         "son": row[5],
         "tetik": "",
-        "seviye": "",
+        "seviye": "", "kisilik": "",
     }
 
 
@@ -4598,7 +4787,7 @@ def arac_uzmani(arac: dict, motor: str = "claude") -> dict:
         "ana": False,
         "son": False,
         "tetik": tetik[:TETIK_MAX],
-        "seviye": "",
+        "seviye": "", "kisilik": "",
         "arac": arac["ad"],
     }
 
@@ -5614,7 +5803,7 @@ def toplanti_uyeleri(tur_id: Any, kisiler: Any = None) -> list[dict]:
                 "ana": False,
                 "son": rid == closer,
                 "tetik": "",
-                "seviye": "",
+                "seviye": "", "kisilik": "",
             }
         )
     return members
@@ -5819,8 +6008,8 @@ HATA: sorunun kısa tarifi
   Teknik eleman hemen bakar, düzeltebildiğini düzeltir; düzeltemezse Geliştirme odasına ve teknik ekibe iletir.
 ÖNERİ: uygulamada değişmesini istediği şey
   Geliştirme odasına iletir (uygulamayı geliştirmek, eksik bir özellik).
-UYE: proje adı | oda adı (boşsa ana oda) | ekle, çıkar, aç, kapat, rol, seviye, tetik ya da sonda | kişinin adı | claude, gpt ya da gemini (yalnız ekle) | görev metni (ekle, rol), guclu/dengeli/hizli (seviye), konu (tetik) ya da ac/kapat (sonda)
-  Odanın kadrosunu sen düzenlersin; kullanıcıya "yapamıyorum" deme. Gemini, GPT ya da Claude'u odaya eklemek için adı olarak "Gemini", "GPT" ya da "Claude" yaz. Sıradışı gibi hazır bir rolü eklerken yapay zekâ ve görev alanlarını boş bırak, hazır metni uygulama koyar. Kapalı kişi çağrılmaz, kredi harcamaz; odadaki her açık kişi mesaj başına 1 çağrıdır.
+UYE: proje adı | oda adı (boşsa ana oda) | ekle, çıkar, aç, kapat, rol, kisilik, seviye, tetik ya da sonda | kişinin adı | claude, gpt ya da gemini (yalnız ekle) | görev metni (ekle, rol), kişilik metni (kisilik), guclu/dengeli/hizli (seviye), konu (tetik) ya da ac/kapat (sonda)
+  Odanın kadrosunu sen düzenlersin; kullanıcıya "yapamıyorum" deme. Kullanıcı bir kişiyi anlatarak eğitmek ister ("Esin sabırlı olsun, kısa yazsın"): kisilik yaz. Kişiliği kullanıcının sözünden en çok 600 karakterlik, sade bir tarif yap (ton, tavır, nelere dikkat eder); görevini değiştirme. Var olana eklemek için metni + ile başlat, sıfırlamak için yok yaz. Ücretsizdir ve hemen olur. Gemini, GPT ya da Claude'u odaya eklemek için adı olarak "Gemini", "GPT" ya da "Claude" yaz. Sıradışı gibi hazır bir rolü eklerken yapay zekâ ve görev alanlarını boş bırak, hazır metni uygulama koyar. Kapalı kişi çağrılmaz, kredi harcamaz; odadaki her açık kişi mesaj başına 1 çağrıdır.
 AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir, yonetici, yonetici_motor, yonetici_seviye, bilgi, seviye ya da rol | değer
   Odanın tur sayısını (1-10), çalışma şeklini (sirayla, bagimsiz, devir, otomatik), mesaj başına çağrı sınırını (0-50, 0 = sınırsız), yöneticisini (ac, kapat; motoru claude/gpt/gemini; seviyesi), senaryo bilgisini (kartlar, cekirdek, kapali), bir yapay zekânın seviyesini (claude=dengeli) ya da rolünü (gpt=rol metni) değiştirir.
   UYE ve AYAR çağrıyı artırıyorsa, kişi çıkarıyorsa ya da sınırı gevşetiyorsa kullanıcıya onay kartı çıkar (yeni çağrı sayısı yazılı); gerisi hemen yapılır. Kartın çıkacağını yanıtında kısaca söyle.
@@ -5855,6 +6044,7 @@ KULLANICININ YENİ MESAJI
 UYE_ISLEMLER = {
     "ekle": "ekle", "cikar": "cikar", "sil": "cikar", "ac": "ac", "kapat": "kapat",
     "rol": "rol", "gorev": "rol", "seviye": "seviye", "tetik": "tetik", "sonda": "sonda",
+    "kisilik": "kisilik", "karakter": "kisilik", "tarz": "kisilik", "egit": "kisilik",
 }
 _MOTOR_ADLARI = {"gpt": "gpt", "chatgpt": "gpt", "codex": "gpt", "claude": "claude", "gemini": "gemini"}
 

@@ -480,6 +480,18 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .kadro-why { margin: 0; color: var(--muted); font-size: 12px; font-style: italic; line-height: 1.45; }
 .kadro-role summary { cursor: pointer; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .kadro-role textarea { width: 100%; margin-top: 8px; line-height: 1.5; resize: vertical; box-sizing: border-box; }
+.kadro-personality { margin-top: 6px; }
+.kadro-personality summary { cursor: pointer; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.kadro-personality textarea { width: 100%; margin-top: 8px; line-height: 1.5; resize: vertical; box-sizing: border-box; }
+.kadro-personality-count { display: block; text-align: right; color: var(--muted); font-size: 11px; }
+.kadro-stats { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); display: grid; gap: 6px; }
+.kadro-stats small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.kadro-stats-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.kadro-stats-chip { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
+.kadro-remark { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; font-size: 12px; line-height: 1.45; }
+.kadro-stats-general { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); display: grid; gap: 4px; }
+.kadro-stats-general p { margin: 0; font-size: 13px; line-height: 1.5; }
+.kadro-stats-general small { color: var(--muted); font-size: 11px; }
 .kadro-remove { justify-self: start; }
 .kadro-footer { display: flex; gap: 10px; margin-top: 18px; }
 .kadro-footer .primary-button { flex: 1; width: auto; }

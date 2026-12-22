@@ -3328,7 +3328,8 @@ const ENGINE_LABEL = { gpt: "GPT", claude: "Claude", gemini: "Gemini" };
 let kadroState = null; // sunucudaki son kadro
 let kadroDraft = []; // ekranda düzenlenen liste
 let kadroBackup = null; // öneriden önceki liste ("Mevcut kadroya dön")
-let kadroLimits = { amac: 600, ad: 30, rol: 4000, en_cok_ek: 15 };
+let kadroAnaliz = null; // ekip analizi: odadaki kayıtlardan sayılır, model çağırmaz
+let kadroLimits = { amac: 600, ad: 30, rol: 4000, kisilik: 600, en_cok_ek: 15 };
 let kadroAuto = false;
 let kadroBusy = false;
 let kadroTypesBuilt = false;
@@ -3424,6 +3425,7 @@ function kadroCleanMember(m) {
   return {
     ad: m.ad, motor: m.motor, rol: m.rol, acik: m.acik, ana: m.ana, son: m.son === true,
     tetik: m.ana ? "" : (m.tetik || "").trim(), neden: m.neden || "", seviye: m.seviye || "",
+    kisilik: m.kisilik || "",
   };
 }
 
@@ -3756,6 +3758,95 @@ function makeKadroCard(member) {
   }
   parts.push(details);
 
+  // Kişilik: görevden ayrı, kısa bir tarif (ton ve tavır). Yazılır ya da konuşarak anlatılır; ek çağrı harcamaz.
+  const trait = document.createElement("details");
+  trait.className = "kadro-personality";
+  const traitSummary = document.createElement("summary");
+  const traitText = () => {
+    const text = (member.kisilik || "").trim();
+    return text ? `Kişiliği: ${text.length > 90 ? `${text.slice(0, 90)}…` : text}` : "Kişiliği anlat";
+  };
+  traitSummary.textContent = traitText();
+  const traitBox = document.createElement("textarea");
+  traitBox.rows = 3;
+  traitBox.maxLength = kadroLimits.kisilik;
+  traitBox.placeholder = "Nasıl biri olsun? Örn. Sakin ve sabırlı. Önce iyi yanı söyler, sonra eleştirir. Kısa yazar.";
+  traitBox.value = member.kisilik || "";
+  const traitCount = document.createElement("small");
+  traitCount.className = "kadro-personality-count";
+  const syncTrait = () => {
+    member.kisilik = traitBox.value;
+    traitSummary.textContent = traitText();
+    traitCount.textContent = `${traitBox.value.length} / ${kadroLimits.kisilik}`;
+  };
+  traitBox.addEventListener("input", syncTrait);
+  const traitHelp = document.createElement("p");
+  traitHelp.className = "kadro-why";
+  traitHelp.textContent = "Görevini değiştirmez; yalnız tonunu ve tavrını belirler. Ek çağrı harcamaz. Konuşarak anlatmak için imleç kutudayken 🌐 (Fn) tuşuna iki kez bas.";
+  trait.open = Boolean((member.kisilik || "").trim());
+  trait.append(traitSummary, traitBox, traitCount, traitHelp);
+  traitCount.textContent = `${traitBox.value.length} / ${kadroLimits.kisilik}`;
+  parts.push(trait);
+
+  // Ekip analizi: bu üyenin sayıları, güçlü yanı ve gözlemler. Her gözlemin hazır bir satırı varsa tek tıkla kişiliğe eklenir.
+  const stats = (kadroAnaliz && kadroAnaliz.uyeler ? kadroAnaliz.uyeler : []).find((row) => row.token && row.token === member.token);
+  if (stats && (stats.mesaj || stats.guclu.length || stats.gozlem.length)) {
+    const box = document.createElement("div");
+    box.className = "kadro-stats";
+    const line = document.createElement("small");
+    let counts = `${stats.mesaj} yanıt · söz payı %${stats.pay} · ort. ${stats.ort} karakter`;
+    if (stats.cagrilan) counts += ` · ${stats.cagrilan} kez @ ile çağrıldı`;
+    line.textContent = counts;
+    box.append(line);
+    if (stats.guclu.length) {
+      const strong = document.createElement("div");
+      strong.className = "kadro-stats-row";
+      const label = document.createElement("small");
+      label.textContent = "Güçlü yanı:";
+      strong.append(label);
+      for (const text of stats.guclu) {
+        const chip = document.createElement("span");
+        chip.className = "kadro-stats-chip";
+        chip.textContent = text;
+        strong.append(chip);
+      }
+      box.append(strong);
+    }
+    for (const remark of stats.gozlem) {
+      const row = document.createElement("div");
+      row.className = "kadro-remark";
+      const text = document.createElement("span");
+      text.textContent = remark.metin;
+      row.append(text);
+      if (remark.oneri) {
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "ghost-button small";
+        add.textContent = "Kişiliğe ekle";
+        add.title = remark.oneri;
+        add.addEventListener("click", () => {
+          const current = (member.kisilik || "").trim();
+          if (current.includes(remark.oneri)) {
+            ui.kadroNote.textContent = "Bu zaten kişilikte yazılı.";
+            return;
+          }
+          const next = current ? `${current} ${remark.oneri}` : remark.oneri;
+          if (next.length > kadroLimits.kisilik) {
+            ui.kadroNote.textContent = `Kişilik en çok ${kadroLimits.kisilik} karakter olabilir; önce kısalt.`;
+            return;
+          }
+          traitBox.value = next;
+          syncTrait();
+          trait.open = true;
+          ui.kadroNote.textContent = "Kişiliğe eklendi. Kaydedince geçerli olur.";
+        });
+        row.append(add);
+      }
+      box.append(row);
+    }
+    parts.push(box);
+  }
+
   if (!member.ana) {
     const remove = document.createElement("button");
     remove.type = "button";
@@ -3797,8 +3888,26 @@ function renderKadroHidden() {
   }
 }
 
+function kadroAnalizGenel() {
+  if (!kadroAnaliz || !kadroAnaliz.genel || !kadroAnaliz.genel.length) return [];
+  const box = document.createElement("div");
+  box.className = "kadro-stats-general";
+  const title = document.createElement("strong");
+  title.textContent = "Ekip analizi";
+  box.append(title);
+  for (const text of kadroAnaliz.genel) {
+    const line = document.createElement("p");
+    line.textContent = text;
+    box.append(line);
+  }
+  const note = document.createElement("small");
+  note.textContent = "Odadaki kayıtlardan sayılır; model çağırmaz, puan ya da sıralama yok.";
+  box.append(note);
+  return [box];
+}
+
 function renderKadroList() {
-  ui.kadroList.replaceChildren(...kadroDraft.map(makeKadroCard));
+  ui.kadroList.replaceChildren(...kadroAnalizGenel(), ...kadroDraft.map(makeKadroCard));
   renderKadroHidden();
   const full = kadroDraft.filter((m) => !m.ana).length >= kadroLimits.en_cok_ek;
   ui.kadroAdd.hidden = full;
@@ -3909,6 +4018,11 @@ async function openKadro(auto = false) {
     kadroStatusText(error.message, true);
     return;
   }
+  try {
+    kadroAnaliz = await api("/api/ekip-analiz");
+  } catch {
+    kadroAnaliz = null; // analiz gelmezse kadro yine açılır
+  }
   const room = currentRoomName();
   ui.kadroEyebrow.textContent = kadroAuto ? "TOPLANTIYA HOŞ GELDİN" : "TOPLANTI ODASI";
   ui.kadroTitle.textContent = room || "Kadro";
@@ -3998,7 +4112,7 @@ ui.kadroLibrary.addEventListener("change", () => {
     ui.kadroNote.textContent = `${role.ad} zaten odada.`;
     return;
   }
-  const member = { ad: role.ad, motor: role.motor, rol: role.rol, acik: true, ana: false, son: role.son === true, tetik: role.tetik || "", neden: role.neden || "", seviye: "" };
+  const member = { ad: role.ad, motor: role.motor, rol: role.rol, acik: true, ana: false, son: role.son === true, tetik: role.tetik || "", neden: role.neden || "", seviye: "", kisilik: "" };
   // En sonda konuşan (ör. Baş Yazar) sonda kalsın: yeni kişi onun önüne girer.
   const lastIndex = kadroDraft.findIndex((m) => m.son);
   if (lastIndex === -1) kadroDraft.push(member);
@@ -4010,7 +4124,7 @@ ui.kadroLibrary.addEventListener("change", () => {
 });
 ui.kadroAdd.addEventListener("click", () => {
   if (kadroDraft.filter((m) => !m.ana).length >= kadroLimits.en_cok_ek) return;
-  kadroDraft.push({ ad: "", motor: "claude", rol: ROLE_PRESETS[3].metin, acik: true, ana: false, son: false, tetik: "", neden: "", seviye: "" });
+  kadroDraft.push({ ad: "", motor: "claude", rol: ROLE_PRESETS[3].metin, acik: true, ana: false, son: false, tetik: "", neden: "", seviye: "", kisilik: "" });
   renderKadroList();
   ui.kadroList.lastElementChild.querySelector("input[type=text]").focus();
 });
@@ -7000,7 +7114,7 @@ meet.pickAdd.addEventListener("click", () => {
     meet.pickNote.textContent = `Toplantı dolu: en çok ${meetMaxExtra()} kişi. Önce birini çıkar.`;
     return;
   }
-  const newcomer = { ad: role.ad, motor: role.motor, rol: role.rol, neden: role.neden || "", acik: true, ana: false, son: role.son === true, tetik: "", seviye: "" };
+  const newcomer = { ad: role.ad, motor: role.motor, rol: role.rol, neden: role.neden || "", acik: true, ana: false, son: role.son === true, tetik: "", seviye: "", kisilik: "" };
   const closer = members.findIndex((m) => m.son);
   if (closer >= 0) members.splice(closer, 0, newcomer);
   else members.push(newcomer);

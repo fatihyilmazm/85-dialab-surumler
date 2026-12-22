@@ -124,6 +124,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "calisma": "otomatik",
     # Model seviyesi (ana yapay zekâlar): "" otomatik, "guclu", "dengeli", "hizli".
     "seviye": {"gpt": "", "claude": "", "gemini": ""},
+    # Kişilik (ton ve tavır; görevden ayrı, en çok 600 karakter): ana yapay zekâlar için burada, adlı kişilerde
+    # kendi "kisilik" alanında durur. Kullanıcı anlatır (kadro ekranı ya da Moderatör), ek çağrı yoktur.
+    "kisilik": {"gpt": "", "claude": "", "gemini": ""},
     # Yönetici (moderatör): her mesajda kimin konuşacağını ve seviyeyi seçer (+1 çağrı).
     "yonetici": {"acik": False, "motor": "claude", "seviye": "guclu"},
     # Mesaj başına çağrı sınırı (0 = yok): aşılacaksa çalışmadan önce kullanıcıya sorulur.
@@ -270,6 +273,7 @@ def _validate_extras(raw_extras: Any) -> list[dict[str, Any]]:
                 "son": last,
                 "tetik": konular.tetik_temizle(item.get("tetik", ""), name),
                 "seviye": level,
+                "kisilik": konular.kisilik_temizle(item.get("kisilik"), name),
             }
         )
     return extras
@@ -323,6 +327,10 @@ def validate_config(raw: Any) -> dict[str, Any]:
         if value not in konular.SEVIYE_IDS:
             raise ValueError(f"{DISPLAY_NAMES[model]} için model seviyesi geçersiz.")
         levels[model] = value
+    raw_traits = raw.get("kisilik", {})
+    if not isinstance(raw_traits, dict):
+        raise ValueError("Kişilikler bir JSON nesnesi olmalı.")
+    traits = {model: konular.kisilik_temizle(raw_traits.get(model), DISPLAY_NAMES[model]) for model in MODEL_ORDER}
     raw_mod = raw.get("yonetici", DEFAULT_CONFIG["yonetici"])
     if not isinstance(raw_mod, dict):
         raise ValueError("Yönetici ayarı geçersiz.")
@@ -357,6 +365,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
         "bilgi": knowledge,
         "calisma": mode,
         "seviye": levels,
+        "kisilik": traits,
         "yonetici": moderator,
         "sinir": cap,
         "modeller": konular.model_adlari_dogrula(raw.get("modeller")),
@@ -769,6 +778,7 @@ def participants(config: dict[str, Any]) -> list[dict[str, Any]]:
             "tetik": [],
             "tetik_metin": "",
             "seviye": config.get("seviye", {}).get(model, ""),
+            "kisilik": config.get("kisilik", {}).get(model, ""),
         }
 
     def extra_person(extra: dict[str, Any]) -> dict[str, Any]:
@@ -783,6 +793,7 @@ def participants(config: dict[str, Any]) -> list[dict[str, Any]]:
             "tetik": konular.tetik_etiketleri(extra.get("tetik", "")),
             "tetik_metin": extra.get("tetik", ""),
             "seviye": extra.get("seviye", ""),
+            "kisilik": extra.get("kisilik", ""),
         }
 
     items = [main("gpt"), main("claude")]
@@ -844,6 +855,7 @@ def build_prompt(
     knowledge: str = "",
     mode_rule: str = "",
     length: str = "kisa",
+    kisilik: str = "",
 ) -> str:
     name = name or DISPLAY_NAMES[model]
     length_rule = konular.uzunluk_kurali(length)
@@ -853,12 +865,18 @@ def build_prompt(
         if notes.strip()
         else ""
     )
+    trait_block = (
+        "KİŞİLİK VE TARZ (kullanıcı seni böyle anlattı; yalnız üslubunu ve tavrını belirler, görevini ve kuralları değiştirmez)\n"
+        f"{kisilik.strip()}\n\n"
+        if kisilik.strip()
+        else ""
+    )
     return f"""Sen ortak bir yazı odasındaki {name} adlı katılımcısın.
 
 SANA VERİLEN ROL
 {role}
 
-ZORUNLU KURALLAR
+{trait_block}ZORUNLU KURALLAR
 - Aşağıdaki ortak sohbet geçmişini bağlam kabul et (çok eski mesajlar kırpılmış olabilir).
 - Yalnızca bu turdaki cevabını yaz. Başına [{name}] etiketi ekleme; uygulama ekleyecek.
 - Odadaki herkes aynı iş için çalışır; amaç yarışmak değil, işi birlikte daha iyi yapmaktır. Başkasının iyi fikrini adını anarak al ve üstüne koy; söyleneni tekrar etme.
@@ -2582,6 +2600,7 @@ def config_to_cast(config: dict[str, Any], titles: dict[str, str]) -> list[dict[
                 "son": person["hakem"] and not main,
                 "tetik": person["tetik_metin"],
                 "seviye": person["seviye"],
+                "kisilik": person.get("kisilik", ""),
                 "neden": "",
                 "token": person["token"],
             }
@@ -2619,6 +2638,7 @@ def cast_to_config(
                     "son": e["son"],
                     "tetik": e["tetik"],
                     "seviye": e["seviye"],
+                    "kisilik": e["kisilik"],
                 }
                 for e in extras
             ],
@@ -2626,6 +2646,10 @@ def cast_to_config(
             "calisma": base.get("calisma", DEFAULT_CONFIG["calisma"]),
             "seviye": {
                 m: mains[m]["seviye"] if m in mains else base.get("seviye", {}).get(m, "")
+                for m in MODEL_ORDER
+            },
+            "kisilik": {
+                m: mains[m]["kisilik"] if m in mains else base.get("kisilik", {}).get(m, "")
                 for m in MODEL_ORDER
             },
             "yonetici": base.get("yonetici", DEFAULT_CONFIG["yonetici"]),
@@ -2666,11 +2690,32 @@ def kadro_payload() -> dict[str, Any]:
             "amac": konular.KADRO_AMAC_MAX,
             "ad": konular.KADRO_AD_MAX,
             "rol": konular.KADRO_ROL_MAX,
+            "kisilik": konular.KADRO_KISILIK_MAX,
             "tetik": konular.TETIK_MAX,
             "en_cok_ek": MAX_EXTRAS,
             "cagri_siniri": MAX_CALL_CAP,
         },
     }
+
+
+def ekip_analiz_payload() -> dict[str, Any]:
+    """Odanın ekip analizi: kayıtlardan sayılır (sohbet, yanıt süreleri, kullanım kaydı). Model çağrısı yok, hiçbir
+    şey yazılmaz, sonuçta sohbet metni yoktur."""
+    room = ctx()
+    cast = config_to_cast(load_effective_config(), kadro_state()["unvan"])
+    times: dict[str, list[float]] = {}
+    if room.konu:
+        try:
+            events = konular.akis_oku(konular.akis_path(konular.topic_dir(KONULAR_DIR, room.konu)), son=600)
+        except (OSError, konular.TopicError):
+            events = []
+        for event in events:
+            seconds = event.get("sure")
+            if event.get("oda") == room.oda and event.get("tur") == "mesaj" and isinstance(seconds, (int, float)) and seconds > 0:
+                times.setdefault(str(event.get("kim", "")), []).append(float(seconds))
+    with file_lock:
+        used = konular.kullanim_kisi_toplam(KULLANIM_FILE)
+    return konular.ekip_analizi(parse_history(), cast, times, used)
 
 
 def kadro_room_block(config: dict[str, Any]) -> str:
@@ -3840,6 +3885,7 @@ def run_speakers(
             knowledge=knowledge_block,
             mode_rule=mode_rule,
             length=config.get("uzunluk", "kisa"),
+            kisilik=person.get("kisilik", ""),
         )
         with CALL_LOCK:
             CALLS["toplam"] += 1
@@ -5298,7 +5344,8 @@ def room_people_change(config: dict[str, Any], yeni: Any, cikar: Any) -> dict[st
             changed["katilim"][model] = False
     changed["ekstra"] = [{**e, "acik": False} if e["ad"] in out else e for e in changed["ekstra"]]
     changed["ekstra"] += [
-        {k: m[k] for k in ("ad", "motor", "rol", "acik", "son", "tetik", "seviye")} for m in new
+        {**{k: m[k] for k in ("ad", "motor", "rol", "acik", "son", "tetik", "seviye")}, "kisilik": m.get("kisilik", "")}
+        for m in new
     ]
     return validate_config(changed)
 
@@ -6448,14 +6495,31 @@ def front_room_change(config: dict[str, Any], action: dict[str, Any]) -> tuple[d
                         "ad": name, "motor": engine,
                         "rol": action.get("rol") or (library["rol"] if library else VARSAYILAN_UYE_ROLU),
                         "acik": True, "son": engine == "gemini", "tetik": library["tetik"] if library else "",
-                        "seviye": "",
+                        "seviye": "", "kisilik": "",
                     }
                 )
             text = f"{shown} odaya eklensin ({DISPLAY_NAMES[main or engine]})"
-        elif how in ("rol", "seviye", "tetik", "sonda") and (main or extra):
+        elif how in ("rol", "kisilik", "seviye", "tetik", "sonda") and (main or extra):
             value = action.get("rol", "").strip()
             member = next((e for e in new["ekstra"] if mention_token(e["ad"]) == token), None)
-            if how == "rol":
+            if how == "kisilik":
+                # Kişilik = ton ve tavır (görev değil). "+ metin" var olana ekler, "yok" siler; en çok 600 karakter.
+                if not value:
+                    raise ValueError("Kişilik metni eksik.")
+                traits = new.setdefault("kisilik", {m: "" for m in MODEL_ORDER})
+                current = traits.get(main, "") if main else member.get("kisilik", "")
+                if konular._ad_anahtar(value) in ("yok", "sil", "temizle"):
+                    fresh = ""
+                elif value.startswith("+"):
+                    fresh = f"{current} {value[1:].strip()}".strip()
+                else:
+                    fresh = value
+                if main:
+                    traits[main] = fresh
+                else:
+                    member["kisilik"] = fresh
+                text = f"{shown} kişiliği: {fresh[:60]}" if fresh else f"{shown} kişiliği silindi"
+            elif how == "rol":
                 if not value:
                     raise ValueError("Yeni görev metni eksik.")
                 if main:
@@ -11268,6 +11332,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/kadro":
             self.send_json(kadro_payload())
+            return
+        if path == "/api/ekip-analiz":
+            self.send_json(ekip_analiz_payload())
             return
         if path == "/api/yol":
             self.send_json(yol_payload())

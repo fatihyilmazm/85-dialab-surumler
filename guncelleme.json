@@ -1,20 +1,20 @@
 {
-  "surum": "0.48.0",
-  "notlar": "Yeni araç: Premiere (canlı). Premiere'in içine küçük bir Dialab eklentisi kurarsın (Ayarlar, Araçlar, \"Paketi hazırla\"; hazırlanan dosyaya çift tıklarsın); sonra yapay zekâ açık projeni görür ve senin onayınla işaret (marker) koyar ya da dosya içe aktarır. Hiçbir şey silinmez ya da kaydedilmez, geri almak için Cmd+Z. Program kendiliğinden açılmaz, internet ve ücret yok; Dialab ile eklenti arasında yalnız bir klasör var. Gerçek Premiere Pro 2027'de denendi: kurulum, işaret, işaret rengi ve içe aktarma çalıştı. Dialab'dan Premiere'e uçtan uca emir, Windows ve Premiere'in eski sürümleri denenmedi.",
+  "surum": "0.49.0",
+  "notlar": "Üyeleri anlatarak eğitebilirsin: Kadro ekranında her üyenin altında \"Kişiliği anlat\" kutusu var (ya da Moderatöre \"Esin sabırlı olsun, kısa yazsın\" dersin); kişilik yalnız tonu ve tavrı belirler, görevi değiştirmez, ek çağrı harcamaz. Aynı ekranda ekip analizi de çıktı: kim ne kadar konuşuyor, kim kimin üstüne koyuyor, kim fazla uzun ya da kısa yazıyor; hepsi odadaki kayıtlardan sayılır, model çağırmaz, puan ya da sıralama yok, bir gözlemin hazır satırını tek dokunuşla kişiliğe ekleyebilirsin.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "b91d59f4d2ab456599da48b92a8a3cc99f87ca7a10aa036c9406e6ee001b6cc0",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "aff9ddc2135efcf30e7d35185a1021bb6ce6c87692431ae712b49482a43dd6ae",
-    "app.py": "9eb457610bdd2f97a77c2fd805eb91f771509decd9f91b0c3233593110bc5773",
+    "VERSION": "1c7f777c218b03f67bee54115cff1b9ca2abf8c3d04605903cf0701dedd6cece",
+    "app.py": "0e4ab4b6a1c4543927ce72346f5ae06ce08fc0dd3bf23c0e63e7999b86b5713b",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
-    "konular.py": "598d5f11c6a8ee46b843f358f832ca95dee8584aefdfba013160bea6da290b47",
-    "static/app.js": "4048a291fbfaf9aa97e8be4bd32715c2474412aa14db259618b8efe96b169df4",
+    "konular.py": "daad2270a2e7fc48bcba2f3226f9371fdc73a80d7bc3cd5ee902326aa3a2115e",
+    "static/app.js": "b12bda52064f13550e33a906ab79b404910e8b8f4bc47e9767f3ba51232ed890",
     "static/arac.js": "cbcbfabb7d304cd59b79fb2d4bf102efd8dfceda2ab1d5c19a83c1811648f4bd",
-    "static/degisiklikler.js": "bd6d4e1f0f1fe8294eab3d737b3fcb4874b4a38bc47d4561ff5c998cdae68489",
+    "static/degisiklikler.js": "2ed3878c0ac4299707078a6180129b910f8b9e6bbfbf78c982d0d03cebd061bf",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "f05bdd40401415798193a5edfc83ca7f3f32c0aed7a2a52acf7e5699e3050f6e",
+    "static/dil_en.js": "d38bff475b6fad6c9d72291c16b693f3fa705df458d310686ff834e52a5ef009",
     "static/gorev.js": "daa52aa35cc3c895139c6d8d7b1860c1f3b7b4a2eace2ce5b900cabea1ee7718",
     "static/harita.js": "fd9231e99191f80be218aee34a87c87cfbfee3f52717130da4badd82a76ba35e",
     "static/index.html": "b82ecc831f140ef0a6e2d0ef6ff73a2141093f2e15df2e7b993212eaa47cd316",
@@ -25,6 +25,6 @@
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "732a772af461c18bdbe48ce86c156c13238386e11775bef1f947370294e15ec4",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "8833689040f7c442484c4676230d2ff050a43d7b4f5baf966d8fde7c47e604f7"
+    "static/styles.css": "ec135cbb0f686e7da536027e98416e1947f9470e5c3894d6fd1f8c66680d4c44"
   }
 }
