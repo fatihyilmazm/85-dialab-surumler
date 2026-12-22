@@ -1,0 +1,7980 @@
+#!/usr/bin/env python3
+"""A small, dependency-free local multi-model writing room."""
+
+from __future__ import annotations
+
+import base64
+import datetime
+import hashlib
+import io
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
+
+import belge
+import guncelle
+import konular
+
+
+ROOT = Path(__file__).resolve().parent  # program dosyaları (güncelleme buraya yazar)
+# Kullanıcı verisi (sohbet, ayar, belge, konular, kullanıcı adı). Varsayılan: program klasörü.
+# Uygulama olarak kurulduğunda AI_CHAT_DATA_DIR ile Uygulama Desteği'ndeki "veri" klasörü verilir;
+# böylece program güncellense ya da silinip yeniden kurulsa da veriye dokunulmaz.
+DATA_DIR = Path(os.environ.get("AI_CHAT_DATA_DIR") or ROOT).expanduser().resolve()
+STATIC_DIR = ROOT / "static"
+CHAT_FILE = DATA_DIR / "sohbet.md"
+CONFIG_FILE = DATA_DIR / "ayarlar.json"
+NOTES_FILE = DATA_DIR / "notlar.md"
+# Uygulama ayarları › Profil ve Kişiselleştirme (bütün konularda aynı; yalnız bu Mac'te durur).
+PROFIL_FILE = DATA_DIR / "profil.json"
+DOCS_DIR = DATA_DIR / "belgeler"
+KONULAR_DIR = DATA_DIR / "konular"
+ARAC_DIR = DATA_DIR / "araclar"  # kullanıcının onayıyla indirilen dış programlar (Sculta); depoya girmez
+# Seçili konu ve oda. CHAT_FILE, NOTES_FILE ve DOCS_DIR açılışta ve oda değişince
+# bu seçime göre ayarlanır (aşağıda apply_active). Üstteki değerler eski tek-sohbet
+# düzeninin dosyalarıdır; ilk açılışta konular/ altına kopyalanır, silinmez.
+ACTIVE: dict[str, Any] = {"konu": None, "oda": None}
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("AI_CHAT_PORT", "8765"))
+CLI_TIMEOUT_SECONDS = int(os.environ.get("AI_CHAT_TIMEOUT", "600"))
+# Model çağrılarına giden geçmişin üst sınırı (karakter). Eski mesajlar kırpılır;
+# sohbet.md dosyasının kendisi hiç değişmez. 0 = sınırsız.
+HISTORY_CHAR_BUDGET = int(os.environ.get("AI_CHAT_HISTORY_CHARS", "30000"))
+# Haritada aynı sütundaki (birbirini görmeyen) kişiler aynı anda çalışır: kredi aynı, süre kısalır.
+PARALEL = os.environ.get("AI_CHAT_PARALEL", "1") != "0"
+PARALEL_MAX = 4
+NOTES_CHAR_LIMIT = 6000
+
+MODEL_ORDER = ("gpt", "claude", "gemini")
+
+
+def _load_user_name() -> str:
+    """Sohbette kullanıcının görünen adı: AI_CHAT_USER_NAME ya da kullanici_adi.txt.
+
+    Hiçbiri yoksa (ya da geçersizse) eski varsayılan "Fatih" kalır; böylece mevcut
+    sohbet.md dosyaları aynen okunur. Köşeli parantez gibi işaretler atılır.
+    """
+    raw = os.environ.get("AI_CHAT_USER_NAME", "")
+    if not raw.strip():
+        try:
+            raw = (DATA_DIR / "kullanici_adi.txt").read_text(encoding="utf-8").splitlines()[0]
+        except (OSError, IndexError, UnicodeDecodeError):
+            raw = ""
+    name = re.sub(r"[^\w .'-]", "", raw).strip()[:30]
+    if not name or name.lower() in {"claude", "gpt", "gemini"}:
+        return "Fatih"
+    return name
+
+
+USER_NAME = _load_user_name()
+DISPLAY_NAMES = {
+    "fatih": USER_NAME,
+    "gpt": "GPT",
+    "claude": "Claude",
+    "gemini": "Gemini",
+}
+DEFAULT_CONFIG: dict[str, Any] = {
+    "rounds": 1,
+    # Hangi yapay zekâlar katılsın. Gemini isteğe bağlıdır (ayrı kurulum ve Google
+    # girişi ister): varsayılan kapalı.
+    "katilim": {"gpt": True, "claude": True, "gemini": False},
+    # Ek katılımcılar: [{"ad", "motor" (gpt/claude/gemini), "rol", "acik", "son"}], en fazla 8.
+    # Aynı yapay zekâ farklı adlarla ve rollerle birden çok kez katılabilir.
+    # "son": yalnız son turun sonunda konuşur (ör. ortak kararı toparlayan Baş Yazar).
+    # "tetik": doluysa yalnız mesajda bu sözcüklerden biri geçince (ya da @ ile) konuşur.
+    "ekstra": [],
+    # Senaryo bilgisi (genel zanaat ilkeleri): "kartlar" = çekirdek + mesajla ilgili kartlar,
+    # "cekirdek" = yalnız kısa çekirdek ilkeler, "kapali" = hiçbiri.
+    "bilgi": "kartlar",
+    # Çalışma şekli: "sirayla" (herkes öncekileri görür), "bagimsiz" (önce herkes kendi görüşünü
+    # yazar, sonda konuşan birleştirir), "devir" (iş elden ele ilerler) ya da "otomatik" (mesaja
+    # göre bunlardan biri; yönetici açıksa o seçer). Çağrı sayısı aynıdır.
+    "calisma": "otomatik",
+    # Model seviyesi (ana yapay zekâlar): "" otomatik, "guclu", "dengeli", "hizli".
+    "seviye": {"gpt": "", "claude": "", "gemini": ""},
+    # Yönetici (moderatör): her mesajda kimin konuşacağını ve seviyeyi seçer (+1 çağrı).
+    "yonetici": {"acik": False, "motor": "claude", "seviye": "guclu"},
+    # Mesaj başına çağrı sınırı (0 = yok): aşılacaksa çalışmadan önce kullanıcıya sorulur.
+    "sinir": 0,
+    # Kullanıcının yazdığı model adları (boş = konular.MODEL_ADLARI'ndaki hazır ad).
+    "modeller": {},
+    # İş bitince (ya da onay beklerken) Mac bildirimi; sayfaya bakarken gösterilmez.
+    "bildirim": True,
+    # Yapay zekâ yanıtlarının uzunluğu: "kisa" (varsayılan, okuyanı yormaz), "orta", "serbest".
+    "uzunluk": "kisa",
+    # Yeni sürüm, uygulama boştayken kendiliğinden kurulur (sorun olursa eskisi geri gelir).
+    "oto_guncelle": True,
+    "roles": {
+        "gpt": (
+            "İlk taslağı yazan yaratıcı yazar ol. İstenen sahneyi veya metni somut, "
+            "kullanılabilir bir taslak halinde geliştir."
+        ),
+        "claude": (
+            "Editör ve yeniden yazar ol. Önce mevcut taslağın en az bir somut "
+            "zayıflığını ve buna yönelik bir iyileştirme önerisini belirt; sonra daha "
+            "güçlü sürümü yaz."
+        ),
+        "gemini": (
+            "Kısa ve tarafsız hakem ol. En az bir somut zayıflığı ve bir uygulanabilir "
+            "öneriyi kısa biçimde belirt."
+        ),
+    },
+}
+
+
+def _command_from_env(model: str, default: list[str]) -> list[str]:
+    """Allow advanced users/tests to override a command without editing code."""
+    raw = os.environ.get(f"AI_CHAT_{model.upper()}_CMD")
+    return shlex.split(raw) if raw else default
+
+
+# Google 18 Haziran 2026'da eski Gemini CLI'ı ("gemini") ücretsiz Google hesaplarına kapattı;
+# ücretsiz yol artık Antigravity CLI ("agy"). Eski araç ücretli API anahtarıyla hâlâ çalışır.
+GEMINI_AGY = ["agy", "--input-format", "stream-json", "--output-format", "stream-json"]
+# Eski aracın -p değeri bilerek kısa; bütün geçmiş stdin'den gider (Gemini CLI belgesindeki gibi).
+GEMINI_ESKI = ["gemini", "-p", "Aşağıdaki stdin içeriğini talimat ve bağlam olarak kullan."]
+
+MODEL_COMMANDS: dict[str, list[str]] = {
+    # Yalın çağrı (kredi tasarrufu): araç, oturum kaydı, skill ve MCP yüklenmez.
+    "claude": _command_from_env(
+        "claude",
+        [
+            "claude",
+            "-p",
+            "--no-session-persistence",
+            "--tools",
+            "",
+            "--disable-slash-commands",
+            "--strict-mcp-config",
+        ],
+    ),
+    "gpt": _command_from_env(
+        "gpt",
+        [
+            "codex",
+            "exec",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "--color",
+            "never",
+            "-",
+        ],
+    ),
+    # Gemini: Google'ın Antigravity CLI'ı (agy). İstem stdin'den tek bir stream-json satırı
+    # olarak gider (komut satırına sığmayacak kadar uzun olabilir), yanıt "result" olayından okunur.
+    # agy yoksa ve eski Gemini CLI kuruluysa o çağrılır (bkz. model_command).
+    "gemini": _command_from_env("gemini", GEMINI_AGY),
+}
+
+_ACTOR_ALT = "|".join(re.escape(name) for name in DISPLAY_NAMES.values())
+# Ek katılımcılar sohbet dosyasına "[Ad · Motor]" başlığıyla yazılır (ör. "[Diyalog ustası · Claude]").
+_EXTRA_HEADER = r"[^\[\]\n·]{1,30} · (?:GPT|Claude|Gemini)"
+_HEADER_ALT = f"{_ACTOR_ALT}|{_EXTRA_HEADER}"
+ACTOR_LINE = re.compile(rf"^\[({_HEADER_ALT})\]\s*$", re.MULTILINE)
+MAX_EXTRAS = 8
+MAX_CALL_CAP = 50  # "mesaj başına çağrı sınırı" en çok bu olabilir
+MENTION = re.compile(r"(?<![\w])@(claude|gpt|gemini)\b", re.IGNORECASE)
+file_lock = threading.RLock()
+
+
+_TR_FOLD = str.maketrans("çğıöşüÇĞİÖŞÜI", "cgiosucgiosui")
+
+
+def mention_token(name: str) -> str:
+    """"Diyalog ustası" -> "diyalogustasi": @ ile anmak için ASCII, harf/rakam."""
+    return re.sub(r"[^a-z0-9]", "", name.translate(_TR_FOLD).lower())
+
+
+def _validate_extras(raw_extras: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_extras, list):
+        raise ValueError("Ek katılımcılar bir liste olmalı.")
+    if len(raw_extras) > MAX_EXTRAS:
+        raise ValueError(f"En fazla {MAX_EXTRAS} ek katılımcı eklenebilir.")
+    reserved = {mention_token(name) for name in DISPLAY_NAMES.values()}
+    extras: list[dict[str, Any]] = []
+    for item in raw_extras:
+        if not isinstance(item, dict):
+            raise ValueError("Ek katılımcı bir JSON nesnesi olmalı.")
+        name = re.sub(r"[\[\]·\r\n]", "", str(item.get("ad", ""))).strip()[:30]
+        token = mention_token(name)
+        if not name or not token:
+            raise ValueError("Ek katılımcının adı boş olamaz (harf ya da rakam içermeli).")
+        if token in reserved:
+            raise ValueError(f"'{name}' adı zaten kullanılıyor; başka bir ad seçin.")
+        reserved.add(token)
+        engine = item.get("motor")
+        if engine not in MODEL_ORDER:
+            raise ValueError(f"'{name}' için yapay zekâ seçilmeli (GPT, Claude veya Gemini).")
+        role = item.get("rol")
+        if not isinstance(role, str) or not role.strip():
+            raise ValueError(f"'{name}' rolü boş olamaz.")
+        if len(role) > 4000:
+            raise ValueError(f"'{name}' rolü en fazla 4000 karakter olabilir.")
+        active = item.get("acik", True)
+        if not isinstance(active, bool):
+            raise ValueError(f"'{name}' için açık/kapalı seçimi geçersiz.")
+        last = item.get("son", False)
+        if not isinstance(last, bool):
+            raise ValueError(f"'{name}' için sonda konuşma seçimi geçersiz.")
+        level = item.get("seviye", "")
+        if level not in konular.SEVIYE_IDS:
+            raise ValueError(f"'{name}' için model seviyesi geçersiz.")
+        extras.append(
+            {
+                "ad": name,
+                "motor": engine,
+                "rol": role.strip(),
+                "acik": active,
+                "son": last,
+                "tetik": konular.tetik_temizle(item.get("tetik", ""), name),
+                "seviye": level,
+            }
+        )
+    return extras
+
+
+def validate_config(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ValueError("Ayarlar bir JSON nesnesi olmalı.")
+
+    rounds = raw.get("rounds", DEFAULT_CONFIG["rounds"])
+    if isinstance(rounds, bool) or not isinstance(rounds, int) or not 1 <= rounds <= 10:
+        raise ValueError("Tur sayısı 1 ile 10 arasında bir tam sayı olmalı.")
+
+    raw_roles = raw.get("roles", {})
+    if not isinstance(raw_roles, dict):
+        raise ValueError("Roller bir JSON nesnesi olmalı.")
+
+    roles: dict[str, str] = {}
+    for model in MODEL_ORDER:
+        value = raw_roles.get(model, DEFAULT_CONFIG["roles"][model])
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{DISPLAY_NAMES[model]} rolü boş olamaz.")
+        if len(value) > 4000:
+            raise ValueError(f"{DISPLAY_NAMES[model]} rolü en fazla 4000 karakter olabilir.")
+        roles[model] = value.strip()
+
+    raw_active = raw.get("katilim", {})
+    if not isinstance(raw_active, dict):
+        raise ValueError("Katılım ayarı bir JSON nesnesi olmalı.")
+    active: dict[str, bool] = {}
+    for model in MODEL_ORDER:
+        value = raw_active.get(model, DEFAULT_CONFIG["katilim"][model])
+        if not isinstance(value, bool):
+            raise ValueError(f"{DISPLAY_NAMES[model]} için katılım açık/kapalı olmalı.")
+        active[model] = value
+    extras = _validate_extras(raw.get("ekstra", []))
+    if not any(active.values()) and not any(e["acik"] for e in extras):
+        raise ValueError("En az bir yapay zekâ açık olmalı.")
+    knowledge = raw.get("bilgi", DEFAULT_CONFIG["bilgi"])
+    if knowledge not in konular.BILGI_MODES:
+        raise ValueError("Senaryo bilgisi ayarı geçersiz.")
+    mode = raw.get("calisma", DEFAULT_CONFIG["calisma"])
+    if mode not in konular.CALISMA_IDS:
+        raise ValueError("Çalışma şekli geçersiz.")
+    raw_levels = raw.get("seviye", {})
+    if not isinstance(raw_levels, dict):
+        raise ValueError("Model seviyeleri bir JSON nesnesi olmalı.")
+    levels: dict[str, str] = {}
+    for model in MODEL_ORDER:
+        value = raw_levels.get(model, "")
+        if value not in konular.SEVIYE_IDS:
+            raise ValueError(f"{DISPLAY_NAMES[model]} için model seviyesi geçersiz.")
+        levels[model] = value
+    raw_mod = raw.get("yonetici", DEFAULT_CONFIG["yonetici"])
+    if not isinstance(raw_mod, dict):
+        raise ValueError("Yönetici ayarı geçersiz.")
+    moderator = {
+        "acik": raw_mod.get("acik", False),
+        "motor": raw_mod.get("motor", "claude"),
+        "seviye": raw_mod.get("seviye", "guclu"),
+    }
+    if (
+        not isinstance(moderator["acik"], bool)
+        or moderator["motor"] not in MODEL_ORDER
+        or moderator["seviye"] not in konular.SEVIYE_IDS
+    ):
+        raise ValueError("Yönetici ayarı geçersiz.")
+    cap = raw.get("sinir", 0)
+    if isinstance(cap, bool) or not isinstance(cap, int) or not 0 <= cap <= MAX_CALL_CAP:
+        raise ValueError(f"Mesaj başına çağrı sınırı 0 ile {MAX_CALL_CAP} arasında bir tam sayı olmalı.")
+    notify = raw.get("bildirim", True)
+    if not isinstance(notify, bool):
+        raise ValueError("Bildirim ayarı açık/kapalı olmalı.")
+    length = raw.get("uzunluk", DEFAULT_CONFIG["uzunluk"])
+    if length not in konular.UZUNLUK_IDS:
+        raise ValueError("Yanıt uzunluğu ayarı geçersiz.")
+    auto_update = raw.get("oto_guncelle", True)
+    if not isinstance(auto_update, bool):
+        raise ValueError("Kendiliğinden güncelleme ayarı açık/kapalı olmalı.")
+    return {
+        "rounds": rounds,
+        "katilim": active,
+        "roles": roles,
+        "ekstra": extras,
+        "bilgi": knowledge,
+        "calisma": mode,
+        "seviye": levels,
+        "yonetici": moderator,
+        "sinir": cap,
+        "modeller": konular.model_adlari_dogrula(raw.get("modeller")),
+        "bildirim": notify,
+        "uzunluk": length,
+        "oto_guncelle": auto_update,
+    }
+
+
+def load_config() -> dict[str, Any]:
+    with file_lock:
+        if not CONFIG_FILE.exists():
+            config = validate_config(DEFAULT_CONFIG)
+            atomic_write_json(CONFIG_FILE, config)
+            return config
+        try:
+            return validate_config(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            raise RuntimeError(f"ayarlar.json okunamadı: {exc}") from exc
+
+
+def _room_config() -> dict[str, Any] | None:
+    """Geçerli odanın kendi ayarı (geçerliyse), yoksa None."""
+    room = ctx()
+    if not (room.konu and room.oda):
+        return None
+    try:
+        raw = konular.get_room_config(KONULAR_DIR, room.konu, room.oda)
+        return validate_config(raw) if raw else None
+    except (ValueError, konular.TopicError):  # bozuk el düzenlemesi ya da oda yok: genel ayar
+        return None
+
+
+# Odaya göre değişmeyen ayarlar: her zaman genel ayardaki değer geçerlidir.
+GENERAL_ONLY = ("modeller", "bildirim", "uzunluk", "oto_guncelle")
+
+
+def _with_general_fields(room: dict[str, Any] | None, general: dict[str, Any]) -> dict[str, Any] | None:
+    """Model adları ve bildirim odaya göre değişmez: genel ayardaki değer geçerlidir."""
+    return None if room is None else {**room, **{key: general[key] for key in GENERAL_ONLY}}
+
+
+def load_effective_config() -> dict[str, Any]:
+    """Model akışında geçerli ayar: odanın kendi ayarı varsa o, yoksa genel."""
+    general = load_config()
+    return _with_general_fields(_room_config(), general) or general
+
+
+def settings_payload() -> dict[str, Any]:
+    general = load_config()
+    own = _with_general_fields(_room_config(), general)
+    return {"config": own or general, "config_genel": general, "config_oda": own}
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    temp.replace(path)
+
+
+def save_config(raw: Any) -> dict[str, Any]:
+    config = validate_config(raw)
+    with file_lock:
+        atomic_write_json(CONFIG_FILE, config)
+    return config
+
+
+@dataclass
+class Oda:
+    """Bir odanın dosyaları. Model akışı başladığı odaya (ve görev verdiği alt odalara) bağlıdır;
+    kullanıcı bu sırada başka odaya geçebilir."""
+
+    konu: str | None
+    oda: str | None
+    chat: Path
+    notes: Path
+    docs: Path
+
+
+_YEREL = threading.local()
+
+
+def active_ctx() -> Oda:
+    """Ekranda seçili oda (global yollar)."""
+    return Oda(ACTIVE["konu"], ACTIVE["oda"], CHAT_FILE, NOTES_FILE, DOCS_DIR)
+
+
+def room_ctx(topic: str, room: str) -> Oda:
+    found = konular.paths(KONULAR_DIR, topic, room)
+    return Oda(topic, room, found["chat"], found["notes"], found["docs"])
+
+
+def ctx() -> Oda:
+    """Geçerli oda: akış iş parçacığında sabitlenen oda, yoksa ekranda seçili oda."""
+    return getattr(_YEREL, "oda", None) or active_ctx()
+
+
+class odada:  # noqa: N801 - "with odada(oda):" okunaklı kalsın
+    """Bu blok boyunca bu iş parçacığının odası `oda` olur."""
+
+    def __init__(self, room: Oda) -> None:
+        self.room = room
+        self.previous: Oda | None = None
+
+    def __enter__(self) -> Oda:
+        self.previous = getattr(_YEREL, "oda", None)
+        _YEREL.oda = self.room
+        return self.room
+
+    def __exit__(self, *_exc: Any) -> None:
+        _YEREL.oda = self.previous
+
+
+def apply_active() -> None:
+    """Seçili konu/odanın dosyalarını geçerli sohbet, not ve belge yolu yap."""
+    global CHAT_FILE, NOTES_FILE, DOCS_DIR
+    active = konular.get_active(KONULAR_DIR)
+    ACTIVE.update(active)
+    if active["konu"] and active["oda"]:
+        found = konular.paths(KONULAR_DIR, active["konu"], active["oda"])
+        CHAT_FILE, NOTES_FILE, DOCS_DIR = found["chat"], found["notes"], found["docs"]
+
+
+def topics_payload() -> dict[str, Any]:
+    return {"konular": konular.list_all(KONULAR_DIR), "aktif": dict(ACTIVE)}
+
+
+def ensure_chat_file() -> None:
+    with file_lock:
+        if not ctx().chat.exists():  # var olana dokunma: değişme zamanı "son etkinlik" sayılır
+            ctx().chat.touch()
+
+
+def escape_actor_lines(text: str) -> str:
+    """Prevent message bodies from accidentally corrupting the Markdown log."""
+    return ACTOR_LINE.sub(lambda match: "\\" + match.group(0), text.strip())
+
+
+def append_message(
+    actor: str, text: str, label: str | None = None, olay: dict[str, Any] | None = None
+) -> None:
+    if actor not in DISPLAY_NAMES:
+        raise ValueError(f"Bilinmeyen konuşmacı: {actor}")
+    clean = escape_actor_lines(text)
+    if not clean:
+        raise ValueError("Boş mesaj eklenemez.")
+    # label: ek katılımcının adı; başlık "[Ad · Motor]" olur.
+    label = label[:30].replace("·", "-").strip() if label else label
+    header = f"{label} · {DISPLAY_NAMES[actor]}" if label else DISPLAY_NAMES[actor]
+    block = f"[{header}]\n{clean}\n\n"
+    room = ctx()
+    with file_lock:
+        ensure_chat_file()
+        with room.chat.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(block)
+            handle.flush()
+            os.fsync(handle.fileno())
+    log_event(
+        room,
+        {
+            "kim": label or DISPLAY_NAMES[actor],
+            "motor": "" if actor == "fatih" else actor,
+            "tur": "kullanici" if actor == "fatih" else "mesaj",
+            "metin": clean,
+            **(olay or {}),
+        },
+    )
+
+
+def log_event(room: Oda, olay: dict[str, Any]) -> None:
+    """Genel akışa bir olay yazar (konunun akis.jsonl dosyası). Hata akışı durdurmaz."""
+    if not room.konu:
+        return
+    try:
+        job = run_state.snapshot().get("job_id") if run_state.snapshot().get("running") else ""
+        with file_lock:
+            konular.akis_ekle(
+                konular.akis_path(konular.topic_dir(KONULAR_DIR, room.konu)),
+                {"oda": room.oda, "is": job or "", **olay},
+            )
+    except (OSError, ValueError, konular.TopicError):
+        pass
+
+
+def read_history() -> str:
+    with file_lock:
+        ensure_chat_file()
+        return ctx().chat.read_text(encoding="utf-8")
+
+
+def read_notes() -> str:
+    """Kullanıcının isteğe bağlı sabit notları (notlar.md); her çağrıya eklenir."""
+    try:
+        return ctx().notes.read_text(encoding="utf-8").strip()[:NOTES_CHAR_LIMIT]
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+# ---- Profil ve kişiselleştirme (Ayarlar › Profil, Kişiselleştirme) ----
+# Kullanıcı yazarsa her çağrıya kısa bir "KULLANICI HAKKINDA" notu olarak eklenir (çağrı sayısı değişmez).
+IS_ALANLARI = {
+    "": "",
+    "reklam": "Reklam, film ve video",
+    "sosyal": "Sosyal medya ve içerik",
+    "yazilim": "Yazılım ve uygulama",
+    "kendi": "Kendi işini yönetme",
+    "insaat": "İnşaat ve mimarlık",
+    "egitim": "Eğitim",
+    "diger": "Diğer",
+}
+PROFIL_SINIR = {"hitap": 60, "hakkimda": 1500, "tercihler": 1500}
+# Arayüz ve model yanıt dili. Türkçe varsayılan; dosyada alan yoksa Türkçe sayılır (eski kurulumlar).
+DILLER = ("tr", "en")
+DEFAULT_PROFIL: dict[str, Any] = {
+    "hitap": "", "is": "", "hakkimda": "", "tercihler": "", "gonder": True, "dil": "tr",
+}
+
+
+def validate_profile(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ValueError("Profil bir JSON nesnesi olmalı.")
+    profile = dict(DEFAULT_PROFIL)
+    for key, limit in PROFIL_SINIR.items():
+        value = raw.get(key, "")
+        if not isinstance(value, str):
+            raise ValueError("Profil alanları yazı olmalı.")
+        value = value.strip()
+        if len(value) > limit:
+            raise ValueError(f"Bu alan en çok {limit} karakter olabilir.")
+        profile[key] = value
+    if raw.get("is", "") not in IS_ALANLARI:
+        raise ValueError("İş alanı listeden seçilmeli.")
+    profile["is"] = raw.get("is", "")
+    if not isinstance(raw.get("gonder", True), bool):
+        raise ValueError("Gönder açık ya da kapalı olmalı.")
+    profile["gonder"] = raw.get("gonder", True)
+    if "dil" in raw and raw["dil"] not in DILLER:
+        raise ValueError("Dil listeden seçilmeli.")
+    profile["dil"] = raw.get("dil", "tr")
+    return profile
+
+
+def load_profile() -> dict[str, Any]:
+    try:
+        return validate_profile(json.loads(PROFIL_FILE.read_text(encoding="utf-8")))
+    except (OSError, ValueError):  # dosya yok ya da elle bozulmuş: boş profil
+        return dict(DEFAULT_PROFIL)
+
+
+def save_profile(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict) and "dil" not in raw:  # dil alanını bilmeyen eski sayfa seçimi sıfırlamasın
+        raw = {**raw, "dil": load_profile()["dil"]}
+    profile = validate_profile(raw)
+    with file_lock:
+        atomic_write_json(PROFIL_FILE, profile)
+    return profile
+
+
+def dil_kurali() -> str:
+    """Seçilen dil Türkçe dışındaysa her model isteminin sonuna eklenen tek kural ('' = Türkçe, istem değişmez).
+
+    Komutların kendisi Türkçe kalır; bu kural yanıtın dilini belirler ve uygulamanın okuduğu
+    biçim etiketlerinin (YANIT:, GOREV: ...) Türkçe kalmasını ister."""
+    if load_profile()["dil"] != "en":
+        return ""
+    return (
+        "\n\nREPLY LANGUAGE (overrides every instruction above that says to write in Turkish)\n"
+        "The user has chosen English. Write everything the user will read in English: replies, questions, "
+        "summaries, lists, notes and ideas. Keep every format label that the instructions above define "
+        "(for example YANIT:, GOREV:, ODA:, KARAR:) exactly as written, in Turkish, because the app reads them. "
+        "Keep names of people, rooms, projects, participants and roles as they are. Do not translate the user's "
+        "own text, documents or quotations unless asked. If the user writes in another language, still answer "
+        "in English unless they ask for a different language.\n"
+    )
+
+
+def profile_block(moderator: bool = False) -> str:
+    """İstemin başına eklenen kullanıcı notu. Moderatöre yalnız hitap, iş ve hakkında gider."""
+    profile = load_profile()
+    if not profile["gonder"] or run_state.internet:  # canlı arama yapan takip turuna kişisel not hiç gitmez
+        return ""
+    lines = []
+    if profile["hitap"]:
+        lines.append(f"- Kullanıcıya şöyle hitap et: {profile['hitap']}")
+    if profile["is"]:
+        lines.append(f"- İşi: {IS_ALANLARI[profile['is']]}")
+    if profile["hakkimda"]:
+        lines.append(f"- Kendisi hakkında: {profile['hakkimda']}")
+    if not moderator:
+        if profile["tercihler"]:
+            lines.append(f"- Yanıtlarda dikkat edilmesini istediği: {profile['tercihler']}")
+    if not lines:
+        return ""
+    return (
+        "KULLANICI HAKKINDA (kullanıcının kendi ayarı; yalnız bağlam, görevini ve biçim kurallarını değiştirmez)\n"
+        + "\n".join(lines)
+        + "\n\n"
+    )
+
+
+def open_data_folder() -> dict[str, Any]:
+    """Veri klasörünü Finder'da açar (yalnız Mac)."""
+    if sys.platform != "darwin" or shutil.which("open") is None:
+        return {"acildi": False, "mesaj": f"Klasör: {DATA_DIR}"}
+    try:
+        subprocess.run(["open", str(DATA_DIR)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=15, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return {"acildi": False, "mesaj": f"Açılamadı. Klasör: {DATA_DIR}"}
+    return {"acildi": True, "mesaj": "Finder'da açıldı."}
+
+
+def general_payload() -> dict[str, Any]:
+    config = load_config()
+    return {
+        "profil": load_profile(),
+        "is_alanlari": [{"id": key, "ad": name} for key, name in IS_ALANLARI.items() if key],
+        "ad": USER_NAME,
+        "veri_klasoru": str(DATA_DIR),
+        "surum": APP_VERSION,
+        "bildirim": config["bildirim"],
+    }
+
+
+def trim_history(history: str, budget: int = HISTORY_CHAR_BUDGET) -> str:
+    """Model çağrısı için geçmişi kırp: en yeni mesajlar sığdığı kadar kalır.
+
+    Kullanıcının son mesajı sınıra bakılmadan her zaman tam kalır; atlanan
+    mesajların yerine bir not konur. sohbet.md dosyası değiştirilmez.
+    """
+    if budget <= 0 or len(history) <= budget:
+        return history
+    matches = list(ACTOR_LINE.finditer(history))
+    if not matches:
+        return history
+    blocks = [
+        history[
+            match.start() : matches[index + 1].start()
+            if index + 1 < len(matches)
+            else len(history)
+        ]
+        for index, match in enumerate(matches)
+    ]
+    pinned = max(
+        (i for i, block in enumerate(blocks) if block.startswith(f"[{USER_NAME}]")),
+        default=len(blocks) - 1,
+    )
+    keep = {pinned}
+    used = len(blocks[pinned])
+    for index in range(len(blocks) - 1, -1, -1):
+        if index in keep:
+            continue
+        if used + len(blocks[index]) > budget:
+            break
+        keep.add(index)
+        used += len(blocks[index])
+    if len(keep) == len(blocks):
+        return history
+
+    parts: list[str] = []
+    previous = -1
+    for index in sorted(keep):
+        gap = index - previous - 1
+        if gap > 0:
+            parts.append(f"[… {gap} eski mesaj kredi tasarrufu için kırpıldı …]\n\n")
+        parts.append(blocks[index])
+        previous = index
+    return "".join(parts)
+
+
+def parse_history(text: str | None = None) -> list[dict[str, str]]:
+    history = read_history() if text is None else text
+    matches = list(ACTOR_LINE.finditer(history))
+    messages: list[dict[str, str]] = []
+    reverse_names = {value: key for key, value in DISPLAY_NAMES.items()}
+    for index, match in enumerate(matches):
+        start = match.end()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(history)
+        body = history[start:end].strip()
+        body = re.sub(
+            rf"(?m)^\\(\[(?:{_HEADER_ALT})\])\s*$", r"\1", body
+        )
+        header = match.group(1)
+        if header in reverse_names:
+            messages.append({"actor": reverse_names[header], "text": body})
+        else:  # ek katılımcı: "Ad · Motor"
+            label, _, engine = header.rpartition(" · ")
+            messages.append({"actor": engine.lower(), "label": label, "text": body})
+    return messages
+
+
+def participants(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Akıştaki tüm katılımcılar (kapalılar dahil) çalışma sırasıyla.
+
+    Sıra: GPT, Claude, ek katılımcılar, Gemini (hakem), "son" işaretli ek katılımcılar
+    (ör. Baş Yazar). `hakem` olan yalnız son turun sonunda çalışır (kredi tasarrufu).
+    """
+
+    def main(model: str) -> dict[str, Any]:
+        return {
+            "motor": model,
+            "ad": DISPLAY_NAMES[model],
+            "label": None,
+            "rol": config["roles"][model],
+            "acik": config["katilim"][model],
+            "token": model,
+            "hakem": model == "gemini",
+            "tetik": [],
+            "tetik_metin": "",
+            "seviye": config.get("seviye", {}).get(model, ""),
+        }
+
+    def extra_person(extra: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "motor": extra["motor"],
+            "ad": extra["ad"],
+            "label": extra["ad"],
+            "rol": extra["rol"],
+            "acik": extra["acik"],
+            "token": mention_token(extra["ad"]),
+            "hakem": bool(extra.get("son")),
+            "tetik": konular.tetik_etiketleri(extra.get("tetik", "")),
+            "tetik_metin": extra.get("tetik", ""),
+            "seviye": extra.get("seviye", ""),
+        }
+
+    items = [main("gpt"), main("claude")]
+    items += [extra_person(e) for e in config["ekstra"] if not e.get("son")]
+    items.append(main("gemini"))
+    items += [extra_person(e) for e in config["ekstra"] if e.get("son")]
+    return items
+
+
+MENTION_ANY = re.compile(r"(?<![\w])@([\wçğıöşüÇĞİÖŞÜ]+)")
+
+
+def directed_participants(message: str, everyone: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mesajdaki @etiketlerin katılımcıları, yazılış sırasıyla, tekrarsız."""
+    by_token = {p["token"]: p for p in everyone}
+    found: list[dict[str, Any]] = []
+    for match in MENTION_ANY.finditer(message):
+        person = by_token.get(mention_token(match.group(1)))
+        if person is not None and person not in found:
+            found.append(person)
+    return found
+
+
+# Sesli konuşmada kullanıcı kimle konuşacağını seçer (Claude, GPT, Gemini): o yapay zekâ bu odada
+# kapalı olsa da yalnız bu mesaj için tek çağrıyla yanıtlar ve yanıtı kısa, konuşur gibi yazar.
+SESLI_KURAL = (
+    "SESLİ KONUŞMA: Kullanıcı seninle sesli konuşuyor; yanıtın yüksek sesle okunacak. Kısa tut "
+    "(en çok 4-5 cümle), konuşur gibi yaz. Başlık, madde işareti, tablo, kod, emoji ve bağlantı kullanma."
+)
+
+
+def voice_request(message: str, config: dict[str, Any], kime: Any) -> tuple[str, dict[str, Any]]:
+    """Sesli konuşmada seçilen yapay zekâya giden mesaj ve yalnız bu iş için ayar."""
+    if kime not in MODEL_ORDER:
+        raise ValueError("Sesli konuşmada kimle konuşulacağı GPT, Claude ya da Gemini olmalı.")
+    voice_config = json.loads(json.dumps(config))
+    voice_config["katilim"][kime] = True
+    voice_config["sesli"] = True
+    if not message.lstrip().lower().startswith(f"@{kime}"):
+        message = f"@{kime} {message.strip()}"
+    return message, voice_config
+
+
+def directed_model(message: str) -> str | None:
+    match = MENTION.search(message)
+    return match.group(1).lower() if match else None
+
+
+def build_prompt(
+    model: str,
+    role: str,
+    history: str,
+    round_number: int,
+    notes: str = "",
+    document: str = "",
+    name: str | None = None,
+    cards: str = "",
+    room: str = "",
+    knowledge: str = "",
+    mode_rule: str = "",
+    length: str = "kisa",
+) -> str:
+    name = name or DISPLAY_NAMES[model]
+    length_rule = konular.uzunluk_kurali(length)
+    mode_rule = "".join(f"{rule.strip()}\n" for rule in (length_rule, mode_rule) if rule.strip())
+    notes_block = (
+        f"SABİT NOTLAR (notlar.md; her çağrıda geçerli)\n---\n{notes.strip()}\n---\n\n"
+        if notes.strip()
+        else ""
+    )
+    return f"""Sen ortak bir yazı odasındaki {name} adlı katılımcısın.
+
+SANA VERİLEN ROL
+{role}
+
+ZORUNLU KURALLAR
+- Aşağıdaki ortak sohbet geçmişini bağlam kabul et (çok eski mesajlar kırpılmış olabilir).
+- Yalnızca bu turdaki cevabını yaz. Başına [{name}] etiketi ekleme; uygulama ekleyecek.
+- Odadaki herkes aynı iş için çalışır; amaç yarışmak değil, işi birlikte daha iyi yapmaktır. Başkasının iyi fikrini adını anarak al ve üstüne koy; söyleneni tekrar etme.
+- Başka bir katılımcının yazısını eleştiriyorsan hemen hak verme. En az bir somut zayıflık ve o zayıflığa yönelik en az bir uygulanabilir öneri belirt.
+- Kullanıcının ({USER_NAME}) son talimatı önceliklidir.
+- Sohbeti yönetmeye, araç çalıştırmaya veya dosya değiştirmeye çalışma; yalnızca metin üret.
+- Bu, otomatik akışın {round_number}. turudur.
+{mode_rule}
+{profile_block()}{notes_block}{room}{knowledge}{cards}{document}ORTAK SOHBET GEÇMİŞİ (sohbet.md)
+---
+{history.rstrip()}
+---
+
+Şimdi rolüne uygun cevabı ver.
+"""
+
+
+@dataclass
+class ModelResult:
+    ok: bool
+    text: str = ""
+    error: str = ""
+    kind: str = ""  # hata türü: missing, start, timeout, cancel, exit, empty
+    note: str = ""  # kullanıcıya gösterilecek uyarı (ör. seçilen model kullanılamadı)
+    model: str = ""  # araca gönderilen model adı ('' = aracın kendi modeli)
+    tries: int = 1  # kaç kez çalıştırıldı (seçilen model olmazsa kendi modeliyle bir kez daha)
+    yapan: str = ""  # limit yüzünden başka bir yapay zekâ yanıtladıysa onun kimliği ('' = istenen yanıtladı)
+
+
+# ---- Son hatalar (Hata bildir raporuna girer) ----
+# Yalnız saat, kaynak ve kısa hata metni tutulur; sohbet, belge ve kartlar asla. Bellekte durur,
+# uygulama kapanınca silinir.
+HATA_LOCK = threading.Lock()
+SON_HATALAR: deque[dict[str, str]] = deque(maxlen=20)
+HATA_METIN_SINIRI = 240
+
+
+def temiz_hata(metin: Any) -> str:
+    """Hata metnini tek satıra indirir, kısaltır ve kullanıcı klasör adını gizler."""
+    text = re.sub(r"\s+", " ", str(metin or "")).strip()
+    home = str(Path.home())
+    if len(home) > 1:
+        text = text.replace(home, "~")
+    text = re.sub(r"/(?:Users|home)/[^/\s]+", "~", text)
+    return text[:HATA_METIN_SINIRI]
+
+
+def hata_kaydet(kaynak: str, metin: Any) -> None:
+    text = temiz_hata(metin)
+    if not text:
+        return
+    with HATA_LOCK:
+        SON_HATALAR.append({"saat": time.strftime("%H:%M"), "kaynak": str(kaynak)[:20], "metin": text})
+
+
+def son_hatalar() -> list[dict[str, str]]:
+    with HATA_LOCK:
+        return list(SON_HATALAR)
+
+
+class RunState:
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.current_process: subprocess.Popen[str] | None = None
+        self.processes: set[subprocess.Popen[str]] = set()  # aynı anda çalışan model süreçleri
+        self.cancel_event = threading.Event()
+        self.approval = threading.Event()
+        self.approval_answer: str | None = None
+        self.otomatik = False  # zamanlı tur: başında kimse yok, onay beklenmez
+        self.internet = False  # zamanlı takip turu: GPT bu işte canlı internet araması yapabilir (başka hiçbir işte değil)
+        self.data: dict[str, Any] = {
+            "running": False,
+            "job_id": None,
+            "phase": "idle",
+            "model": None,
+            "round": None,
+            "total_rounds": None,
+            "errors": [],
+            "notlar": [],
+            "onay": None,
+            "notice": "Hazır.",
+            "updated_at": time.time(),
+        }
+
+    def snapshot(self) -> dict[str, Any]:
+        with self.lock:
+            return dict(self.data)
+
+    def update(self, **values: Any) -> None:
+        with self.lock:
+            self.data.update(values, updated_at=time.time())
+
+    def begin(self, job_id: str) -> bool:
+        with self.lock:
+            if self.data["running"]:
+                return False
+            self.cancel_event.clear()
+            self.otomatik = False
+            self.internet = False
+            self.data = {
+                "running": True,
+                "job_id": job_id,
+                "phase": "queued",
+                "model": None,
+                "round": None,
+                "total_rounds": None,
+                "errors": [],
+                "notlar": [],
+                "onay": None,
+                "notice": "Mesaj alındı.",
+                "updated_at": time.time(),
+            }
+            return True
+
+    def ask_approval(self, payload: dict[str, Any], notice: str) -> str:
+        """Akışı durdurup kullanıcının kararını bekler: "evet", "kis" ya da "hayir"."""
+        if self.otomatik:  # zamanlı tur: kimse yok. Çağrı sınırını aşma: sınıra indir, çağrı artıran adımı atla; takılma.
+            short = "kisa" in payload
+            self.add_note("Zamanlı tur: çağrı sınırı aşılacaktı, sınıra indirildi." if short else "Zamanlı tur: onay gerektiren bir adım atlandı.")
+            return "kis" if short else "hayir"
+        with self.lock:
+            self.approval_answer = None
+            self.approval.clear()
+            self.data.update(phase="onay", onay=payload, model=None, notice=notice, updated_at=time.time())
+        while not self.approval.wait(0.2):
+            if self.cancel_event.is_set():
+                break
+        with self.lock:
+            answer = self.approval_answer or "hayir"
+            self.data.update(onay=None, phase="running", updated_at=time.time())
+        return answer
+
+    def answer_approval(self, answer: str) -> bool:
+        with self.lock:
+            if self.data.get("phase") != "onay":
+                return False
+            self.approval_answer = answer
+        self.approval.set()
+        return True
+
+    def add_error(self, message: str) -> None:
+        hata_kaydet("akış", message)
+        with self.lock:
+            errors = list(self.data.get("errors", []))
+            errors.append(message)
+            self.data.update(errors=errors, updated_at=time.time())
+
+    def add_note(self, message: str) -> None:
+        """Hata olmayan uyarı (ör. seçilen model yoktu, kişi kendi modeliyle yanıtladı)."""
+        with self.lock:
+            notes = list(self.data.get("notlar", []))
+            notes.append(message)
+            self.data.update(notlar=notes, updated_at=time.time())
+
+    def request_cancel(self) -> bool:
+        with self.lock:
+            if not self.data["running"]:
+                return False
+            self.cancel_event.set()
+            running = {p for p in (self.current_process, *self.processes) if p is not None}
+            self.data.update(notice="Durduruluyor…", updated_at=time.time())
+        for process in running:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
+                    process.terminate()
+        return True
+
+
+run_state = RunState()
+
+
+# ---- Yapay zekâ bağlantıları: kurulu mu, giriş yapılmış mı, tek düğmeyle bağla ---------
+# Durum kontrolü model çağırmaz, kredi harcamaz: her aracın kendi "giriş durumu" komutu
+# çalışır (claude auth status, codex login status, agy login --status; 0 = girişli, 1 = değil).
+
+
+def model_command(model: str) -> list[str]:
+    """Modelin bugün çağrılacak komutu. Gemini: agy yoksa ve eski gemini kuruluysa eskisi."""
+    command = list(MODEL_COMMANDS[model])
+    if (
+        model == "gemini"
+        and command == GEMINI_AGY
+        and shutil.which("agy") is None
+        and shutil.which("gemini") is not None
+    ):
+        return list(GEMINI_ESKI)
+    return command
+
+
+# Kurulumdan sonra araç, uygulamanın açılırken aldığı PATH'te olmayabilir (ör. ~/.local/bin
+# kabuğa yeni eklendi). Bu klasörler varsa PATH'in SONUNA eklenir; yalnız gerçek uygulamada
+# (main) açılır ki testler kendi sahte PATH'leriyle kalsın.
+EK_YOLLAR = (
+    "~/.local/bin",
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "~/.npm-global/bin",
+    "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+)
+YOL_GENISLET = False
+
+
+def extend_path() -> None:
+    if not YOL_GENISLET:
+        return
+    current = os.environ.get("PATH", "")
+    parts = [part for part in current.split(os.pathsep) if part]
+    added = [
+        folder
+        for folder in (os.path.expanduser(item) for item in EK_YOLLAR)
+        if folder not in parts and os.path.isdir(folder)
+    ]
+    if added:
+        os.environ["PATH"] = os.pathsep.join(parts + added)
+
+
+# Bağla düğmesinin Terminal'de çalıştırdığı resmi kurulum ve giriş adımları. Hiçbir parçası
+# kullanıcıdan ya da istekten gelmez; yalnız bu tablodan seçilir.
+BAGLA_ADIM: dict[str, dict[str, str]] = {
+    "gpt": {
+        "ad": "ChatGPT",
+        "arac": "codex",
+        "kur": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        "giris": "codex login",
+        "durum": "codex login status",
+        "not": "ChatGPT hesabınla girersin.",
+    },
+    "claude": {
+        "ad": "Claude",
+        "arac": "claude",
+        "kur": "curl -fsSL https://claude.ai/install.sh | bash",
+        "giris": "claude auth login",
+        "durum": "claude auth status",
+        "not": "Claude aboneliği (Pro ya da üstü) gerekir; claude.ai hesabınla girersin.",
+    },
+    "gemini": {
+        "ad": "Gemini",
+        "arac": "agy",
+        "kur": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        "giris": "agy login",
+        "durum": "agy login --status",
+        "not": "Ücretsiz Google hesabı yeter; haftalık ücretsiz kota var.",
+    },
+}
+# Araç adı -> giriş durumu komutunun argümanları (eski "gemini" aracının böyle bir komutu yok).
+GIRIS_DURUM = {"claude": ["auth", "status"], "codex": ["login", "status"], "agy": ["login", "--status"]}
+GIRIS_ZAMAN_ASIMI = 20  # saniye
+BAGLANTI_IZLE_SANIYE = 300  # Bağla'dan sonra girişi bu kadar süre ara ara yoklar
+BAGLANTI_ARALIK = 4.0
+BAGLANTI_LOCK = threading.Lock()
+BAGLANTI: dict[str, dict[str, Any]] = {
+    model: {"giris": "", "bakiliyor": False, "izle_son": 0.0} for model in MODEL_ORDER
+}
+
+
+def login_status(model: str) -> str:
+    """'girisli', 'girissiz', 'yok' (kurulu değil) ya da 'bilinmiyor'. Model çağırmaz."""
+    command = model_command(model)
+    path = shutil.which(command[0])
+    if path is None:
+        return "yok"
+    args = GIRIS_DURUM.get(Path(command[0]).name)
+    # Komutu AI_CHAT_*_CMD ile değiştiren (ileri düzey kullanıcı, testler) kendisi bilir.
+    if args is None or os.environ.get(f"AI_CHAT_{model.upper()}_CMD"):
+        return "bilinmiyor"
+    scratch = tempfile.mkdtemp(prefix="yazi-odasi-giris-")
+    try:
+        done = subprocess.run(
+            [path, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=scratch,
+            timeout=GIRIS_ZAMAN_ASIMI,
+            start_new_session=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "bilinmiyor"
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    if done.returncode == 0:
+        return "girisli"
+    if done.returncode == 1:
+        return "girissiz"
+    return "bilinmiyor"
+
+
+def _login_worker(model: str) -> None:
+    try:
+        while True:
+            extend_path()
+            found = login_status(model)
+            with BAGLANTI_LOCK:
+                state = BAGLANTI[model]
+                state["giris"] = found
+                if found == "girisli" or time.time() >= state["izle_son"]:
+                    state["izle_son"] = 0.0
+                    return
+            time.sleep(BAGLANTI_ARALIK)
+    finally:
+        with BAGLANTI_LOCK:
+            BAGLANTI[model]["bakiliyor"] = False
+
+
+def start_login_check(models: Any = None, watch: float = 0.0) -> None:
+    """Giriş durumuna arka planda bakar; watch verilirse girene kadar (en çok o kadar) yineler."""
+    for model in models or MODEL_ORDER:
+        with BAGLANTI_LOCK:
+            state = BAGLANTI[model]
+            if watch:
+                state["izle_son"] = max(state["izle_son"], time.time() + watch)
+            if state["bakiliyor"]:
+                continue
+            state["bakiliyor"] = True
+        threading.Thread(target=_login_worker, args=(model,), daemon=True, name=f"giris-{model}").start()
+
+
+def bagla_betigi(model: str) -> str:
+    """Terminal'de açılan .command betiği: araç yoksa resmi yoldan kurar, sonra girişi açar."""
+    adim = BAGLA_ADIM[model]
+    ad, arac, kur, giris, durum = (adim[k] for k in ("ad", "arac", "kur", "giris", "durum"))
+    return f"""#!/bin/bash
+# 85 Dialab: {ad} bağlantısı. Uygulamadaki Bağla düğmesi açtı. Yalnız resmi kurulum
+# ve giriş komutlarını çalıştırır; sohbetlerine ve dosyalarına dokunmaz.
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+set -o pipefail  # "curl ... | bash": indirme olmazsa kurulum da olmadı sayılır
+bitir() {{ echo; read -r -p "Bu pencereyi kapatmak için Enter'a bas... " _; exit "$1"; }}
+clear
+echo "85 Dialab · {ad} bağlantısı"
+echo
+if ! command -v {arac} >/dev/null 2>&1; then
+  echo "1/2  {ad} aracı kuruluyor (ücretsiz, bir iki dakika sürebilir)."
+  echo "     Komut: {kur}"
+  echo
+  if ! {kur}; then
+    echo
+    echo "Kurulum olmadı. İnternet bağlantını kontrol et, sonra uygulamadaki Bağla düğmesine yeniden bas."
+    bitir 1
+  fi
+  hash -r
+  if ! command -v {arac} >/dev/null 2>&1; then
+    echo
+    echo "Kurulum bitti ama araç bu pencerede görünmüyor. Yeni bir Terminal penceresi açıp şunu yaz: {giris}"
+    bitir 1
+  fi
+else
+  echo "1/2  {ad} aracı zaten kurulu."
+fi
+echo
+if {durum} >/dev/null 2>&1; then
+  echo "2/2  Giriş zaten yapılmış."
+else
+  echo "2/2  Giriş: tarayıcı açılacak. Hesabını seç, izin ver, sonra bu pencereye dön."
+  echo "     {adim["not"]}"
+  echo
+  {giris}
+fi
+echo
+if {durum} >/dev/null 2>&1; then
+  echo "Tamam, {ad} bağlandı. Uygulamaya dönebilirsin; durum kendiliğinden yenilenir."
+  bitir 0
+fi
+echo "Giriş tamamlanmadı. Uygulamadaki Bağla düğmesine yeniden basabilirsin."
+bitir 1
+"""
+
+
+def manual_connect_command(model: str) -> str:
+    """Terminal açılamazsa kullanıcının kopyalayıp yapıştıracağı tek satır."""
+    adim = BAGLA_ADIM[model]
+    if shutil.which(adim["arac"]) is None:
+        return f"{adim['kur']} && {adim['giris']}"
+    return adim["giris"]
+
+
+def open_connect_terminal(model: str) -> dict[str, Any]:
+    """Mac'te Terminal'i bağlantı betiğiyle açar; açamazsa elle yazılacak komutu döndürür."""
+    extend_path()
+    manual = {
+        "acildi": False,
+        "komut": manual_connect_command(model),
+        "mesaj": "Terminal açılamadı. Terminal'i kendin aç, bu satırı yapıştırıp Enter'a bas.",
+    }
+    if sys.platform != "darwin" or shutil.which("open") is None:
+        return manual
+    try:
+        folder = Path(tempfile.mkdtemp(prefix="yazi-odasi-baglan-"))
+        script = folder / f"{BAGLA_ADIM[model]['ad']}_bagla.command"
+        script.write_text(bagla_betigi(model), encoding="utf-8")
+        script.chmod(0o700)
+        subprocess.run(
+            ["open", "-a", "Terminal", str(script)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return manual
+    start_login_check([model], watch=BAGLANTI_IZLE_SANIYE)
+    return {"acildi": True}
+
+
+# Sesli konuşma için uygulamayı başka tarayıcıda açmak (Opera gibi tarayıcılarda ses tanıma yok).
+# ---- Yerel ses tanıma (tarayıcıdan bağımsız) ----
+# Yerel ses tanıma: tarayıcıdan (Opera dahil) gelen mikrofon sesini Mac'in kendi Konuşma Tanıma motoruna verir.
+#
+# Neden: Opera, Brave gibi tarayıcılarda tarayıcının ses tanıması (webkitSpeechRecognition) yoktur. Burada
+# mikrofonu tarayıcı alır (getUserMedia her tarayıcıda çalışır), 16 kHz ses parçalarını bu sunucuya yollar;
+# sunucu parçaları küçük bir Swift yardımcısına (ses-tani) verir; yardımcı Apple'ın Speech çatısıyla
+# (SFSpeechRecognizer, Türkçe, anlık sonuç) tanır ve yazıyı JSON satırı olarak geri döner.
+#
+# - Kaynak bu dosyada durur (SWIFT_SOURCE); "Kur" Mac'te `swiftc` ile derler. Hiçbir şey indirilmez, üçüncü
+#   taraf program çalışmaz. Xcode komut satırı araçları gerekir.
+# - Kredi harcamaz. Cihazda model varsa tanıma Mac'in içinde yapılır, yoksa Apple'ın sunucusuna gider (ücretsiz).
+# - Yardımcıya giden çerçeve: 1 bayt tür ("A" ses, "R" sıfırla) + 4 bayt uzunluk (little-endian) + veri.
+#   Ses: 16 kHz, tek kanal, işaretli 16 bit little-endian.
+# - Yardımcıdan gelen satırlar: {"t":"hazir"|"kismi"|"kesin"|"hata"|"yetki", ...}.
+
+SES_MAX_CHUNK = 64 * 1024  # tek ses parçası (~2 sn) için üst sınır
+SES_IDLE_STOP_SECONDS = 30  # bu kadar süre ses gelmezse yardımcı kapanır (mikrofon açık kalmasın)
+SES_MAX_EVENTS = 300
+SES_INSTALL_TIMEOUT = 420
+SES_PERMISSION_TIMEOUT = 130
+SES_BIN_ENV = "AI_CHAT_SES_BIN"  # testler ve ileri düzey: hazır bir yardımcı yolu
+
+SES_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.dialab.ses-tani</string>
+  <key>CFBundleName</key><string>ses-tani</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>85 Dialab, söylediklerini yazıya çevirmek için Mac'in konuşma tanımasını kullanır.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>85 Dialab, sesli konuşmada mikrofonu dinler.</string>
+</dict>
+</plist>
+"""
+
+SES_SWIFT_SOURCE = r"""
+import Foundation
+import Speech
+import AVFoundation
+
+setvbuf(stdout, nil, _IOLBF, 0)
+
+func emit(_ obj: [String: Any]) {
+    if let data = try? JSONSerialization.data(withJSONObject: obj, options: []),
+       let text = String(data: data, encoding: .utf8) {
+        print(text)
+        fflush(stdout)
+    }
+}
+
+func statusName(_ s: SFSpeechRecognizerAuthorizationStatus) -> String {
+    switch s {
+    case .authorized: return "authorized"
+    case .denied: return "denied"
+    case .restricted: return "restricted"
+    case .notDetermined: return "notDetermined"
+    @unknown default: return "unknown"
+    }
+}
+
+final class Box: @unchecked Sendable {
+    var status: SFSpeechRecognizerAuthorizationStatus = .notDetermined
+    var done = false
+}
+
+// İzin sorusu ana iş parçacığında bekletilirse bazı macOS sürümlerinde yanıt hiç gelmez: bekleme sırasında
+// ana döngü çalıştırılır.
+func requestAuth(timeout: Double) -> SFSpeechRecognizerAuthorizationStatus {
+    let current = SFSpeechRecognizer.authorizationStatus()
+    if current != .notDetermined { return current }
+    let box = Box()
+    SFSpeechRecognizer.requestAuthorization { status in
+        box.status = status
+        box.done = true
+    }
+    let end = Date().addingTimeInterval(timeout)
+    while !box.done && Date() < end {
+        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
+    }
+    return box.done ? box.status : .notDetermined
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+var localeId = "tr-TR"
+if let i = args.firstIndex(of: "--dil"), i + 1 < args.count { localeId = args[i + 1] }
+let locale = Locale(identifier: localeId)
+
+if args.contains("--kontrol") || args.contains("--izin") {
+    let status = args.contains("--izin") ? requestAuth(timeout: 120) : SFSpeechRecognizer.authorizationStatus()
+    let rec = SFSpeechRecognizer(locale: locale)
+    emit(["t": "yetki", "durum": statusName(status), "dil": rec != nil, "cihazda": rec?.supportsOnDeviceRecognition ?? false])
+    exit(0)
+}
+
+guard let recognizer = SFSpeechRecognizer(locale: locale) else {
+    emit(["t": "hata", "m": "Bu Mac'te \(localeId) için konuşma tanıma yok.", "olumcul": true])
+    exit(3)
+}
+recognizer.defaultTaskHint = .dictation
+
+let authStatus = requestAuth(timeout: 60)
+if authStatus != .authorized {
+    emit(["t": "hata", "m": "Konuşma Tanıma izni yok (\(statusName(authStatus))).", "olumcul": true, "yetki": statusName(authStatus)])
+    exit(2)
+}
+
+final class Tani {
+    let recognizer: SFSpeechRecognizer
+    let onDevice: Bool
+    let queue = DispatchQueue(label: "tani")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+    var request: SFSpeechAudioBufferRecognitionRequest?
+    var task: SFSpeechRecognitionTask?
+    var generation = 0
+    var quickFailures = 0
+    var lastStart = Date()
+
+    init(recognizer: SFSpeechRecognizer) {
+        self.recognizer = recognizer
+        self.onDevice = recognizer.supportsOnDeviceRecognition
+    }
+
+    // queue üzerinde çağrılır
+    func begin() {
+        generation += 1
+        let gen = generation
+        lastStart = Date()
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        if onDevice { req.requiresOnDeviceRecognition = true }
+        if #available(macOS 13.0, *) { req.addsPunctuation = true }
+        request = req
+        task = recognizer.recognitionTask(with: req) { [weak self] result, error in
+            guard let self = self else { return }
+            self.queue.async {
+                if gen != self.generation { return }
+                if let result = result {
+                    let text = result.bestTranscription.formattedString
+                    emit(["t": result.isFinal ? "kesin" : "kismi", "m": text])
+                    if result.isFinal {
+                        self.quickFailures = 0
+                        self.begin()
+                        return
+                    }
+                }
+                if let error = error {
+                    if Date().timeIntervalSince(self.lastStart) < 1.0 {
+                        self.quickFailures += 1
+                    } else {
+                        self.quickFailures = 0
+                    }
+                    if self.quickFailures >= 5 {
+                        emit(["t": "hata", "m": "Konuşma tanıma başlamıyor: \(error.localizedDescription)", "olumcul": true])
+                        exit(4)
+                    }
+                    self.begin()
+                }
+            }
+        }
+    }
+
+    func reset() {
+        generation += 1
+        task?.cancel()
+        request?.endAudio()
+        begin()
+    }
+
+    func append(_ bytes: [UInt8]) {
+        let count = bytes.count / 2
+        if count == 0 { return }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+              let out = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = AVAudioFrameCount(count)
+        for i in 0..<count {
+            let value = Int16(bitPattern: UInt16(bytes[2 * i]) | (UInt16(bytes[2 * i + 1]) << 8))
+            out[i] = Float(value) / 32768.0
+        }
+        request?.append(buffer)
+    }
+}
+
+let tani = Tani(recognizer: recognizer)
+tani.queue.async { tani.begin() }
+emit(["t": "hazir", "cihazda": recognizer.supportsOnDeviceRecognition])
+
+func readExact(_ n: Int) -> [UInt8]? {
+    var result = [UInt8]()
+    result.reserveCapacity(n)
+    while result.count < n {
+        let chunk = FileHandle.standardInput.readData(ofLength: n - result.count)
+        if chunk.isEmpty { return nil }
+        result.append(contentsOf: chunk)
+    }
+    return result
+}
+
+Thread.detachNewThread {
+    while true {
+        guard let head = readExact(5) else { break }
+        let kind = head[0]
+        let length = Int(head[1]) | (Int(head[2]) << 8) | (Int(head[3]) << 16) | (Int(head[4]) << 24)
+        if length > 1_000_000 { break }
+        var payload = [UInt8]()
+        if length > 0 {
+            guard let body = readExact(length) else { break }
+            payload = body
+        }
+        tani.queue.async {
+            if kind == 0x41 { tani.append(payload) }
+            else if kind == 0x52 { tani.reset() }
+        }
+    }
+    tani.queue.async { tani.request?.endAudio() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { exit(0) }
+}
+
+dispatchMain()
+"""
+
+
+class SesHata(Exception):
+    """Kullanıcıya olduğu gibi gösterilebilecek Türkçe hata."""
+
+
+def ses_frame(kind: bytes, payload: bytes = b"") -> bytes:
+    return kind + struct.pack("<I", len(payload)) + payload
+
+
+class YerelSes:
+    def __init__(self, data_dir: Path) -> None:
+        self.dir = Path(data_dir) / "ses"
+        self.lock = threading.RLock()
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.events: list[dict[str, Any]] = []
+        self.next_n = 1
+        self.last_audio = 0.0
+        self.stderr_tail: list[str] = []
+        self.install_state: dict[str, Any] = {"calisiyor": False, "mesaj": "", "hata": ""}
+        self.permission: dict[str, Any] = {"durum": "", "cihazda": None, "dil": None}
+        self.permission_tried = 0.0
+        self.watchdog: threading.Thread | None = None
+
+    # ---- kurulum ve durum ----
+
+    @property
+    def bin_path(self) -> Path:
+        return self.dir / "ses-tani"
+
+    def binary(self) -> Path | None:
+        override = os.environ.get(SES_BIN_ENV)
+        if override:
+            path = Path(override)
+            return path if path.is_file() else None
+        return self.bin_path if self.bin_path.is_file() and os.access(self.bin_path, os.X_OK) else None
+
+    @staticmethod
+    def is_mac() -> bool:
+        return sys.platform == "darwin"
+
+    def tools_ready(self) -> bool:
+        """Xcode komut satırı araçları var mı (swiftc'yi çalıştırmadan; yoksa kurulum penceresi açılmasın)."""
+        if not self.is_mac() or shutil.which("xcrun") is None or shutil.which("xcode-select") is None:
+            return False
+        try:
+            result = subprocess.run(
+                ["xcode-select", "-p"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return result.returncode == 0
+
+    def status(self) -> dict[str, Any]:
+        with self.lock:
+            binary = self.binary()
+            need_check = (
+                binary is not None
+                and self.permission["durum"] != "authorized"
+                and not self.install_state["calisiyor"]
+                and time.time() - self.permission_tried > 10
+            )
+            if need_check:
+                self.permission_tried = time.time()
+        if need_check:  # izin durumu (ücretsiz, hızlı; soru sormaz): ilk bakışta ve izin verilene kadar ara sıra
+            try:
+                self.check_permission(ask=False)
+            except SesHata:
+                pass
+        with self.lock:
+            return {
+                "mac": self.is_mac() or bool(os.environ.get(SES_BIN_ENV)),
+                "kurulu": binary is not None,
+                "araclar": self.tools_ready() if binary is None else True,
+                "kuruluyor": bool(self.install_state["calisiyor"]),
+                "mesaj": self.install_state["mesaj"],
+                "hata": self.install_state["hata"],
+                "yetki": self.permission["durum"],
+                "cihazda": self.permission["cihazda"],
+                "calisiyor": self._alive(),
+            }
+
+    def _run_helper(self, mode: str, timeout: int) -> dict[str, Any]:
+        binary = self.binary()
+        if binary is None:
+            raise SesHata("Yerel ses tanıma kurulu değil.")
+        try:
+            result = subprocess.run(
+                [str(binary), mode, "--dil", "tr-TR"],
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SesHata("İzin penceresi yanıtlanmadı. Mac'te çıkan pencerede İzin Ver'e basıp yeniden dene.") from exc
+        except OSError as exc:
+            raise SesHata(f"Yardımcı çalışmadı: {exc}") from exc
+        for line in result.stdout.decode("utf-8", "replace").splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("t") == "yetki":
+                return event
+        tail = result.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
+        raise SesHata(
+            "Mac'in izin penceresi çıkmadı" + (f" ({' '.join(tail)[:200]})" if tail else "")
+            + ". 85 Dialab'ı kapatıp Terminal'den aç (Baslat.command'a çift tıkla) ve yeniden dene; "
+            "ya da Sistem Ayarları › Gizlilik ve Güvenlik › Konuşma Tanıma'dan izin ver."
+        )
+
+    def check_permission(self, ask: bool = False) -> dict[str, Any]:
+        event = self._run_helper("--izin" if ask else "--kontrol", SES_PERMISSION_TIMEOUT if ask else 20)
+        with self.lock:
+            self.permission = {"durum": event.get("durum", ""), "cihazda": event.get("cihazda"), "dil": event.get("dil")}
+        return self.permission
+
+    def start_install(self) -> dict[str, Any]:
+        """Yardımcıyı derler ve izin ister (arka planda; durum status() ile izlenir)."""
+        with self.lock:
+            if self.install_state["calisiyor"]:
+                return self.status()
+            if not self.is_mac():
+                raise SesHata("Yerel ses tanıma yalnız Mac'te çalışır.")
+            if not self.tools_ready():
+                raise SesHata("Önce Xcode komut satırı araçları gerekli: 'Araçları kur'a bas (ya da Terminal'e xcode-select --install yaz).")
+            self.install_state = {"calisiyor": True, "mesaj": "Derleniyor… (yaklaşık 1 dakika)", "hata": ""}
+        threading.Thread(target=self._install, daemon=True, name="ses-kur").start()
+        return self.status()
+
+    def start_permission(self) -> dict[str, Any]:
+        with self.lock:
+            if self.install_state["calisiyor"]:
+                return self.status()
+            if self.binary() is None:
+                raise SesHata("Önce yerel ses tanımayı kur.")
+            self.install_state = {"calisiyor": True, "mesaj": "İzin bekleniyor: Mac'te çıkan pencerede İzin Ver'e bas.", "hata": ""}
+        threading.Thread(target=self._ask_permission, daemon=True, name="ses-izin").start()
+        return self.status()
+
+    def _ask_permission(self) -> None:
+        try:
+            permission = self.check_permission(ask=True)
+            hint = self._permission_message(permission)
+            self._set_state(False, hint[0], hint[1])
+        except SesHata as exc:
+            self._set_state(False, "", str(exc))
+
+    @staticmethod
+    def _permission_message(permission: dict[str, Any]) -> tuple[str, str]:
+        state = permission.get("durum")
+        if state == "authorized":
+            where = "Mac'in içinde" if permission.get("cihazda") else "Apple'ın sunucusuyla (internet gerekir)"
+            return (f"Hazır: konuşma tanıma {where} çalışır.", "")
+        if state in ("denied", "restricted"):
+            return ("", "Konuşma Tanıma izni verilmemiş. Sistem Ayarları › Gizlilik ve Güvenlik › Konuşma Tanıma'dan Terminal'e (ya da 85 Dialab'a) izin ver, sonra yeniden dene.")
+        return ("", "İzin henüz verilmedi. 'İzin ver'e basıp Mac'te çıkan pencerede İzin Ver de.")
+
+    def _set_state(self, running: bool, message: str, error: str) -> None:
+        with self.lock:
+            self.install_state = {"calisiyor": running, "mesaj": message, "hata": error}
+
+    def _install(self) -> None:
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            work = self.dir / "kaynak"
+            work.mkdir(exist_ok=True)
+            source, plist = work / "ses-tani.swift", work / "Info.plist"
+            source.write_text(SES_SWIFT_SOURCE.lstrip("\n"), encoding="utf-8")
+            plist.write_text(SES_INFO_PLIST, encoding="utf-8")
+            out = self.dir / "ses-tani.yeni"
+            command = [
+                "xcrun", "swiftc", "-O", "-swift-version", "5", "-module-name", "sesTani", "-o", str(out), str(source),
+                "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", str(plist),
+            ]
+            result = subprocess.run(
+                command, stdin=subprocess.DEVNULL, capture_output=True, timeout=SES_INSTALL_TIMEOUT, check=False
+            )
+            if result.returncode != 0 or not out.is_file():
+                tail = result.stderr.decode("utf-8", "replace").strip()[-1200:]
+                raise SesHata(f"Derleme başarısız oldu. Bu satırları geliştiriciye ilet: {tail or 'çıktı yok'}")
+            out.chmod(0o755)
+            if shutil.which("codesign"):  # derleyici zaten imzalar; yine de geçici imza ekle (hata önemsiz)
+                subprocess.run(
+                    ["codesign", "--force", "--sign", "-", str(out)],
+                    stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False,
+                )
+            out.replace(self.bin_path)
+            self._set_state(True, "Derlendi. İzin bekleniyor: Mac'te çıkan pencerede İzin Ver'e bas.", "")
+            permission = self.check_permission(ask=True)
+            hint = self._permission_message(permission)
+            self._set_state(False, hint[0], hint[1])
+        except subprocess.TimeoutExpired:
+            self._set_state(False, "", "Derleme çok uzun sürdü; yeniden dene.")
+        except SesHata as exc:
+            self._set_state(False, "", str(exc))
+        except OSError as exc:
+            self._set_state(False, "", f"Kurulum yazılamadı: {exc}")
+
+    def install_tools(self) -> dict[str, Any]:
+        """Xcode komut satırı araçları penceresini açar (Apple'ın kendi kurulumu)."""
+        if not self.is_mac() or shutil.which("xcode-select") is None:
+            raise SesHata("Bu yalnız Mac'te yapılır.")
+        try:
+            subprocess.Popen(
+                ["xcode-select", "--install"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            raise SesHata(f"Araç kurulumu açılamadı: {exc}") from exc
+        self._set_state(False, "Mac'te çıkan pencerede Kur'a bas. Bitince 'Yerel ses tanımayı kur'a bas.", "")
+        return self.status()
+
+    # ---- oturum: yardımcı süreç, ses, olaylar ----
+
+    def _alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def _add_event(self, event: dict[str, Any]) -> None:
+        with self.lock:
+            event = {**event, "n": self.next_n}
+            self.next_n += 1
+            self.events.append(event)
+            if len(self.events) > SES_MAX_EVENTS:
+                del self.events[: len(self.events) - SES_MAX_EVENTS]
+
+    def start(self) -> dict[str, Any]:
+        with self.lock:
+            if self._alive():
+                self.last_audio = time.time()
+                self._send(b"R")  # temiz bir dinleme: önceki cümlenin artığı gelmesin
+                return {"ok": True, "son": self.next_n - 1}
+            binary = self.binary()
+            if binary is None:
+                raise SesHata("Yerel ses tanıma kurulu değil.")
+            try:
+                proc = subprocess.Popen(
+                    [str(binary), "--akis", "--dil", "tr-TR"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+                )
+            except OSError as exc:
+                raise SesHata(f"Yardımcı açılamadı: {exc}") from exc
+            self.proc = proc
+            self.stderr_tail = []
+            self.last_audio = time.time()
+            self.events = []
+            threading.Thread(target=self._read_stdout, args=(proc,), daemon=True, name="ses-oku").start()
+            threading.Thread(target=self._read_stderr, args=(proc,), daemon=True, name="ses-hata").start()
+            if self.watchdog is None or not self.watchdog.is_alive():
+                self.watchdog = threading.Thread(target=self._watch, daemon=True, name="ses-bekci")
+                self.watchdog.start()
+            return {"ok": True, "son": self.next_n - 1}
+
+    def _read_stdout(self, proc: subprocess.Popen[bytes]) -> None:
+        assert proc.stdout is not None
+        for raw in iter(proc.stdout.readline, b""):
+            try:
+                event = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if isinstance(event, dict) and isinstance(event.get("t"), str):
+                text = event.get("m")
+                self._add_event({
+                    "t": event["t"],
+                    "m": text if isinstance(text, str) else "",
+                    "cihazda": event.get("cihazda"),
+                    "olumcul": bool(event.get("olumcul")),
+                    "yetki": event.get("yetki", ""),
+                })
+        code = proc.wait()
+        for pipe in (proc.stdout, proc.stdin):
+            try:
+                if pipe:
+                    pipe.close()
+            except OSError:
+                pass
+        with self.lock:
+            tail = " ".join(self.stderr_tail[-3:])
+            current = self.proc is proc
+            if current:
+                self.proc = None
+        if current:
+            self._add_event({"t": "bitti", "m": tail, "kod": code, "olumcul": True})
+
+    def _read_stderr(self, proc: subprocess.Popen[bytes]) -> None:
+        assert proc.stderr is not None
+        for raw in iter(proc.stderr.readline, b""):
+            line = raw.decode("utf-8", "replace").strip()
+            if line:
+                with self.lock:
+                    self.stderr_tail = (self.stderr_tail + [line])[-10:]
+        try:
+            proc.stderr.close()
+        except OSError:
+            pass
+
+    def _idle_check(self) -> bool:
+        """Ses uzun süredir gelmiyorsa yardımcıyı kapatır (mikrofon açık kalmasın). Sürmeli mi: True."""
+        with self.lock:
+            if not self._alive():
+                return False
+            idle = time.time() - self.last_audio
+        if idle > SES_IDLE_STOP_SECONDS:
+            self.stop()
+            return False
+        return True
+
+    def _watch(self) -> None:
+        while True:
+            time.sleep(5)
+            if not self._idle_check():
+                return
+
+    def _send(self, kind: bytes, payload: bytes = b"") -> None:
+        with self.lock:
+            proc = self.proc
+            if proc is None or proc.poll() is not None or proc.stdin is None:
+                raise SesHata("Ses tanıma çalışmıyor; sesli konuşmayı yeniden başlat.")
+            try:
+                proc.stdin.write(ses_frame(kind, payload))
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError) as exc:
+                raise SesHata("Ses tanıma kapandı; sesli konuşmayı yeniden başlat.") from exc
+
+    def audio(self, data: bytes) -> None:
+        if not data or len(data) > SES_MAX_CHUNK:
+            raise SesHata("Ses parçası boş ya da çok büyük.")
+        if len(data) % 2:
+            data = data[:-1]
+        self.last_audio = time.time()
+        self._send(b"A", data)
+
+    def reset(self) -> None:
+        self.last_audio = time.time()
+        if self._alive():
+            self._send(b"R")
+
+    def stop(self) -> None:
+        with self.lock:
+            proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except (OSError, ValueError):
+            pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    def events_since(self, since: int) -> dict[str, Any]:
+        with self.lock:
+            items = [e for e in self.events if e["n"] > since]
+            return {"olaylar": items, "son": self.next_n - 1, "calisiyor": self._alive()}
+
+
+SES = YerelSes(DATA_DIR)  # yerel ses tanıma (Mac'in Konuşma Tanıması)
+
+
+TARAYICILAR = {"safari": "Safari", "chrome": "Google Chrome"}
+
+
+def open_in_browser(which: str, url: str) -> dict[str, Any]:
+    """Mac'te uygulamanın adresini Safari ya da Chrome'da açar."""
+    app_name = TARAYICILAR[which]
+    if sys.platform != "darwin" or shutil.which("open") is None:
+        return {"acildi": False, "mesaj": f"{app_name} açılamadı; adresi kendin aç: {url}"}
+    try:
+        subprocess.run(
+            ["open", "-a", app_name, url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {"acildi": False, "mesaj": f"{app_name} bu Mac'te bulunamadı; adresi kendin aç: {url}"}
+    return {"acildi": True, "mesaj": f"{app_name} açıldı. Sesli konuşmayı orada başlat."}
+
+
+TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex CLI", "agy": "Antigravity CLI", "gemini": "eski Gemini CLI"}
+
+
+def command_availability() -> dict[str, dict[str, Any]]:
+    """Her yapay zekâ için: araç kurulu mu, girişi (son bakılan) ne durumda. Ucuzdur, sık çağrılır."""
+    extend_path()
+    now = time.time()
+    result: dict[str, dict[str, Any]] = {}
+    for model in MODEL_COMMANDS:
+        executable = model_command(model)[0]
+        path = shutil.which(executable)
+        with BAGLANTI_LOCK:
+            state = dict(BAGLANTI.get(model, {}))
+        result[model] = {
+            "available": path is not None,
+            "executable": executable,
+            "path": path,
+            "arac": TOOL_NAMES.get(Path(executable).name, executable),
+            "giris": (state.get("giris") or "") if path else "yok",
+            "bakiliyor": bool(state.get("bakiliyor")),
+            "izliyor": float(state.get("izle_son") or 0) > now,
+            "eski": model == "gemini" and Path(executable).name == "gemini",
+        }
+    return result
+
+
+def baglanti_ipucu(model: str, detail: str) -> str:
+    """Hata metnine göre kısa bir yol gösterme cümlesi (yoksa boş)."""
+    low = detail.lower()
+    if any(word in low for word in ("auth", "login", "log in", "sign in", "signed in", "credential")):
+        return " Giriş yapılmamış görünüyor: Ayarlar › Yapay zekâ bağlantıları'ndan Bağla'ya bas."
+    if model == "gemini" and any(word in low for word in ("quota", "429", "exhausted", "rate limit")):
+        return " Gemini'nin ücretsiz kotası dolmuş olabilir; haftalık yenilenir."
+    if model == "gemini" and Path(model_command(model)[0]).name == "gemini":
+        return (
+            " Google eski Gemini aracını ücretsiz hesaplara kapattı: Ayarlar › Yapay zekâ "
+            "bağlantıları'ndan Bağla ile yeni ücretsiz aracı kur."
+        )
+    return ""
+
+
+def is_stream_json(command: list[str]) -> bool:
+    for index, part in enumerate(command[:-1]):
+        if part == "--input-format" and command[index + 1] == "stream-json":
+            return True
+    return False
+
+
+def stream_json_answer(stdout: str) -> tuple[str, str]:
+    """agy stream-json çıktısından (yanıt, sorun). Yanıt "result" olayındadır; yoksa metin parçaları."""
+    pieces: list[str] = []
+    done_text = ""
+    final: dict[str, Any] | None = None
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("event") == "result" and isinstance(event.get("result"), dict):
+            final = event["result"]
+        elif event.get("event") == "step_update" and isinstance(event.get("step_update"), dict):
+            step = event["step_update"]
+            delta = step.get("text_delta")
+            if step.get("step_type") == "agent_response" and isinstance(delta, str):
+                if step.get("state") == "DONE":
+                    done_text = delta
+                else:
+                    pieces.append(delta)
+    if final is not None:
+        status = str(final.get("status") or "")
+        response = final.get("response")
+        if status == "SUCCESS" and isinstance(response, str) and response.strip():
+            return response.strip(), ""
+        if status and status != "SUCCESS":
+            error = final.get("error")
+            if isinstance(error, dict):
+                error = error.get("message") or json.dumps(error, ensure_ascii=False)
+            return "", (str(error) if error else status)[:800]
+    return ("".join(pieces) or done_text).strip(), ""
+
+
+# Model adı yalnız uygulamanın kendi komutuna eklenir. Komutu AI_CHAT_*_CMD ile değiştiren
+# (ileri düzey kullanıcı, testler) modeli de kendisi seçer; testler AI_CHAT_MODEL_FLAGS=1 ile açar.
+MODEL_FLAGS = {
+    model: not os.environ.get(f"AI_CHAT_{model.upper()}_CMD")
+    or os.environ.get("AI_CHAT_MODEL_FLAGS") == "1"
+    for model in MODEL_ORDER
+}
+
+
+def with_search(command: list[str]) -> list[str]:
+    """Codex komutuna canlı web araması ekler (`codex --search exec ...`). Yalnız zamanlı takip turunda
+    (run_state.internet) çağrılır. AI_CHAT_GPT_CMD ile komut elle değiştirilmişse dokunulmaz."""
+    if os.environ.get("AI_CHAT_GPT_CMD") or not command or Path(command[0]).name != "codex" or "--search" in command:
+        return command
+    return [command[0], "--search", *command[1:]]
+
+
+def command_for(model: str, model_name: str = "") -> list[str]:
+    """Araç komutu; model adı verildiyse "--model AD" eklenir (claude, codex, agy ve gemini aynı bayrağı tanır)."""
+    command = model_command(model)
+    if model == "gpt" and run_state.internet:
+        command = with_search(command)
+    if not model_name or not MODEL_FLAGS[model] or not konular.MODEL_AD_RE.match(model_name):
+        return command
+    flag = ["--model", model_name]
+    if command and command[-1] == "-":  # codex: "-" (istemi stdin'den oku) en sonda kalmalı
+        return command[:-1] + flag + ["-"]
+    return command + flag
+
+
+def with_image(model: str, command: list[str], prompt: str, image: Path) -> tuple[list[str], str, str]:
+    """Komuta bir görüntü ekler. (komut, stdin, kip); kip "" ise bu araç görüntü almaz (komut değişmez).
+    Codex: `--image DOSYA` (istem yine stdin'den). Claude: stream-json girdisi, istemle birlikte base64 görüntü."""
+    if os.environ.get(f"AI_CHAT_{model.upper()}_CMD"):
+        return command, prompt, ""  # komutu elle değiştiren kendisi bilir
+    tool = Path(command[0]).name
+    if tool == "codex" and "exec" in command:
+        at = command.index("exec") + 1
+        return command[:at] + ["--image", str(image)] + command[at:], prompt, "codex"
+    if tool == "claude":
+        data = base64.b64encode(image.read_bytes()).decode("ascii")
+        line = {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
+                ],
+            },
+        }
+        extra = ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+        return command + extra, json.dumps(line, ensure_ascii=False) + "\n", "claude"
+    return command, prompt, ""
+
+
+def claude_stream_answer(stdout: str) -> tuple[str, str]:
+    """Claude stream-json çıktısından (yanıt, sorun): son "result" olayı."""
+    final: dict[str, Any] | None = None
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            final = event
+    if final is None:
+        return "", "sonuç olayı gelmedi"
+    if final.get("is_error"):
+        return "", str(final.get("result") or "hata")[:300]
+    return str(final.get("result") or "").strip(), ""
+
+
+def pending_image() -> Path | None:
+    """Bu odada konuşmacılara gidecek paylaşılan ekran karesi ("Toplantıya göster" denmişse)."""
+    room = ctx()
+    if is_front(room.konu):
+        return None
+    return konular.ekran_bekleyen(KONULAR_DIR, room.konu, room.oda)
+
+
+def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResult:
+    """Modeli boş, geçici bir klasörde çalıştırır.
+
+    Model komutları uygulama klasöründe (sohbet, belge, ayar dosyaları) değil, içi boş
+    bir klasörde başlar: yüklenen bir belgenin içindeki bir yönerge bir modeli bu
+    dosyaları okumaya yöneltemez. Klasör iş bitince silinir.
+
+    model_name verildiyse o modelle dener; araç hata verirse (model bu hesapta yoksa ya da
+    adı eskidiyse) bir kez de model adı olmadan dener ki kullanıcı yanıtsız kalmasın.
+    """
+    scratch = tempfile.mkdtemp(prefix="yazi-odasi-")
+    try:
+        command = command_for(model, model_name)
+        flagged = command != command_for(model)
+        image = pending_image()
+        if image is not None:
+            result = _call_model_in(model, prompt, scratch, command, image=image)
+            if result.kind == "noimage":  # bu araç görüntü almıyor: metinle devam, kullanıcıya söylenir
+                result = _call_model_in(model, prompt, scratch, command)
+                result.note = f"{DISPLAY_NAMES[model]} görüntü almıyor; paylaşılan ekranı görmeden yanıtladı."
+            elif not result.ok and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set():
+                with CALL_LOCK:
+                    CALLS["toplam"] += 1  # görüntüsüz ikinci deneme de bir çağrıdır
+                result = _call_model_in(model, prompt, scratch, command)
+                result.tries = 2
+                result.note = f"{DISPLAY_NAMES[model]} paylaşılan ekranı alamadı; yalnız metinle yanıtladı."
+        else:
+            result = _call_model_in(model, prompt, scratch, command)
+        result.model = model_name if flagged else ""
+        if flagged and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set():
+            with CALL_LOCK:
+                CALLS["toplam"] += 1  # ikinci deneme de bir çağrıdır
+            retry = _call_model_in(model, prompt, scratch, command_for(model))
+            retry.tries = 2
+            if retry.ok:
+                retry.note = (
+                    f"'{model_name}' modeli kullanılamadı; {DISPLAY_NAMES[model]} kendi modeliyle "
+                    "yanıtladı. Ayarlar'da model adını düzeltebilir ya da seviyeyi Otomatik yapabilirsin."
+                )
+            return retry
+        return result
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _call_model_in(
+    model: str, prompt: str, cwd: str, command: list[str] | None = None, image: Path | None = None
+) -> ModelResult:
+    command = command or model_command(model)
+    image_mode = ""
+    if image is not None:
+        command, prompt, image_mode = with_image(model, command, prompt, image)
+        if not image_mode:
+            return ModelResult(ok=False, kind="noimage", error="görüntü desteklenmiyor")
+    executable = command[0]
+    if shutil.which(executable) is None:
+        return ModelResult(
+            ok=False,
+            kind="missing",
+            error=(
+                f"{DISPLAY_NAMES[model]} atlandı: '{executable}' komutu bulunamadı. "
+                "Ayarlar › Yapay zekâ bağlantıları'ndan tek düğmeyle bağlayabilirsin."
+            ),
+        )
+    stream = is_stream_json(command) and image_mode != "claude"
+    if stream:  # agy: istem tek bir stream-json satırıdır; stdin kapanınca tur biter
+        prompt = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=cwd,
+            start_new_session=True,
+        )
+        with run_state.lock:
+            run_state.current_process = process
+            run_state.processes.add(process)
+        try:
+            stdout, stderr = process.communicate(prompt, timeout=CLI_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                process.terminate()
+            try:
+                stdout, stderr = process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    process.kill()
+                stdout, stderr = process.communicate()
+            return ModelResult(
+                ok=False,
+                kind="timeout",
+                error=f"{DISPLAY_NAMES[model]} {CLI_TIMEOUT_SECONDS} saniyede yanıt vermedi.",
+            )
+        finally:
+            with run_state.lock:
+                run_state.processes.discard(process)
+                if run_state.current_process is process:
+                    run_state.current_process = None
+    except OSError as exc:
+        return ModelResult(ok=False, kind="start", error=f"{DISPLAY_NAMES[model]} başlatılamadı: {exc}")
+
+    if run_state.cancel_event.is_set():
+        return ModelResult(
+            ok=False, kind="cancel", error=f"{DISPLAY_NAMES[model]} kullanıcı tarafından durduruldu."
+        )
+    if process.returncode != 0:
+        detail = (stderr or stdout).strip()
+        if len(detail) > 800:
+            detail = detail[-800:]
+        return ModelResult(
+            ok=False,
+            kind="exit",
+            error=(
+                f"{DISPLAY_NAMES[model]} hata kodu {process.returncode} ile kapandı"
+                + (f": {detail}" if detail else ".")
+                + baglanti_ipucu(model, detail)
+            ),
+        )
+    if image_mode == "claude":
+        answer, problem = claude_stream_answer(stdout)
+        if problem:
+            return ModelResult(ok=False, kind="exit", error=f"{DISPLAY_NAMES[model]} yanıt veremedi: {problem}.")
+        if not answer:
+            return ModelResult(ok=False, kind="empty", error=f"{DISPLAY_NAMES[model]} boş yanıt verdi.")
+        return ModelResult(ok=True, text=answer)
+    if stream:
+        answer, problem = stream_json_answer(stdout)
+        if problem:
+            return ModelResult(
+                ok=False,
+                kind="exit",
+                error=f"{DISPLAY_NAMES[model]} yanıt veremedi: {problem}." + baglanti_ipucu(model, problem),
+            )
+        if not answer:
+            detail = stderr.strip()[-300:]
+            return ModelResult(
+                ok=False,
+                kind="empty",
+                error=f"{DISPLAY_NAMES[model]} boş yanıt verdi" + (f": {detail}" if detail else ".")
+                + baglanti_ipucu(model, detail),
+            )
+        return ModelResult(ok=True, text=answer)
+    answer = stdout.strip()
+    if not answer:
+        return ModelResult(ok=False, kind="empty", error=f"{DISPLAY_NAMES[model]} boş yanıt verdi.")
+    return ModelResult(ok=True, text=answer)
+
+
+# ---- Limit dolunca yedek model ----------------------------------------------------------------
+# Bir yapay zekânın (ör. Claude) planı ya da günlük kotası dolunca araç hata verir. Bu hata metninden
+# tanınır (ek çağrı harcanmaz: reddedilen çağrı kredi yemez). O yapay zekânın bütün rolleri (moderatör
+# dahil) bağlı ve limiti dolmamış öbürlerine geçer; limit açılınca (bildirilen saatte, yoksa en geç
+# birkaç saatte) sıradaki gerçek çağrı önce eskisini dener, olursa eski düzene dönülür.
+LIMIT_LOCK = threading.Lock()
+LIMITLER: dict[str, dict[str, Any]] = {}  # motor -> {baslangic, bitis (yeniden deneme), acilis (bildirilen), yerine}
+LIMIT_GERI: list[dict[str, Any]] = []  # son dönüşler: [{motor, zaman}]
+LIMIT_VARSAYILAN = 30 * 60  # açılış saati okunamazsa bu kadar sonra yeniden denenir
+LIMIT_TAVAN = 3 * 3600  # bildirilen süre uzunsa da en geç bu kadar sonra bir kez denenir (reddi bedavadır)
+LIMIT_TABAN = 60
+LIMIT_GERI_SURE = 15 * 60  # "eski düzene dönüldü" notu bu kadar görünür
+LIMIT_YEDEK_SIRA = ("claude", "gpt", "gemini")  # yedek seçilirken sıra (Gemini ücretsiz kota: sona)
+LIMIT_UYARI = {"zaman": 0.0, "liste": []}
+
+
+def limit_aktif(model: str, simdi: float | None = None) -> bool:
+    with LIMIT_LOCK:
+        entry = LIMITLER.get(model)
+        return bool(entry) and (time.time() if simdi is None else simdi) < entry["bitis"]
+
+
+def limit_isaretle(model: str, detail: str, simdi: float | None = None) -> bool:
+    """Bir yapay zekâyı "limiti doldu" diye işaretler. Yeni işaretse True (kullanıcıya not gider)."""
+    simdi = time.time() if simdi is None else simdi
+    opening = konular.limit_sifirlama(detail, simdi)
+    wait = (opening - simdi) if opening else LIMIT_VARSAYILAN
+    wait = min(max(wait, LIMIT_TABAN), LIMIT_TAVAN)
+    with LIMIT_LOCK:
+        before = LIMITLER.get(model)
+        LIMITLER[model] = {
+            "baslangic": before["baslangic"] if before else simdi,
+            "bitis": simdi + wait,
+            "acilis": opening if opening and opening > simdi else 0.0,
+            "yerine": before["yerine"] if before else "",
+        }
+    if before is None and KULLANIM_FILE is not None:
+        try:
+            with file_lock:
+                konular.kullanim_limit_kaydet(KULLANIM_FILE, model, simdi)  # tahmini kotayı öğrenir
+        except (OSError, ValueError):
+            pass
+    LIMIT_UYARI["zaman"] = 0.0
+    return before is None
+
+
+def limit_kalk(model: str, simdi: float | None = None) -> None:
+    with LIMIT_LOCK:
+        if LIMITLER.pop(model, None) is not None:
+            LIMIT_GERI.append({"motor": model, "zaman": time.time() if simdi is None else simdi})
+            del LIMIT_GERI[:-10]
+    LIMIT_UYARI["zaman"] = 0.0
+
+
+def limit_yedegi(model: str, hari: set[str]) -> str | None:
+    """Limiti dolan yapay zekânın yerine geçecek: kurulu, girişi olan, limiti dolmamış ilk model."""
+    available = command_availability()
+    for candidate in LIMIT_YEDEK_SIRA:
+        info = available.get(candidate) or {}
+        if candidate == model or candidate in hari or not info.get("available"):
+            continue
+        if info.get("giris") == "girissiz" or limit_aktif(candidate):
+            continue
+        return candidate
+    return None
+
+
+def limit_yerine_yaz(model: str, substitute: str) -> None:
+    with LIMIT_LOCK:
+        if model in LIMITLER:
+            LIMITLER[model]["yerine"] = substitute
+
+
+def limit_uyarilari(simdi: float) -> list[dict[str, Any]]:
+    """Limit dolmadan uyarı: son 5 saatteki çağrı tahmini kotanın %70'ine varınca (sayımla tahmin; 20 sn önbellek)."""
+    if simdi - LIMIT_UYARI["zaman"] < 20 and LIMIT_UYARI["zaman"] <= simdi:
+        return LIMIT_UYARI["liste"]
+    warnings: list[dict[str, Any]] = []
+    if KULLANIM_FILE is not None:
+        with file_lock:
+            engines = konular.kullanim_motorlar(KULLANIM_FILE, time.strftime("%Y-%m-%d"), simdi)
+        for model, row in engines.items():
+            if row["durum"] in ("yaklasiyor", "asti") and not limit_aktif(model, simdi):
+                warnings.append(
+                    {
+                        "motor": model,
+                        "ad": DISPLAY_NAMES[model],
+                        "son5s": row["son5s"],
+                        "kota": row["kota"],
+                        "kaynak": row["kota_kaynak"],
+                        "asti": row["durum"] == "asti",
+                    }
+                )
+    LIMIT_UYARI["zaman"] = simdi
+    LIMIT_UYARI["liste"] = warnings
+    return warnings
+
+
+def limit_payload() -> dict[str, Any]:
+    """Ekrandaki limit notu: dolan limitler (kim yerine geçti), yeni dönenler, yaklaşanlar. Model çağırmaz."""
+    now = time.time()
+    with LIMIT_LOCK:
+        active = [
+            {
+                "motor": model,
+                "ad": DISPLAY_NAMES[model],
+                "yerine": entry["yerine"],
+                "yerine_ad": DISPLAY_NAMES.get(entry["yerine"], ""),
+                "acilis": entry["acilis"],
+                "denenecek": now >= entry["bitis"],
+            }
+            for model, entry in LIMITLER.items()
+        ]
+        back = [
+            {"motor": item["motor"], "ad": DISPLAY_NAMES[item["motor"]], "zaman": item["zaman"]}
+            for item in LIMIT_GERI
+            if now - item["zaman"] < LIMIT_GERI_SURE
+        ]
+    return {"limitler": active, "geri": back, "uyarilar": limit_uyarilari(now)}
+
+
+def call_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
+    """Modeli çalıştırır. Limiti dolmuşsa bağlı başka bir modele geçer (bkz. yukarıdaki not).
+
+    Limit tanısı yalnız aracın hata çıktısından yapılır; geçici hız sınırı limit sayılmaz.
+    Yanıtı başka model verdiyse sonuçta `yapan` onun kimliğidir."""
+    prompt += dil_kurali()  # tek yerden: moderatör, takip, ekip kurma dahil bütün model çağrıları
+    tried: list[str] = []
+    current, name = model, model_name
+    if limit_aktif(model):  # limit sürerken boşuna çağırma: doğrudan yedeğe
+        substitute = limit_yedegi(model, set())
+        if substitute:
+            current, name = substitute, ""
+    notes: list[str] = []
+    while True:
+        tried.append(current)
+        result = _call_model_once(current, prompt, name)
+        if result.ok and konular.limit_cevabi_mi(result.text):  # claude -p limit mesajını yanıt gibi yazabilir
+            result = ModelResult(ok=False, kind="exit", error=result.text.strip())
+        if result.ok or result.kind not in ("exit", "empty") or not konular.limit_mi(result.error):
+            break
+        fresh = limit_isaretle(current, result.error)
+        substitute = limit_yedegi(model, set(tried))
+        if substitute is None:
+            if fresh:
+                notes.append(f"{DISPLAY_NAMES[current]} limiti doldu; yerine geçecek bağlı başka bir yapay zekâ yok.")
+            break
+        if fresh:  # aynı limit için not bir kez gösterilir; sınama başarısızsa yenisi eklenmez
+            notes.append(f"{DISPLAY_NAMES[current]} limiti doldu, {DISPLAY_NAMES[substitute]} yerine geçti.")
+        current, name = substitute, ""
+    note = " ".join(notes)
+    if current != model:
+        result.yapan = current
+        if result.ok:
+            for full in {model, *tried[:-1]}:  # yolda limiti dolan herkesin yerine bu geçti
+                limit_yerine_yaz(full, current)
+    elif result.ok and model in LIMITLER:  # sınanan asıl model yanıt verdi: limit açılmış
+        limit_kalk(model)
+    if note:
+        result.note = (result.note + " " if result.note else "") + note
+    return result
+
+
+CALL_LOCK = threading.Lock()
+CALLS = {"toplam": 0}  # bu açılıştan beri yapılan model çağrısı sayısı
+
+
+def calls_so_far() -> int:
+    with CALL_LOCK:
+        return CALLS["toplam"]
+
+
+# Kullanım kaydı yalnız uygulama gerçekten çalışırken tutulur: main() yolu verir. Böylece
+# testlerin sahte çağrıları kullanıcının gerçek kullanım tablosuna hiçbir zaman yazılmaz.
+KULLANIM_FILE: Path | None = None
+
+
+def record_usage(name: str, engine: str, result: ModelResult, prompt: str) -> None:
+    """Çağrıyı kullanım kaydına yazar (kim, hangi model, kaç karakter). Hata akışı durdurmaz."""
+    if KULLANIM_FILE is None:
+        return
+    engine = result.yapan or engine  # limit yüzünden başka model yanıtladıysa kullanım onun adına yazılır
+    try:
+        with file_lock:
+            konular.kullanim_ekle(
+                KULLANIM_FILE,
+                time.strftime("%Y-%m-%d"),
+                name,
+                engine,
+                result.model,
+                len(prompt) * result.tries,
+                len(result.text),
+                result.ok,
+                result.tries,
+                time.strftime("%Y-%m-%d %H"),
+            )
+    except (OSError, ValueError):
+        pass
+    LIMIT_UYARI["zaman"] = 0.0  # yeni çağrı: uyarı listesi bir sonraki durum sorgusunda tazelenir
+
+
+def usage_payload() -> dict[str, Any]:
+    with file_lock:
+        summary = konular.kullanim_ozet(KULLANIM_FILE, time.strftime("%Y-%m-%d"))
+    return {**summary, "oturum": calls_so_far(), "limit": limit_payload()}
+
+
+def model_name_for(config: dict[str, Any], engine: str, level: str) -> str:
+    return konular.model_adi(config.get("modeller"), engine, level)
+
+
+# ---- Mac bildirimi ---------------------------------------------------------------
+# Sayfa her saniye durumu sorarken görünür olup olmadığını da söyler. Kullanıcı sayfaya
+# bakıyorsa bildirim gösterilmez; başka bir uygulamadaysa ya da sekme kapalıysa gösterilir.
+PAGE = {"gorunur": False, "zaman": 0.0}
+PAGE_LOCK = threading.Lock()
+PAGE_FRESH_SECONDS = 4.0
+NOTIFY_TITLE = "85 Dialab"
+
+
+def page_seen(visible: bool) -> None:
+    with PAGE_LOCK:
+        PAGE.update(gorunur=visible, zaman=time.time())
+
+
+def page_watching() -> bool:
+    with PAGE_LOCK:
+        return bool(PAGE["gorunur"]) and time.time() - PAGE["zaman"] < PAGE_FRESH_SECONDS
+
+
+def notify_mac(text: str) -> bool:
+    """macOS bildirim merkezine kısa bir not gönderir (osascript). Mac değilse bir şey yapmaz.
+
+    Metin AppleScript'e kod olarak değil argüman olarak gider: içinde tırnak olsa da çalışmaz.
+    """
+    if sys.platform != "darwin" or shutil.which("osascript") is None:
+        return False
+    command = [
+        "osascript",
+        "-e",
+        "on run argv",
+        "-e",
+        "display notification (item 1 of argv) with title (item 2 of argv)",
+        "-e",
+        "end run",
+        " ".join(text.split())[:220],
+        NOTIFY_TITLE,
+    ]
+
+    def run() -> None:
+        try:
+            subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def maybe_notify(config: dict[str, Any], text: str) -> bool:
+    """Bildirim açıksa ve kullanıcı sayfaya bakmıyorsa Mac bildirimi gösterir."""
+    if not config.get("bildirim", True) or page_watching():
+        return False
+    return notify_mac(text)
+
+
+def active_room_name() -> str:
+    room_now = ctx()
+    try:
+        for topic in konular.list_all(KONULAR_DIR):
+            if topic["id"] == room_now.konu:
+                for room in topic["rooms"]:
+                    if room["id"] == room_now.oda:
+                        return f"{topic['name']} / {room['name']}"
+    except (OSError, KeyError, TypeError):
+        pass
+    return ""
+
+
+def plan_for(
+    message: str, config: dict[str, Any], only: list[str] | None = None
+) -> dict[str, Any]:
+    """Bu mesajda kimin kaç kez çalışacağı. run_job ve çağrı tahmini aynı planı kullanır.
+
+    only: yöneticinin seçtiği adlar; verilirse (ve @ yoksa) yalnız onlar konuşur.
+    """
+    everyone = participants(config)
+    directed = directed_participants(message, everyone)  # @etiketler, yazılış sırasıyla
+    waiting: list[dict[str, Any]] = []
+    if directed:
+        plan = [p for p in directed if p["acik"]]
+    elif only is not None:
+        present = [p for p in everyone if p["acik"]]
+        plan = [p for p in present if p["ad"] in only] or present[:1]
+        waiting = [p for p in present if p not in plan]
+    else:
+        # "Gerekince" konuşanlar (tetik) yalnız konusu geçince katılır: model çağırmadan, sözcük
+        # eşleşmesiyle. Kimse kalmazsa kullanıcı yanıtsız kalmasın diye ilk açık kişi konuşur.
+        present = [p for p in everyone if p["acik"]]
+        plan = [p for p in present if not p["tetik"] or konular.tetik_tutar(p["tetik"], message)]
+        if not plan:
+            plan = present[:1]
+        waiting = [p for p in present if p not in plan]
+    rounds = 1 if directed else config["rounds"]
+    # Hakem (Gemini) yalnız son turun sonunda çalışır (kredi tasarrufu).
+    per_round = [
+        [p for p in plan if not p["hakem"] or directed or number == rounds]
+        for number in range(1, rounds + 1)
+    ]
+    return {
+        "directed": directed,
+        "plan": plan,
+        "rounds": rounds,
+        "per_round": per_round,
+        "bekleyen": waiting,
+    }
+
+
+# ---- kadro (toplantı odası) -------------------------------------------------------
+
+DEFAULT_TITLES = {"gpt": "Taslak yazarı", "claude": "Editör", "gemini": "Hakem"}
+
+
+def kadro_state() -> dict[str, Any]:
+    return konular.kadro_load(konular.kadro_path(ctx().chat))
+
+
+def config_to_cast(config: dict[str, Any], titles: dict[str, str]) -> list[dict[str, Any]]:
+    """Odanın ayarını kadro üyeleri listesine çevirir (ekranın okuduğu biçim)."""
+    cast: list[dict[str, Any]] = []
+    for person in participants(config):
+        main = person["label"] is None
+        cast.append(
+            {
+                "ad": (titles.get(person["motor"]) or DEFAULT_TITLES[person["motor"]])
+                if main
+                else person["ad"],
+                "motor": person["motor"],
+                "rol": person["rol"],
+                "acik": person["acik"],
+                "ana": main,
+                "son": person["hakem"] and not main,
+                "tetik": person["tetik_metin"],
+                "seviye": person["seviye"],
+                "neden": "",
+                "token": person["token"],
+            }
+        )
+    return cast
+
+
+def cast_to_config(
+    raw_cast: Any, base: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Ekrandaki kadroyu odanın ayarına çevirir: (ayar, ana yapay zekâların unvanları).
+
+    Her yapay zekânın 'ana' üyesi GPT/Claude/Gemini adıyla çalışır; diğerleri ek katılımcıdır.
+    Kadroda olmayan yapay zekâ kapanır.
+    """
+    cast = konular.kadro_uyeler_dogrula(raw_cast)
+    mains: dict[str, dict[str, Any]] = {}
+    extras: list[dict[str, Any]] = []
+    for member in cast:
+        if member["ana"] and member["motor"] not in mains:
+            mains[member["motor"]] = member
+        else:
+            extras.append(member)
+    config = validate_config(
+        {
+            "rounds": base["rounds"],
+            "katilim": {m: bool(m in mains and mains[m]["acik"]) for m in MODEL_ORDER},
+            "roles": {m: mains[m]["rol"] if m in mains else base["roles"][m] for m in MODEL_ORDER},
+            "ekstra": [
+                {
+                    "ad": e["ad"],
+                    "motor": e["motor"],
+                    "rol": e["rol"],
+                    "acik": e["acik"],
+                    "son": e["son"],
+                    "tetik": e["tetik"],
+                    "seviye": e["seviye"],
+                }
+                for e in extras
+            ],
+            "bilgi": base.get("bilgi", DEFAULT_CONFIG["bilgi"]),
+            "calisma": base.get("calisma", DEFAULT_CONFIG["calisma"]),
+            "seviye": {
+                m: mains[m]["seviye"] if m in mains else base.get("seviye", {}).get(m, "")
+                for m in MODEL_ORDER
+            },
+            "yonetici": base.get("yonetici", DEFAULT_CONFIG["yonetici"]),
+            "sinir": base.get("sinir", 0),
+            "modeller": base.get("modeller"),
+            "bildirim": base.get("bildirim", True),
+            "uzunluk": base.get("uzunluk", DEFAULT_CONFIG["uzunluk"]),
+            "oto_guncelle": base.get("oto_guncelle", True),
+        }
+    )
+    return config, {m: mains[m]["ad"] for m in mains}
+
+
+def kadro_payload() -> dict[str, Any]:
+    state = kadro_state()
+    try:
+        empty = not CHAT_FILE.exists() or not CHAT_FILE.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        empty = False
+    config = load_effective_config()
+    return {
+        "amac": state["amac"],
+        "tur": state["tur"],
+        "calisma": config["calisma"],
+        "yonetici": config["yonetici"],
+        "sinir": config["sinir"],
+        "seviyeler": konular.model_seviyeleri(),
+        "model_adlari": konular.MODEL_ADLARI,
+        "calismalar": konular.calisma_sekilleri(),
+        "hazir": state["hazir"],
+        "sohbet_bos": empty,
+        "kullanici": USER_NAME,
+        "uyeler": config_to_cast(config, state["unvan"]),
+        "sablonlar": konular.kadro_sablonlari(),
+        "turler": konular.turler(),
+        "kutuphane": konular.rol_kutuphanesi(),
+        "sinirlar": {
+            "amac": konular.KADRO_AMAC_MAX,
+            "ad": konular.KADRO_AD_MAX,
+            "rol": konular.KADRO_ROL_MAX,
+            "tetik": konular.TETIK_MAX,
+            "en_cok_ek": MAX_EXTRAS,
+            "cagri_siniri": MAX_CALL_CAP,
+        },
+    }
+
+
+def kadro_room_block(config: dict[str, Any]) -> str:
+    """Kadro ekranı kullanıldıysa her çağrıya giren 'amaç ve odadakiler' bloğu (aksi halde boş)."""
+    state = kadro_state()
+    if not state["hazir"]:
+        return ""
+    members = [
+        {
+            "ad": person["ad"],
+            "unvan": state["unvan"].get(person["motor"], "") if person["label"] is None else "",
+            "rol": person["rol"],
+            "gerekince": bool(person["tetik"]),
+        }
+        for person in participants(config)
+        if person["acik"]
+    ]
+    return konular.kadro_odadakiler_metni(state["amac"], members, USER_NAME, state["tur"])
+
+
+def kadro_suggest(amac: str, sablon: str | None, ai: bool) -> dict[str, Any]:
+    """Kadro önerisi. Varsayılan ücretsiz hazır tür; yalnız ai=True ve amaç yazılıysa 1 model çağrısı."""
+    if not ai or not amac.strip():
+        return {**konular.kadro_sablon_oneri(amac, sablon), "kaynak": "sablon", "not": ""}
+    available = command_availability()
+    engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+    if engine is None:
+        raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır kadroyu kullan.")
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    suggest_prompt = konular.kadro_oneri_istemi(amac)
+    result = call_model(engine, suggest_prompt)
+    record_usage("Kadro önerisi", engine, result, suggest_prompt)
+    if not result.ok:
+        raise RuntimeError(result.error)
+    members = konular.kadro_oneri_duzelt(konular.kadro_json_ayikla(result.text))
+    if members:
+        return {
+            "kaynak": "model",
+            "oneren": DISPLAY_NAMES[engine],
+            "sablon": None,
+            "sablon_ad": None,
+            "eslesti": True,
+            "uyeler": members,
+            "not": "",
+        }
+    return {
+        **konular.kadro_sablon_oneri(amac, None),
+        "kaynak": "sablon",
+        "not": "Yapay zekânın önerisi okunamadı; amacına en yakın hazır kadro gösteriliyor.",
+    }
+
+
+# ---- proje yolu (karşılama): iş aşamalara bölünür, her aşama hazır ekipli bir oda -----------
+
+
+def yol_state() -> dict[str, Any] | None:
+    """Geçerli konunun yolu (yoksa None)."""
+    topic = ctx().konu
+    if not topic:
+        return None
+    try:
+        return konular.yol_yukle(konular.yol_path(konular.topic_dir(KONULAR_DIR, topic)))
+    except konular.TopicError:
+        return None
+
+
+def _room_exists(topic: str, room: str) -> bool:
+    try:
+        konular.room_dir(KONULAR_DIR, topic, room)
+        return True
+    except konular.TopicError:
+        return False
+
+
+def _stage_clean(topic: str, room: str) -> str:
+    """Bir aşama odasının temiz metni (oda arşivlendiyse boş)."""
+    if not _room_exists(topic, room):
+        return ""
+    chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
+    return konular.temiz_load(konular.temiz_path(chat))
+
+
+def yol_payload() -> dict[str, Any]:
+    """Karşılama ekranı ve "şu an / sıradaki" şeridi için."""
+    state = yol_state()
+    path = None
+    if state:
+        topic = ACTIVE["konu"]
+        here = konular.yol_sira(state, ACTIVE["oda"])
+        stages = []
+        for index, item in enumerate(state["asamalar"]):
+            stage = konular.yol_asama(item["id"])
+            exists = _room_exists(topic, item["oda"])
+            stages.append(
+                {
+                    "id": item["id"],
+                    "ad": stage["ad"],
+                    "oda": item["oda"],
+                    "var": exists,
+                    "tamam": item["tamam"],
+                    "temiz": len(_stage_clean(topic, item["oda"]).strip()) if exists else 0,
+                    "baslangic": stage["baslangic"],
+                    "hedef": stage["hedef"],
+                    "calisma_ad": konular.calisma_ad(stage["calisma"]),
+                    "simdi": index == here,
+                }
+            )
+        path = {**{k: state[k] for k in ("ne", "elde", "nerede", "aciklama")}, "asamalar": stages, "simdi": here}
+    welcome = False
+    if state is None and ACTIVE["konu"] and ACTIVE["oda"]:
+        try:
+            empty = not CHAT_FILE.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            empty = False
+        topic = next((t for t in konular.list_all(KONULAR_DIR) if t["id"] == ACTIVE["konu"]), None)
+        if topic and topic.get("yapi"):
+            welcome = empty and len(topic["rooms"]) == 1
+        else:
+            welcome = empty and not kadro_state()["hazir"] and bool(topic) and len(topic["rooms"]) == 1
+    return {
+        "yol": path,
+        "karsilama": welcome,
+        "secenekler": {"ne": konular.YOL_NE, "elde": konular.YOL_ELDE, "nerede": konular.YOL_NEREDE},
+        "aciklama_max": konular.YOL_ACIKLAMA_MAX,
+    }
+
+
+def yol_room_block() -> str:
+    """Aşama odasındaki her çağrıya giren "proje yolu" bloğu (önceki aşamaların temiz metniyle)."""
+    state = yol_state()
+    room = ctx()
+    index = konular.yol_sira(state, room.oda)
+    if index < 0:
+        return ""
+    texts = [_stage_clean(room.konu, item["oda"]) for item in state["asamalar"]]
+    return konular.yol_blok(state, index, texts)
+
+
+def yol_build(body: dict[str, Any], topic: str | None = None, activate: bool = True) -> dict[str, Any]:
+    """Seçili (ya da verilen) konuda aşama odalarını hazır ekipleriyle kurar ve ilk aşamaya geçer
+    (file_lock içinde). activate=False: kullanıcının bulunduğu oda değişmez (moderatör kurarken)."""
+    answers = konular.yol_cevap_dogrula(body)
+    chosen = konular.yol_secim_dogrula(body.get("asamalar"))
+    own_topic = topic is None or topic == ACTIVE["konu"]
+    topic = topic or ACTIVE["konu"]
+    if not topic:
+        raise ValueError("Seçili konu yok.")
+    folder = konular.topic_dir(KONULAR_DIR, topic)
+    if konular.yol_yukle(konular.yol_path(folder)):
+        raise ValueError("Bu konunun yolu zaten kurulu. Yeni bir iş için yeni konu aç.")
+    # Boş ve kadrosu kurulmamış seçili oda ilk aşama olur (boş "Ana oda" ortada kalmasın).
+    # Moderatörlü konuda ana oda kalır; aşamalar onun alt odası olur.
+    entry = topic_entry(topic)
+    main_room = entry.get("ana_oda") if entry and entry.get("yapi") else None
+    reuse = None
+    if own_topic and ACTIVE["oda"] and not kadro_state()["hazir"] and not main_room:
+        try:
+            reuse = ACTIVE["oda"] if not CHAT_FILE.read_text(encoding="utf-8").strip() else None
+        except (OSError, UnicodeDecodeError):
+            reuse = None
+    general = load_config()
+    base = {**general, "calisma": "otomatik"}
+    genre = konular.yol_tur(answers["ne"], answers["nerede"])
+    stages = []
+    for number, stage_id in enumerate(chosen, start=1):
+        name = konular.yol_oda_adi(number, stage_id)
+        if number == 1 and reuse:
+            room = reuse
+            konular.rename_room(KONULAR_DIR, topic, room, name)
+        else:
+            room = konular.create_room(KONULAR_DIR, topic, name, main_room)
+        config, titles = cast_to_config(konular.yol_ekip(stage_id, answers["ne"]), base)
+        if main_room:
+            config = validate_config({**config, "yonetici": {**config["yonetici"], "acik": True, "seviye": "dengeli"}})
+        chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
+        konular.kadro_save(
+            konular.kadro_path(chat), konular.yol_amac(stage_id, answers), titles, hazir=True, tur=genre
+        )
+        konular.set_room_config(KONULAR_DIR, topic, room, config)
+        stages.append({"id": stage_id, "oda": room, "tamam": False})
+    konular.yol_kaydet(konular.yol_path(folder), answers, stages)
+    if main_room:
+        side = [{"a": a["oda"], "b": b["oda"], "tur": "sorarak"} for a, b in zip(stages, stages[1:])]
+        konular.set_topic_map(KONULAR_DIR, topic, {**konular.get_topic_map(KONULAR_DIR, topic), "yanlar": side})
+        with odada(room_ctx(topic, main_room)):
+            state = kadro_state()
+            konular.kadro_save(
+                konular.kadro_path(ctx().chat),
+                f"{konular.ANA_ODA_AMAC} İş: {answers['aciklama'] or konular.yol_ozet(answers)}"[: konular.KADRO_AMAC_MAX],
+                state["unvan"],
+                hazir=True,
+                tur=genre,
+            )
+        if activate:
+            konular.set_active(KONULAR_DIR, topic, main_room)
+    elif activate:
+        konular.set_active(KONULAR_DIR, topic, stages[0]["oda"])
+    return {"kuruldu": len(stages)}
+
+
+def yol_next() -> dict[str, Any]:
+    """Seçili aşamayı bitti say, sıradaki (var olan) aşamanın odasına geç (file_lock içinde)."""
+    state = yol_state()
+    index = konular.yol_sira(state, ACTIVE["oda"])
+    if index < 0:
+        raise ValueError("Bu oda bir proje yolunda değil.")
+    topic = ACTIVE["konu"]
+    stages = state["asamalar"]
+    stages[index]["tamam"] = True
+    konular.yol_kaydet(konular.yol_path(konular.topic_dir(KONULAR_DIR, topic)), state, stages)
+    following = next((s for s in stages[index + 1 :] if _room_exists(topic, s["oda"])), None)
+    if following is None:
+        return {"bitti": True}
+    konular.set_active(KONULAR_DIR, topic, following["oda"])
+    return {"bitti": False}
+
+
+CARD_CONTEXT_CHARS = 6000  # kart eşleşmesi için bakılan son sohbet uzunluğu
+BILGI_CONTEXT_CHARS = 2000  # senaryo bilgisi için bakılan son sohbet (yakın konuşma yeter)
+BILGI_FILE = STATIC_DIR / konular.BILGI_DOSYA
+
+
+def knowledge_for(
+    config: dict[str, Any], person: dict[str, Any], message: str, history_tail: str
+) -> tuple[str, list[str]]:
+    """Bu katılımcıya gidecek senaryo bilgisi: (isteme eklenecek blok, giden kart başlıkları)."""
+    mode = config.get("bilgi", DEFAULT_CONFIG["bilgi"])
+    if mode == "kapali":
+        return "", []
+    data = konular.bilgi_yukle(BILGI_FILE)
+    if not data:
+        return "", []
+    data = konular.bilgi_birlestir(data, ogrenilen_aktif())  # kullanıcının onayladığı öğrenilenler
+    chosen = (
+        konular.bilgi_sec(
+            data,
+            message,
+            history_tail[-BILGI_CONTEXT_CHARS:],
+            rol=konular.bilgi_rol(f"{person['ad']} {person['rol']}", person["hakem"]),
+            oncelik=konular.bilgi_konu(person["ad"]),
+        )
+        if mode == "kartlar"
+        else []
+    )
+    return konular.bilgi_blok(data, chosen), [card["baslik"] for card in chosen]
+
+
+def current_cards() -> list[dict]:
+    return konular.cards_load(konular.cards_path(ctx().notes))
+
+
+def cards_payload() -> dict[str, Any]:
+    return {
+        "kartlar": current_cards(),
+        "sinirlar": {
+            "en_cok": konular.MAX_CARDS,
+            "metin": konular.CARD_TEXT_MAX,
+            "istem": konular.CARDS_PROMPT_LIMIT,
+        },
+    }
+
+
+def senaryo_payload() -> dict[str, Any]:
+    """Senaryo ekranının verisi: metin, çekimler, notlar ve türetilen sahne listesi ile ağaç."""
+    senaryo = konular.senaryo_yukle(konular.senaryo_path(ctx().notes))
+    return {
+        "senaryo": senaryo,
+        "sahneler": [scene["baslik"] for scene in konular.senaryo_sahneler(senaryo["metin"])],
+        "agac": konular.senaryo_agac(senaryo),
+        "konu_notlari": read_notes(),
+        "kaynaklar": {
+            "temiz": len(konular.temiz_load(konular.temiz_path(ctx().chat)).strip()),
+            "belge": ({"ad": doc.name, "karakter": doc.chars} if (doc := belge.load_active(ctx().docs)) else None),
+        },
+        "sinirlar": {
+            "metin": konular.SENARYO_METIN_MAX,
+            "cekim": konular.SENARYO_MAX_CEKIM,
+            "alan": konular.SENARYO_ALAN_MAX,
+            "sahne": konular.SENARYO_SAHNE_MAX,
+            "not": konular.SENARYO_NOT_MAX,
+        },
+        "planlar": list(konular.SENARYO_PLANLAR),
+        "gecisler": list(konular.SENARYO_GECISLER),
+    }
+
+
+def senaryo_oner_hazirla(sahne: Any) -> tuple[str, str]:
+    """Çekim öner istemini hazırlar (model çağırmaz). Kullanıcı hatası ValueError olur."""
+    if not isinstance(sahne, str) or len(sahne) > konular.SENARYO_SAHNE_MAX:
+        raise ValueError("Sahne adı geçersiz.")
+    senaryo = konular.senaryo_yukle(konular.senaryo_path(ctx().notes))
+    text = senaryo["metin"]
+    if not text.strip():
+        raise ValueError("Önce Senaryo sekmesine metni yaz ya da yapıştır; öneri o metne bakarak çekim çıkarır.")
+    if sahne:
+        part = konular.senaryo_sahne_metni(text, sahne)
+        if not part:
+            raise ValueError("Bu sahne senaryo metninde bulunamadı. Metindeki başlıklardan birini seç.")
+    elif konular.senaryo_sahneler(text):
+        raise ValueError("Önce bir sahne seç; öneri her seferinde tek sahne içindir.")
+    else:
+        part = text.strip()
+    if len(part) > konular.SENARYO_ISTEM_MAX:
+        part = part[: konular.SENARYO_ISTEM_MAX].rstrip() + "\n[… sahnenin geri kalanı çağrı kısa kalsın diye gönderilmedi]"
+    cards = konular.cards_load(konular.cards_path(ctx().notes))
+    return konular.senaryo_istemi(sahne, part, konular.cards_format(konular.cards_select(cards, part), 3000)), part
+
+
+def senaryo_oner(sahne: str, prompt: str) -> dict[str, Any]:
+    """Seçili sahne için taslak çekim listesi (1 çağrı). Kaydetmez; ekran "Listeye ekle" ile alır."""
+    available = command_availability()
+    engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+    if engine is None:
+        raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; çekimleri elle yazabilirsin.")
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    result = call_model(engine, prompt)
+    record_usage("Çekim önerisi", engine, result, prompt)
+    if not result.ok:
+        raise RuntimeError(result.error)
+    shots = konular.senaryo_oneri_duzelt(konular.kadro_json_ayikla(result.text))
+    if not shots:
+        raise RuntimeError("Önerinin biçimi okunamadı. Bir daha deneyebilirsin (1 çağrı daha harcar) ya da çekimleri elle yaz.")
+    return {"cekimler": shots, "oneren": DISPLAY_NAMES[engine], "sahne": sahne}
+
+
+# ---- Mekân 3B (Sculta) ----------------------------------------------------------------------
+# Modeller yalnız metin (betik) yazar. Betiği bu uygulama, kullanıcının onayıyla kurulan sabit sürümlü
+# Sculta programıyla yerelde çalıştırır: ücretsiz, internetsiz, boş geçici klasörde, yalın ortamla.
+# Program kurulumu tek düğmedir; yalnız resmî sürüm adresinden iner ve SHA-256 özeti kodda sabittir.
+
+SCULTA_ZAMAN_ASIMI = 30  # saniye, her çağrı için
+SCULTA_TOPLAM_ZAMAN = 90  # saniye, bir çizimin (dört görünüm + kameralar) hepsi için
+SCULTA_KUR_LOCK = threading.Lock()
+SCULTA_INDIRME_MAX = 12_000_000
+SCULTA_PROGRAM_MAX = 30_000_000
+SCULTA_PNG_MAX = 3_000_000
+SCULTA_MESAJ_MAX = 600
+_SCULTA_ISLEMCI = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64", "amd64": "x86_64"}
+SCULTA_KAYNAK = "github.com/wrong-nebula/sculta (resmî sürüm v" + konular.SCULTA_SURUM + ")"
+
+
+class MekanHata(RuntimeError):
+    """Sculta çalıştırılırken çıkan, kullanıcıya olduğu gibi gösterilecek sorun."""
+
+    def __init__(self, message: str, kurulu_degil: bool = False) -> None:
+        super().__init__(message)
+        self.kurulu_degil = kurulu_degil
+
+
+def sculta_yolu() -> Path | None:
+    """Çalıştırılabilir Sculta programı (kurulu değilse None). AI_CHAT_SCULTA_BIN ileri düzey ve testler içindir."""
+    override = os.environ.get("AI_CHAT_SCULTA_BIN", "").strip()
+    path = Path(override).expanduser() if override else ARAC_DIR / "sculta" / konular.SCULTA_SURUM / "sculta"
+    return path if path.is_file() and os.access(path, os.X_OK) else None
+
+
+def sculta_durum(machine: str | None = None, platform_name: str | None = None) -> dict[str, Any]:
+    chip = _SCULTA_ISLEMCI.get((machine or platform.machine()).lower())
+    return {
+        "kurulu": sculta_yolu() is not None,
+        "surum": konular.SCULTA_SURUM,
+        "destek": (platform_name or sys.platform) == "darwin" and chip is not None,
+        "kaynak": SCULTA_KAYNAK,
+    }
+
+
+def _sculta_ortam(scratch: Path) -> dict[str, str]:
+    """Programa yalnız gerekeni ver: kullanıcının anahtarları, veri yolu ve oturum bilgisi gitmez."""
+    return {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch), "LANG": "C.UTF-8"}
+
+
+def _sculta_indir(url: str, timeout: int = 90) -> bytes:
+    """Yalnız https; yönlendirme de https kalır. Python'un sertifika sorunu olursa macOS'taki curl'e döner."""
+    if not guncelle.secure_url(url):
+        raise RuntimeError("İndirme adresi güvenli (https) değil; indirilmedi.")
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "yazi-odasi-sculta-kurulum"})
+        opener = urllib.request.build_opener(guncelle._SecureRedirect)
+        with opener.open(request, timeout=timeout) as response:
+            return response.read(SCULTA_INDIRME_MAX + 1)
+    except (urllib.error.URLError, OSError, ValueError):
+        try:
+            return subprocess.run(
+                ["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", str(timeout), url],
+                capture_output=True,
+                timeout=timeout + 5,
+                check=True,
+            ).stdout[: SCULTA_INDIRME_MAX + 1]
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise OSError(str(exc)) from exc
+
+
+def sculta_kur(fetch: Any = None, machine: str | None = None, platform_name: str | None = None) -> dict[str, Any]:
+    """Sculta'yı resmî sürüm adresinden indirir, SHA-256 özetini kodda sabit değerle karşılaştırır, yalnız
+    `sculta` programını çıkarır ve sürümünü sınar. Tutmayan hiçbir şey kurulmaz."""
+    if (platform_name or sys.platform) != "darwin":
+        raise RuntimeError("Sculta kurulumu şimdilik yalnız Mac için.")
+    chip = _SCULTA_ISLEMCI.get((machine or platform.machine()).lower())
+    package = konular.SCULTA_PAKETLER.get(chip or "")
+    if package is None:
+        raise RuntimeError("Bu işlemci için Sculta paketi yok; desteklenenler Apple Silicon ve Intel Mac.")
+    if sculta_yolu() is not None:
+        return sculta_durum(machine, platform_name)
+    url = konular.SCULTA_ADRES + package["dosya"]
+    try:
+        data = (fetch or _sculta_indir)(url)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"Sculta indirilemedi ({exc}). İnternet bağlantını kontrol edip yeniden dene.") from exc
+    if len(data) > SCULTA_INDIRME_MAX:
+        raise RuntimeError("İndirilen Sculta paketi beklenenden büyük; kurulmadı.")
+    if hashlib.sha256(data).hexdigest() != package["sha256"]:
+        raise RuntimeError("İndirilen Sculta paketinin SHA-256 özeti beklenenle uyuşmadı; kurulmadı.")
+    folder = ARAC_DIR / "sculta" / konular.SCULTA_SURUM
+    folder.mkdir(parents=True, exist_ok=True)
+    staged = folder / ".sculta.yeni"
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            member = next((m for m in archive.getmembers() if m.name in ("sculta", "./sculta") and m.isfile()), None)
+            if member is None or member.size > SCULTA_PROGRAM_MAX:
+                raise RuntimeError("Sculta paketinde program bulunamadı; kurulmadı.")
+            source = archive.extractfile(member)
+            content = source.read(member.size) if source else b""
+        staged.write_bytes(content)
+        staged.chmod(0o755)
+        scratch = Path(tempfile.mkdtemp(prefix="yazi-odasi-sculta-"))
+        try:
+            done = subprocess.run(
+                [str(staged), "--version"], capture_output=True, text=True, timeout=15, cwd=scratch,
+                env=_sculta_ortam(scratch), stdin=subprocess.DEVNULL, start_new_session=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"Sculta çalıştırılamadı: {exc}") from exc
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        if f"sculta {konular.SCULTA_SURUM}" not in done.stdout:
+            raise RuntimeError("Kurulan Sculta beklenen sürümü (" + konular.SCULTA_SURUM + ") bildirmedi; kaldırıldı.")
+        os.replace(staged, folder / "sculta")
+    except (tarfile.TarError, OSError) as exc:
+        raise RuntimeError(f"Sculta kurulamadı: {exc}") from exc
+    finally:
+        staged.unlink(missing_ok=True)
+    return sculta_durum(machine, platform_name)
+
+
+def _sculta_mesaj(done: Any, scratch: Path) -> str:
+    text = " ".join(f"{done.stderr or ''} {done.stdout or ''}".replace(str(scratch), "").split())
+    text = "".join(ch for ch in text if ch.isprintable())
+    return text[:SCULTA_MESAJ_MAX]
+
+
+def _sculta_calistir(program: Path, args: list[str], scratch: Path, deadline: float | None = None) -> str:
+    wait = float(SCULTA_ZAMAN_ASIMI)
+    if deadline is not None:
+        wait = min(wait, deadline - time.monotonic())
+        if wait <= 0:
+            raise MekanHata(f"Çizim {SCULTA_TOPLAM_ZAMAN} saniyede bitmedi, çok uzun sürdü. Kamera sayısını azalt ya da mekânı sadeleştir.")
+    try:
+        done = subprocess.run(
+            [str(program), *args], capture_output=True, text=True, timeout=wait, cwd=scratch,
+            env=_sculta_ortam(scratch), stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise MekanHata("Sculta zamanında bitmedi, çok uzun sürdü ve durduruldu. Mekânı sadeleştir.") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise MekanHata(f"Sculta çalıştırılamadı: {exc}") from exc
+    if done.returncode == 3:
+        raise MekanHata("Şekiller geçerli bir kapalı katı oluşturmadı (kesim ya da birleştirme bozuk olabilir). " + _sculta_mesaj(done, scratch))
+    if done.returncode != 0:
+        raise MekanHata("Sculta betiği çalıştıramadı: " + (_sculta_mesaj(done, scratch) or f"hata kodu {done.returncode}"))
+    return done.stdout or ""
+
+
+def _sculta_png(path: Path) -> str:
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise MekanHata("Sculta görsel üretmedi.") from exc
+    if not raw or len(raw) > SCULTA_PNG_MAX:
+        raise MekanHata("Sculta beklenmedik bir görsel üretti; gösterilmedi.")
+    return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+
+
+def sculta_ciz(script: Any, cameras: Any, ratio: str = "16:9") -> dict[str, Any]:
+    """Betiği yerelde çizer: dört görünüm + her kamera için bir kare. Model çağırmaz, kaydetmez.
+    Geçersiz girdi ValueError; Sculta sorunları MekanHata."""
+    script = konular.mekan_betik_dogrula(script)
+    frames = konular.mekan_kamera_temizle(cameras, siki=True)
+    if ratio not in konular.MEKAN_ORANLAR:
+        raise ValueError("Kadraj oranı 16:9, 9:16 ya da 1:1 olmalı.")
+    program = sculta_yolu()
+    if program is None:
+        raise MekanHata("Sculta kurulu değil. Mekân 3B sekmesindeki Kur düğmesine bas.", kurulu_degil=True)
+    scratch = Path(tempfile.mkdtemp(prefix="yazi-odasi-sculta-"))
+    try:
+        (scratch / "mekan.sculta").write_text(script, encoding="utf-8")
+        deadline = time.monotonic() + SCULTA_TOPLAM_ZAMAN
+        measures = _sculta_calistir(program, ["eval", "--scene", "mekan.sculta"], scratch, deadline)
+        _sculta_calistir(program, ["render", "--scene", "--view", "quad", "--size", "640", "--out", "dortlu.png", "mekan.sculta"], scratch, deadline)
+        views = [{"ad": "Dört görünüm", "png": _sculta_png(scratch / "dortlu.png")}]
+        for number, frame in enumerate(frames):
+            (scratch / f"kamera{number}.json").write_text(json.dumps(konular.mekan_kamera_dosyasi(frame, ratio)), encoding="utf-8")
+            _sculta_calistir(
+                program, ["render", "--scene", "--camera", f"kamera{number}.json", "--out", f"kamera{number}.png", "mekan.sculta"],
+                scratch, deadline,
+            )
+            views.append({"ad": frame["ad"], "cekim": frame["cekim"], "png": _sculta_png(scratch / f"kamera{number}.png")})
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return {"gorunumler": views, "olculer": " ".join(measures.split())[:400]}
+
+
+def mekan_payload() -> dict[str, Any]:
+    data = konular.mekan_yukle(konular.mekan_path(ctx().notes))
+    return {
+        "mekanlar": data["mekanlar"],
+        "arac": sculta_durum(),
+        "cagri": dict(konular.MEKAN_CAGRI),
+        "oranlar": {name: list(size) for name, size in konular.MEKAN_ORANLAR.items()},
+        "sinirlar": {
+            "betik": konular.MEKAN_BETIK_MAX,
+            "kamera": konular.MEKAN_KAMERA_MAX,
+            "istek": konular.MEKAN_ISTEK_MAX,
+            "not": konular.MEKAN_NOT_MAX,
+        },
+        "genel": konular.MEKAN_GENEL,
+    }
+
+
+def mekan_baglam(mod: Any, sahne: Any, istek: Any, oran: Any, betik: Any, hata: Any) -> dict[str, Any]:
+    """Önerinin girdisini hazırlar (model çağırmaz). Kullanıcı hatası ValueError olur."""
+    if mod not in konular.MEKAN_CAGRI:
+        raise ValueError("Bilinmeyen işlem.")
+    if not isinstance(sahne, str) or not sahne.strip() or len(sahne) > konular.SENARYO_SAHNE_MAX:
+        raise ValueError("Mekân adı geçersiz.")
+    if not isinstance(istek, str) or len(istek) > konular.MEKAN_ISTEK_MAX:
+        raise ValueError(f"İsteği en çok {konular.MEKAN_ISTEK_MAX} karakterle yaz.")
+    ratio = oran if oran in konular.MEKAN_ORANLAR else "16:9"
+    context: dict[str, Any] = {"sahne": sahne, "istek": istek.strip(), "oran": ratio, "parca": "", "cekimler": [], "kartlar": ""}
+    if mod == "duzelt":
+        context["betik"] = konular.mekan_betik_dogrula(betik)
+        if not isinstance(hata, str) or not hata.strip():
+            raise ValueError("Düzeltmek için programın verdiği hata gerekir.")
+        context["hata"] = hata.strip()[:SCULTA_MESAJ_MAX]
+        return context
+    piece = ""
+    if sahne != konular.MEKAN_GENEL:
+        senaryo = konular.senaryo_yukle(konular.senaryo_path(ctx().notes))
+        piece = konular.senaryo_sahne_metni(senaryo["metin"], sahne)
+        if not piece:
+            raise ValueError("Bu sahne senaryo metninde bulunamadı. Metindeki başlıklardan birini seç ya da Genel mekân'ı seç.")
+        context["cekimler"] = [
+            {"id": shot["id"], "plan": shot["plan"], "aciklama": shot["aciklama"]} for shot in senaryo["cekimler"] if shot["sahne"] == sahne
+        ]
+    elif not context["istek"]:
+        raise ValueError("Genel mekân için mekânı birkaç cümleyle anlat.")
+    if len(piece) > konular.SENARYO_ISTEM_MAX:
+        piece = piece[: konular.SENARYO_ISTEM_MAX].rstrip() + "\n[… sahnenin geri kalanı çağrı kısa kalsın diye gönderilmedi]"
+    context["parca"] = piece
+    cards = konular.cards_load(konular.cards_path(ctx().notes))
+    context["kartlar"] = konular.cards_format(konular.cards_select(cards, piece + " " + context["istek"]), 3000)
+    return context
+
+
+def _mekan_cagir(rol_id: str, step: str, context: dict[str, Any], available: dict[str, Any]) -> tuple[str, str]:
+    """Bir adım = 1 çağrı. Rolün sevdiği yapay zekâ yoksa ilk bulunan kullanılır; çağrı sayısı değişmez."""
+    wanted = konular.ROLLER[rol_id]["motor"]
+    engine = wanted if available.get(wanted, {}).get("available") else next(
+        (m for m in ("claude", "gpt", "gemini") if available.get(m, {}).get("available")), None
+    )
+    if engine is None:
+        raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; betiği elle yazıp çizebilirsin.")
+    prompt = konular.mekan_istemi(step, context)
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    result = call_model(engine, prompt)
+    record_usage("Mekân 3B", engine, result, prompt)
+    if not result.ok:
+        raise RuntimeError(result.error)
+    return result.text, DISPLAY_NAMES[engine]
+
+
+def mekan_oner(mod: str, context: dict[str, Any]) -> dict[str, Any]:
+    """Betik ve kamera önerisi (uzman 1, ekip 3, düzelt 1 çağrı). Kaydetmez; ekran çizdirip kaydettirir."""
+    available = command_availability()
+    spent = 0
+    steps: list[dict[str, str]] = []
+    plan = ""
+
+    def fail(message: str) -> RuntimeError:
+        return RuntimeError(f"{message} ({spent} çağrı harcandı.)" if spent else message)
+
+    def script_of(text: str) -> str:
+        script, _ = konular.mekan_cikti_ayikla(text)
+        if script is None:
+            raise fail("Yanıtta ```sculta bloğu yok, betik okunamadı. Bir daha deneyebilirsin ya da betiği elle yaz.")
+        try:
+            return konular.mekan_betik_dogrula(script).rstrip("\n")
+        except ValueError as exc:
+            raise fail(f"Modelin yazdığı betik kurallara uymadı: {exc}") from exc
+
+    if mod == "ekip":
+        text, who = _mekan_cagir("sahne-tasarimcisi", "tasarim", context, available)
+        spent += 1
+        plan = text.strip()[: konular.MEKAN_PLAN_MAX]
+        steps.append({"ad": "Sahne Tasarımcısı", "oneren": who})
+        if not plan:
+            raise fail("Sahne Tasarımcısı boş yanıt verdi.")
+        text, who = _mekan_cagir("modelci", "modelci", {**context, "plan": plan}, available)
+        spent += 1
+        steps.append({"ad": "Modelci", "oneren": who})
+        script = script_of(text)
+        text, who = _mekan_cagir("kamera-planlayici", "kamera", {**context, "betik": script}, available)
+        spent += 1
+        steps.append({"ad": "Kamera Planlayıcı", "oneren": who})
+        _, raw_cameras = konular.mekan_cikti_ayikla(text)
+    elif mod == "uzman":
+        text, who = _mekan_cagir("mekan-modelcisi", "uzman", context, available)
+        spent += 1
+        steps.append({"ad": "Mekân Modelcisi", "oneren": who})
+        script = script_of(text)
+        _, raw_cameras = konular.mekan_cikti_ayikla(text)
+    else:
+        text, who = _mekan_cagir("modelci", "duzelt", context, available)
+        spent += 1
+        steps.append({"ad": "Modelci", "oneren": who})
+        script = script_of(text)
+        raw_cameras = None
+    shot_ids = {shot["id"] for shot in context.get("cekimler", [])}
+    cameras = konular.mekan_kamera_temizle(raw_cameras, siki=False, gecerli_cekimler=shot_ids)
+    warning = "" if cameras or mod == "duzelt" else "Kamera listesi okunamadı; betiği çizip kameraları elle ekleyebilirsin."
+    return {"betik": script + "\n", "kameralar": cameras, "cagri": spent, "plan": plan, "adimlar": steps, "uyari": warning}
+
+
+def estimate_calls(
+    message: str,
+    config: dict[str, Any],
+    cards: list[dict] | None = None,
+    history_tail: str = "",
+) -> dict[str, Any]:
+    """Göndermeden önce: kaç model çağrısı yapılacak (kredi kontrolü). Hiçbir şey çalıştırmaz."""
+    info = plan_for(message, config)
+    total = sum(len(names) for names in info["per_round"])
+    base = [p["ad"] for p in info["plan"] if not p["hakem"] or info["directed"]]
+    judges = [p["ad"] for p in info["plan"] if p["hakem"] and not info["directed"]]
+    if not total:
+        summary = "Kimse çalışmayacak."
+    else:
+        summary = " → ".join(base) if base else ""
+        if info["rounds"] > 1 and base:
+            summary += f" (×{info['rounds']} tur)"
+        if judges:
+            summary += (" → " if summary else "") + ", ".join(judges)
+    # Yönetici açıksa kimin konuşacağını o seçer: sayı önceden bilinmez, üst sınırı gösterilir.
+    present = [p for p in participants(config) if p["acik"]]
+    moderated = moderator_applies(config, info["directed"], present)
+    most = (
+        sum(len(names) for names in plan_for(message, config, only=[p["ad"] for p in present])["per_round"])
+        if moderated
+        else total
+    )
+    cap = config.get("sinir", 0)
+    project = None
+    room = ctx()
+    entry = topic_entry(room.konu)
+    if entry and entry.get("yapi"):
+        # Moderatörlü odada her mesajda moderatör çalışır (@ ile kişi seçilmediyse); kimin konuşacağını
+        # ve hangi alt odaya görev vereceğini o seçer: üst sınırlar gösterilir.
+        team_most = (
+            sum(len(n) for n in plan_for(message, config, only=[p["ad"] for p in present])["per_round"])
+            if present
+            else 0
+        )
+        children = child_rooms(entry, room.oda) if not info["directed"] else []
+        moderated = not info["directed"]
+        most = team_most
+        project = {
+            "moderator": moderated,
+            "ekip_en_cok": team_most,
+            "alt": [{"ad": c["ad"], "en_cok": 1 + c["kisi"]} for c in children],
+            "ana": room.oda == entry.get("ana_oda"),
+        }
+    return {
+        "proje": project,
+        "yonetici": {"acik": moderated, "en_cok": most},
+        "sinir": cap,
+        "sinir_asilir": bool(cap) and not info["directed"] and not moderated and total > cap,
+        "toplam": total,
+        "ozet": summary,
+        "tur": info["rounds"],
+        "kapali": [p["ad"] for p in info["directed"] if not p["acik"]],
+        "bekleyen": [p["ad"] for p in info["bekleyen"]],
+        "calisma": resolve_mode(config, message, info),
+        "calisma_oto": config.get("calisma") == "otomatik",
+        "oturum": calls_so_far(),
+        "kartlar": [
+            c["ad"] for c in konular.cards_select(cards or [], message + "\n" + history_tail)
+        ],
+        "bilgi": knowledge_estimate(config, info, message, history_tail),
+    }
+
+
+def knowledge_estimate(
+    config: dict[str, Any], info: dict[str, Any], message: str, history_tail: str
+) -> dict[str, Any]:
+    """Maliyet satırı için: senaryo bilgisi açık mı, hangi kartlar gidecek, kaç karakter ekler."""
+    mode = config.get("bilgi", DEFAULT_CONFIG["bilgi"])
+    titles: list[str] = []
+    longest = 0
+    for person in {id(p): p for names in info["per_round"] for p in names}.values():
+        block, names = knowledge_for(config, person, message, history_tail)
+        longest = max(longest, len(block))
+        titles += [name for name in names if name not in titles]
+    return {"mod": mode if longest or mode == "kapali" else "yok", "kartlar": titles, "karakter": longest}
+
+
+def moderator_applies(
+    config: dict[str, Any], directed: list[dict[str, Any]], present: list[dict[str, Any]]
+) -> bool:
+    """Yönetici bu mesajda çalışır mı: açıksa, @ ile kişi seçilmediyse ve seçecek birden çok kişi varsa."""
+    return bool(config.get("yonetici", {}).get("acik")) and not directed and len(present) > 1
+
+
+def ask_moderator(
+    config: dict[str, Any], present: list[dict[str, Any]], message: str, history: str
+) -> dict[str, Any] | None:
+    """Yöneticiye 1 çağrı: kim konuşsun, hangi seviyede, kullanıcıya soru/görev var mı. Okunamazsa None."""
+    moderator = config["yonetici"]
+    state = kadro_state()
+    people = [
+        {
+            "ad": p["ad"],
+            "motor": p["motor"],
+            "rol": p["rol"],
+            "son": p["hakem"],
+            "gerekince": bool(p["tetik"]),
+            "sabit": konular.SEVIYE_AD[p["seviye"]] if p["seviye"] else "",
+        }
+        for p in present
+    ]
+    prompt = konular.yonetici_istemi(
+        people,
+        message,
+        history,
+        state["amac"] if state["hazir"] else "",
+        state["tur"],
+        config.get("sinir", 0),
+        USER_NAME,
+        calisma_sor=config.get("calisma") == "otomatik",
+    )
+    prompt = profile_block(moderator=True) + prompt
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    engine = moderator["motor"]
+    result = call_model(engine, prompt, model_name_for(config, engine, moderator["seviye"]))
+    record_usage(konular.YONETICI_AD, engine, result, prompt)
+    if result.note:
+        run_state.add_note(result.note)
+    if not result.ok:
+        run_state.add_error(f"Yönetici çalışmadı ({result.error}) Herkes sırayla konuşuyor.")
+        return None
+    plan = konular.yonetici_coz(result.text, [p["ad"] for p in present])
+    if not plan["gecerli"]:
+        run_state.add_error("Yöneticinin planı okunamadı; herkes sırayla konuşuyor.")
+        return None
+    return plan
+
+
+def resolve_mode(config: dict[str, Any], message: str, info: dict[str, Any], chosen: str = "") -> str:
+    """Bu mesajın çalışma şekli. "otomatik"te yöneticinin seçimi (chosen) ya da ücretsiz kural.
+
+    "Önce bağımsız" yalnız en sonda toparlayan biri konuşacaksa anlamlıdır; yoksa sırayla olur.
+    """
+    mode = config.get("calisma", DEFAULT_CONFIG["calisma"])
+    if mode != "otomatik":
+        return mode
+    speakers = info["plan"]
+    mode = chosen or konular.calisma_sec(message, speakers, konular.yol_calisma(yol_state(), ctx().oda))
+    if mode == "bagimsiz" and not any(p["hakem"] for p in speakers):
+        return "sirayla"
+    return mode
+
+
+def trim_plan(info: dict[str, Any], limit: int) -> dict[str, Any]:
+    """Planı en çok `limit` çağrıya indirir: tek tur, baştakiler ve (yer varsa) en sonda toparlayan kişi."""
+    people = info["plan"]
+    limit = max(limit, 1)
+    closers = [p for p in people if p["hakem"]]
+    keep_closer = closers[-1:] if limit >= 2 else []
+    others = [p for p in people if p not in keep_closer]
+    chosen = others[: limit - len(keep_closer)] + keep_closer
+    kept = [p for p in people if p in chosen]
+    return {
+        **info,
+        "plan": kept,
+        "rounds": 1,
+        "per_round": [kept],
+        "bekleyen": info["bekleyen"] + [p for p in people if p not in kept],
+    }
+
+
+def _run_classic(job_id: str, user_message: str, config: dict[str, Any], appended: bool = False) -> None:
+    """Moderatörsüz (klasik) odanın akışı. 0.11.0'daki gibi; "running" bayrağını run_job kapatır."""
+    info = plan_for(user_message, config)
+    directed, plan = info["directed"], info["plan"]
+    cards = current_cards()
+    room_block = yol_room_block() + kadro_room_block(config)
+    levels: dict[str, str] = {}  # yöneticinin seçtiği seviyeler (kişinin kendi seçimi önce gelir)
+    chosen_mode = ""  # otomatik çalışma şeklinde yöneticinin seçtiği
+    room_name = active_room_name()
+    where = f"{room_name}: " if room_name else ""
+    try:
+        history_before = read_history()
+        if not appended:
+            append_message("fatih", user_message)
+        mark_room(ctx(), "calisiyor")
+        for person in directed:
+            if not person["acik"]:
+                run_state.add_error(f"{person['ad']} kapalı. Oda ayarları'ndan açabilirsin.")
+        if directed and not plan:
+            run_state.update(
+                phase="complete",
+                model=None,
+                notice="Etiketlenen yapay zekâlar kapalı olduğu için kimse yanıtlamadı; söz sizde.",
+            )
+            return
+
+        present = [p for p in participants(config) if p["acik"]]
+        moderated = False
+        if moderator_applies(config, directed, present):
+            engine = config["yonetici"]["motor"]
+            run_state.update(phase="running", model=engine, notice="Yönetici işi dağıtıyor…")
+            decision = ask_moderator(config, present, user_message, history_before)
+            if run_state.cancel_event.is_set():
+                run_state.update(phase="cancelled", model=None, notice="Akış durduruldu; söz sizde.")
+                return
+            if decision is not None:
+                moderated = True
+                levels = decision["seviye"]
+                shown = {
+                    p["ad"]: p["seviye"] or levels.get(p["ad"], "")
+                    for p in present
+                    if p["ad"] in decision["kisiler"]
+                }
+                shown_mode = ""
+                if not decision["kimse"]:
+                    info = plan_for(user_message, config, only=decision["kisiler"])
+                    plan = info["plan"]
+                    chosen_mode = resolve_mode(config, user_message, info, decision["calisma"])
+                    shown_mode = chosen_mode if config.get("calisma") == "otomatik" else ""
+                append_message(
+                    engine,
+                    konular.yonetici_notu(decision, shown, shown_mode),
+                    label=konular.YONETICI_AD,
+                    olay={"tur": "moderator"},
+                )
+                if decision["kimse"]:
+                    run_state.update(
+                        phase="complete",
+                        model=None,
+                        notice="Yönetici önce senin yanıtını bekliyor; söz sizde.",
+                    )
+                    maybe_notify(
+                        config,
+                        f"{where}Yönetici senden yanıt bekliyor. "
+                        + (decision["soru"] or decision["gorev"]),
+                    )
+                    return
+
+        # Çağrı sınırı: plan sınırı aşıyorsa çalışmadan önce kullanıcıya sorulur (@ ile seçilenler hariç).
+        cap = config.get("sinir", 0)
+        if cap and not directed:
+            info = cap_check(info, cap - (1 if moderated else 0), moderated, where)
+            if info is None:
+                return
+        plan = info["plan"]
+        total_rounds = info["rounds"]
+        run_state.update(
+            phase="running",
+            total_rounds=total_rounds,
+            notice=(
+                "Sırayla yanıtlıyor: " + ", ".join(p["ad"] for p in plan) + "."
+                if directed
+                else f"{total_rounds} turluk akış başladı."
+            ),
+        )
+        answered = len(run_speakers(info, user_message, config, levels, chosen_mode, room_block, cards))
+        if run_state.cancel_event.is_set():
+            return
+        errors = run_state.snapshot()["errors"]
+        run_state.update(
+            phase="complete",
+            model=None,
+            notice=(
+                "Tur tamamlandı; söz sizde."
+                if not errors
+                else "Tur tamamlandı; bazı modeller atlandı veya hata verdi. Söz sizde."
+            ),
+        )
+        maybe_notify(
+            config,
+            f"{where}{answered} yanıt geldi"
+            + (", bazıları hata verdi" if errors else "")
+            + ". Söz sende.",
+        )
+    except Exception as exc:  # Keep the local server alive and report the job failure.
+        run_state.add_error(f"Akış hatası: {exc}")
+        run_state.update(
+            phase="failed",
+            model=None,
+            notice="Akış beklenmedik bir hatayla durdu; söz sizde.",
+        )
+        maybe_notify(config, f"{where}Akış bir hatayla durdu.")
+    finally:
+        mark_room(ctx(), "bitti")
+
+
+def cap_check(info: dict[str, Any], left: int, moderated: bool, where: str, cap: int = 0) -> dict[str, Any] | None:
+    """Plan kalan çağrıdan çoksa kullanıcıya sorar: hepsi / sınıra indir / vazgeç. None = vazgeçildi."""
+    total = sum(len(names) for names in info["per_round"])
+    cap = cap or left + (1 if moderated else 0)
+    if total <= left:
+        return info
+    full = total + (cap - left)
+    maybe_notify(load_config(), f"{where}Onayın gerekiyor: bu mesaj {full} çağrı istiyor, sınırın {cap}.")
+    short = trim_plan(info, max(left, 1))
+    answer = run_state.ask_approval(
+        {
+            "toplam": full,
+            "sinir": cap,
+            "tur": info["rounds"],
+            "kisiler": [p["ad"] for p in info["plan"]],
+            "kisa": [p["ad"] for p in short["plan"]],
+            "yonetici": moderated,
+            "oda": room_name(ctx().konu, ctx().oda),
+        },
+        f"Onayını bekliyor: bu mesaj {full} çağrı istiyor, sınırın {cap}.",
+    )
+    if answer == "hayir" or run_state.cancel_event.is_set():
+        stopped = run_state.cancel_event.is_set()
+        run_state.update(
+            phase="cancelled",
+            model=None,
+            notice="Akış durduruldu; söz sizde." if stopped else "Vazgeçildi; söz sizde.",
+        )
+        return None
+    return short if answer == "kis" else info
+
+
+def _history_with(base: str, outputs: list[tuple[dict[str, Any], str]]) -> str:
+    """Tur başındaki sohbet + bu kişiye oklarla ulaşan çıktılar (sohbet biçiminde)."""
+    blocks = []
+    for person, text in outputs:
+        header = (
+            f"{person['label']} · {DISPLAY_NAMES[person['motor']]}"
+            if person["label"]
+            else DISPLAY_NAMES[person["motor"]]
+        )
+        blocks.append(f"[{header}]\n{escape_actor_lines(text)}\n\n")
+    return base + "".join(blocks)
+
+
+def room_graph(config: dict[str, Any]) -> list[dict] | None:
+    """Geçerli odanın elle çizilmiş haritası (yoksa None: çalışma şekli geçerli)."""
+    room = ctx()
+    if not (room.konu and room.oda):
+        return None
+    try:
+        raw = konular.get_room_map(KONULAR_DIR, room.konu, room.oda)
+    except konular.TopicError:
+        return None
+    return konular.harita_yukle(raw, [p["ad"] for p in participants(config)])
+
+
+def graph_people(info: dict[str, Any], config: dict[str, Any], message: str) -> list[str] | None:
+    """Haritalı odada bu mesajda konuşacakların sırası (harita yoksa None)."""
+    if info["directed"]:
+        return None
+    graph = room_graph(config)
+    if graph is None:
+        return None
+    present = [p for p in participants(config) if p["acik"]]
+    return konular.harita_plan(graph, [p["ad"] for p in present], {p["ad"] for p in info["plan"]}, message)[
+        "sira"
+    ]
+
+
+def run_together(jobs: list[Any]) -> list[Any]:
+    """İşleri aynı anda çalıştırır (PARALEL kapalıysa ya da tek işse sırayla); sonuçlar iş sırasıyla."""
+    if len(jobs) <= 1 or not PARALEL:
+        return [job() for job in jobs]
+    with ThreadPoolExecutor(max_workers=min(PARALEL_MAX, len(jobs))) as pool:
+        futures = [pool.submit(job) for job in jobs]
+        return [future.result() for future in futures]
+
+
+def write_room_notes(items: list[tuple[str, str]]) -> None:
+    """Haritadaki Notlar kutusu: bu odanın kararlarını konunun notlarına yazar (oda başına tek blok)."""
+    if not items:
+        return
+    room = ctx()
+    name = room_name(room.konu, room.oda) or "Oda"
+    text = items[0][1] if len(items) == 1 else "\n\n".join(f"{who}:\n{body}" for who, body in items)
+    try:
+        with file_lock:
+            current = room.notes.read_text(encoding="utf-8") if room.notes.exists() else ""
+            updated = konular.not_blogu_yaz(current, name, text, time.strftime("%d.%m %H:%M"))
+            room.notes.parent.mkdir(parents=True, exist_ok=True)
+            room.notes.write_text(updated, encoding="utf-8")
+    except OSError as exc:
+        run_state.add_error(f"Notlara yazılamadı: {exc}")
+        return
+    log_event(room, {"tur": "not", "kim": ", ".join(who for who, _ in items), "metin": f"Notlara yazıldı ({name})."})
+    if len(updated.strip()) > NOTES_CHAR_LIMIT:
+        run_state.add_note(
+            f"Konunun notları {NOTES_CHAR_LIMIT} karakteri aştı; modellere yalnız baştaki {NOTES_CHAR_LIMIT} karakter gider. "
+            "Bağlam › Notlar'dan kısaltabilirsin."
+        )
+
+
+def run_speakers(
+    info: dict[str, Any],
+    user_message: str,
+    config: dict[str, Any],
+    levels: dict[str, str],
+    chosen_mode: str,
+    room_block: str,
+    cards: list[dict],
+    extra_rule: str = "",
+) -> list[tuple[dict[str, Any], str]]:
+    """Plandaki kişileri konuşturur; [(kişi, yanıt)] döner. Akış durdurulursa yarıda kalır.
+
+    Odanın elle çizilmiş haritası varsa sıra ve kimin neyi gördüğü haritadan gelir (konular.HaritaAkis):
+    kişi tur başındaki sohbeti ve ona açık oklarla gelen çıktıları görür; aynı sütundakiler aynı anda
+    çalışır; çıktıya bakan okun koşulu tutmazsa ya da onay verilmezse kişi konuşmaz (çağrı harcanmaz);
+    Notlar kutusuna bağlı kişinin kararları son turda konunun notlarına yazılır. Harita yoksa çalışma
+    şekli geçerlidir. extra_rule: son turda toparlayana (en sonda konuşan) eklenen kural (ör. karar listesi).
+    """
+    answers: list[tuple[dict[str, Any], str]] = []
+    total_rounds = info["rounds"]
+    # Belge varsa modellere tamamı değil, içindekiler + mesajla ilgili bölümler gider.
+    try:
+        document = belge.context_for(ctx().docs, user_message)
+    except Exception as exc:  # belge sorunu akışı durdurmasın
+        document = ""
+        run_state.add_error(f"Belge bağlamı eklenemedi: {exc}")
+    # "Bilgilerimi getir" belgesi kullanıcının önceki çalışmasıdır: ekip onun üstüne çalışır, yerine
+    # bambaşka bir şey koymaz (eski sürümlerde kaydedilmiş belgenin yanlış ilk satırı da düzelir).
+    bring_rule = ""
+    if konular.onceki_bilgi_mi(document):
+        document = konular.onceki_belge_duzelt(document)
+        bring_rule = konular.ONCEKI_KURAL
+    if config.get("sesli"):
+        bring_rule = "\n".join(rule for rule in (bring_rule, SESLI_KURAL) if rule)
+    mode = resolve_mode(config, user_message, info, chosen_mode)
+    graph = None if info["directed"] else room_graph(config)
+    graph_plan = None
+    if graph is not None:
+        present = [p for p in participants(config) if p["acik"]]
+        graph_plan = konular.harita_plan(
+            graph, [p["ad"] for p in present], {p["ad"] for p in info["plan"]}, user_message
+        )
+    room_here = ctx()
+    here = room_name(room_here.konu, room_here.oda)
+    moderated_here = bool(here) and is_moderated(room_here.konu)
+    people_by_name = {p["ad"]: p for p in participants(config)}
+    refused: set[str] = set()
+    approved: set[str] = set()
+
+    def thinking(names: list[str]) -> str:
+        who = ", ".join(names)
+        return f"{here} › {who} düşünüyor…" if moderated_here else f"{who} düşünüyor…"
+
+    def speak(person: dict[str, Any], round_number: int, history: str, mode_rule: str) -> str | None:
+        """Bir kişiyi konuşturur; yanıtını odaya yazar. Hata olursa None."""
+        engine = person["motor"]
+        cards_block = konular.cards_format(
+            konular.cards_select(cards, user_message + "\n" + history[-CARD_CONTEXT_CHARS:])
+        )
+        knowledge_block, _ = knowledge_for(config, person, user_message, history)
+        prompt = build_prompt(
+            engine,
+            person["rol"],
+            history,
+            round_number,
+            read_notes(),
+            document,
+            name=person["ad"],
+            cards=cards_block,
+            room=room_block,
+            knowledge=knowledge_block,
+            mode_rule=mode_rule,
+            length=config.get("uzunluk", "kisa"),
+        )
+        with CALL_LOCK:
+            CALLS["toplam"] += 1
+        level = person["seviye"] or levels.get(person["ad"], "")
+        started = time.time()
+        result = call_model(engine, prompt, model_name_for(config, engine, level))
+        record_usage(person["ad"], engine, result, prompt)
+        if result.note:
+            run_state.add_note(result.note)
+        if result.ok:
+            append_message(
+                result.yapan or engine, result.text, label=person["label"], olay={"sure": time.time() - started}
+            )
+            return result.text
+        run_state.add_error(result.error)
+        return None
+
+    for round_number in range(1, total_rounds + 1):
+        # "Önce bağımsız": bu turda konuşanlar birbirinin yeni cevabını görmez (tur başındaki
+        # sohbeti görürler); en sonda konuşan (Baş Yazar, hakem) hepsini okur.
+        round_start = read_history() if mode == "bagimsiz" or graph_plan is not None else None
+        people = info["per_round"][round_number - 1]
+        if graph_plan is not None:
+            by_name = {p["ad"]: p for p in info["plan"]}
+            people = [
+                by_name[name]
+                for name in graph_plan["sira"]
+                if name in by_name and (not by_name[name]["hakem"] or round_number == total_rounds)
+            ]
+        last_closer = next((p for p in reversed(people) if p["hakem"]), None)
+
+        def rules(person: dict[str, Any], base_rule: str) -> str:
+            closer_rule = extra_rule if person is last_closer and round_number == total_rounds else ""
+            return "\n".join(rule for rule in (base_rule, bring_rule, closer_rule) if rule)
+
+        if graph_plan is not None:
+            flow = konular.HaritaAkis(graph, user_message, refused)
+            layers: dict[int, list[dict[str, Any]]] = {}
+            for person in people:
+                layers.setdefault(graph_plan["katman"].get(person["ad"], 0), []).append(person)
+            done = 0
+            for depth in sorted(layers):
+                ready: list[tuple[dict[str, Any], str, str]] = []
+                for person in layers[depth]:
+                    if run_state.cancel_event.is_set():
+                        run_state.update(phase="cancelled", model=None, notice="Akış durduruldu; söz sizde.")
+                        return answers
+                    name = person["ad"]
+                    if flow.kapali(name):
+                        run_state.add_note(f"{name} bu mesajda konuşmadı ({flow.neden(name)}); çağrı harcanmadı.")
+                        continue
+                    sources = flow.onay_isteyen(name)
+                    if sources and name not in approved:
+                        maybe_notify(config, f"{here + ': ' if here else ''}Onayın gerekiyor: {name} çalışsın mı?")
+                        answer = run_state.ask_approval(
+                            {"tur": "ok", "kisi": name, "kaynak": ", ".join(sources), "oda": here},
+                            f"Onayını bekliyor: {', '.join(sources)} bitti. {name} çalışsın mı? (1 çağrı)",
+                        )
+                        if run_state.cancel_event.is_set():
+                            run_state.update(phase="cancelled", model=None, notice="Akış durduruldu; söz sizde.")
+                            return answers
+                        if answer != "evet":
+                            refused.add(name)
+                            flow.engel.add(name)
+                            continue
+                        approved.add(name)
+                    seen = [(people_by_name.get(who) or {"label": who, "motor": "claude"}, text) for who, text in flow.gorunum(name)]
+                    history = trim_history(_history_with(round_start, seen), HISTORY_CHAR_BUDGET)
+                    rule = konular.HARITA_KURALI_BAGLI if seen else konular.HARITA_KURALI
+                    ready.append((person, history, rules(person, rule)))
+                if not ready:
+                    continue
+                talking = [p["ad"] for p, _, _ in ready]
+                run_state.update(
+                    model=ready[-1][0]["motor"],
+                    round=round_number,
+                    notice=thinking(talking),
+                    kalan=max(len(people) - done - len(ready), 0),
+                    kisi=talking[0],  # toplantı ekranı konuşanı bundan bilir
+                    kisiler=talking,  # aynı anda konuşanların hepsi
+                    konustu=list(flow.sira),
+                )
+
+                def job(item: tuple[dict[str, Any], str, str]) -> Any:
+                    person, history, rule = item
+
+                    def run() -> str | None:
+                        if run_state.cancel_event.is_set():
+                            return None
+                        with odada(room_here):
+                            try:
+                                return speak(person, round_number, history, rule)
+                            except Exception as exc:  # bir kişinin hatası öbürlerini durdurmasın
+                                run_state.add_error(f"{person['ad']}: {exc}")
+                                return None
+
+                    return run
+
+                results = run_together([job(item) for item in ready])
+                done += len(ready)
+                for (person, _, _), text in zip(ready, results):
+                    if text is not None:
+                        flow.konustu(person["ad"], text)
+                        answers.append((person, text))
+            if round_number == total_rounds and not run_state.cancel_event.is_set():
+                write_room_notes(flow.nota_gidecek())
+            continue
+
+        spoken: list[str] = []
+        for index, person in enumerate(people):
+            if run_state.cancel_event.is_set():
+                run_state.update(phase="cancelled", model=None, notice="Akış durduruldu; söz sizde.")
+                return answers
+            run_state.update(
+                model=person["motor"],
+                round=round_number,
+                notice=thinking([person["ad"]]),
+                kalan=max(len(people) - index - 1, 0),
+                kisi=person["ad"],  # toplantı ekranı konuşanı bundan bilir
+                kisiler=[person["ad"]],
+                konustu=list(spoken),
+                sirada=[p["ad"] for p in people if p["ad"] not in spoken and p["ad"] != person["ad"]],
+            )
+            independent = round_start is not None and not person["hakem"]
+            history = trim_history(round_start if independent else read_history(), HISTORY_CHAR_BUDGET)
+            mode_rule = "" if mode == "bagimsiz" and not independent else konular.calisma_kurali(mode)
+            text = speak(person, round_number, history, rules(person, mode_rule))
+            if text is not None:
+                answers.append((person, text))
+                spoken.append(person["ad"])
+    return answers
+
+
+# Akış sürerken başka bir odaya (ya da toplantısı bitmiş odaya) yazılan mesajlar: sırayla çalışır.
+PENDING: list[tuple[Oda, str]] = []
+
+
+def run_job(
+    job_id: str,
+    user_message: str,
+    config: dict[str, Any],
+    room: Oda | None = None,
+    appended: bool = False,
+) -> None:
+    """Bir mesajın akışı. Akış başladığı odada kalır (kullanıcı bu sırada başka odaya geçebilir).
+    Bitince, akış sürerken yazılıp sıraya giren mesajlar aynı iş içinde sırayla çalışır."""
+    item: tuple[Oda, str, dict[str, Any], bool] = (room or active_ctx(), user_message, config, appended)
+    while True:
+        room_now, message, room_config, was_appended = item
+        with odada(room_now):
+            run_state.update(yer=room_label(room_now))
+            try:
+                if is_front(room_now.konu):
+                    run_front(message, was_appended)
+                elif is_moderated(room_now.konu):
+                    run_cascade(message, room_config, was_appended)
+                else:
+                    _run_classic(job_id, message, room_config, was_appended)
+            except Exception as exc:  # sunucu ayakta kalsın
+                run_state.add_error(f"Akış hatası: {exc}")
+                run_state.update(phase="failed", model=None, notice="Akış beklenmedik bir hatayla durdu; söz sizde.")
+            finally:
+                with run_state.lock:
+                    run_state.current_process = None
+                try:  # paylaşılan ekran karesi bu mesajın konuşmacılarına gitti; bir daha gitmez
+                    if room_now.konu and room_now.oda and konular.ekran_bekleyen(KONULAR_DIR, room_now.konu, room_now.oda):
+                        konular.ekran_gonderildi(KONULAR_DIR, room_now.konu, room_now.oda)
+                except (OSError, konular.TopicError):
+                    pass
+        if not PENDING:  # iş bitiyor: hata olduysa teknik eleman bakar, moderatör yazar (çağrısız)
+            snap = run_state.snapshot()
+            if snap.get("job_id") == job_id and not is_front(room_now.konu):
+                front_watch(snap.get("errors") or [], snap.get("yer"))
+        with run_state.lock:
+            if run_state.data.get("job_id") != job_id:
+                return
+            if run_state.cancel_event.is_set() or not PENDING:
+                PENDING.clear()
+                run_state.data.update(running=False, yer=None, kalan=0, kisi=None, updated_at=time.time())
+                return
+            next_room, next_message = PENDING.pop(0)
+            run_state.otomatik = False  # sıraya giren mesaj kullanıcının; onayını kendisi verir
+            run_state.internet = False
+            run_state.data.update(
+                phase="queued",
+                errors=[],
+                notlar=[],
+                onay=None,
+                notice="Sıradaki mesaj başlıyor…",
+                updated_at=time.time(),
+            )
+        try:
+            next_config = room_config_for(next_room)
+        except RuntimeError as exc:
+            run_state.add_error(str(exc))
+            item = (next_room, next_message, room_config, True)
+            continue
+        item = (next_room, next_message, next_config, True)
+
+
+def mark_room(room: Oda, status: str) -> None:
+    """Bu işte odanın durumu: bekliyor / calisiyor / bitti (söz alma kararı ve ekran için)."""
+    if not room.oda:
+        return
+    with run_state.lock:
+        rooms = dict(run_state.data.get("odalar") or {})
+        rooms[room.oda] = status
+        run_state.data.update(odalar=rooms, updated_at=time.time())
+
+
+def room_label(room: Oda) -> dict[str, Any] | None:
+    if not room.konu:
+        return None
+    return {"konu": room.konu, "oda": room.oda, "ad": room_name(room.konu, room.oda)}
+
+
+def room_name(topic: str | None, room: str | None) -> str:
+    entry = topic_entry(topic)
+    if entry:
+        return next((r["name"] for r in entry["rooms"] if r["id"] == room), "")
+    return ""
+
+
+def topic_entry(topic: str | None) -> dict[str, Any] | None:
+    if not topic:
+        return None
+    try:
+        return next((t for t in konular.list_all(KONULAR_DIR) if t["id"] == topic), None)
+    except OSError:
+        return None
+
+
+def is_moderated(topic: str | None) -> bool:
+    entry = topic_entry(topic)
+    return bool(entry and entry.get("yapi") == konular.YAPI_MODERATORLU)
+
+
+def room_config_for(room: Oda) -> dict[str, Any]:
+    with odada(room):
+        return load_effective_config()
+
+
+# ---- moderatörlü proje: görev aşağı, sonuç yukarı --------------------------------------------------
+
+
+def child_rooms(topic: dict[str, Any], room_id: str) -> list[dict[str, Any]]:
+    """Odanın doğrudan alt odaları: {id, ad, amac, kisi, rapor} (moderatöre gider)."""
+    children = konular.oda_agaci(topic).get(room_id, [])
+    names = {r["id"]: r["name"] for r in topic["rooms"]}
+    try:
+        events = konular.akis_oku(konular.akis_path(konular.topic_dir(KONULAR_DIR, topic["id"])), 400)
+    except konular.TopicError:
+        events = []
+    result = []
+    for child in children:
+        try:
+            room = room_ctx(topic["id"], child)
+            config = room_config_for(room)
+            with odada(room):
+                state = kadro_state()
+        except (konular.TopicError, RuntimeError):
+            continue
+        report = next(
+            (e.get("metin", "") for e in reversed(events) if e.get("tur") == "rapor" and e.get("hedef") == child),
+            "",
+        )
+        result.append(
+            {
+                "id": child,
+                "ad": names[child],
+                "amac": state["amac"] if state["hazir"] else "",
+                "kisi": sum(1 for p in participants(config) if p["acik"]),
+                "rapor": report,
+            }
+        )
+    return result
+
+
+def ask_room_moderator(
+    config: dict[str, Any],
+    present: list[dict[str, Any]],
+    message: str,
+    history: str,
+    children: list[dict[str, Any]],
+    budget: int,
+    parent: str,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Moderatörlü odada moderatöre 1 çağrı: yanıt, kim konuşsun, hangi alt odaya ne görev."""
+    moderator = config["yonetici"]
+    state = kadro_state()
+    people = [
+        {
+            "ad": p["ad"],
+            "motor": p["motor"],
+            "rol": p["rol"],
+            "son": p["hakem"],
+            "gerekince": bool(p["tetik"]),
+            "sabit": konular.SEVIYE_AD[p["seviye"]] if p["seviye"] else "",
+        }
+        for p in present
+    ]
+    prompt = konular.yonetici_istemi(
+        people,
+        message,
+        history,
+        state["amac"] if state["hazir"] else "",
+        state["tur"],
+        0,
+        USER_NAME,
+        calisma_sor=config.get("calisma") == "otomatik" and len(present) > 1,
+        ek=konular.moderator_ek_istemi(
+            children, budget, parent, konular.toplanti_bilgi(KONULAR_DIR, ctx().konu, ctx().oda) if ctx().konu else None
+        ),
+    )
+    prompt = profile_block(moderator=True) + yol_room_block() + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    engine = moderator["motor"]
+    started = time.time()
+    result = call_model(engine, prompt, model_name_for(config, engine, moderator["seviye"]))
+    record_usage(konular.MODERATOR_AD, engine, result, prompt)
+    extra = {"yanit": "", "odalar": [], "oneri": "", "sure": time.time() - started}
+    if result.note:
+        run_state.add_note(result.note)
+    if not result.ok:
+        run_state.add_error(f"Moderatör çalışmadı ({result.error}) Ekip sırayla konuşuyor.")
+        return None, extra
+    extra.update(konular.moderator_ek_coz(result.text, [c["ad"] for c in children]))
+    plan = konular.yonetici_coz(result.text, [p["ad"] for p in present])
+    if not plan["gecerli"]:
+        if extra["yanit"] or extra["odalar"]:  # yalnız yanıt ya da görev yazdıysa: ekip konuşmaz
+            plan = {**plan, "gecerli": True, "kimse": True, "kisiler": []}
+        else:
+            run_state.add_error("Moderatörün planı okunamadı; ekip sırayla konuşuyor.")
+            return None, extra
+    return plan, extra
+
+
+def run_cascade(user_message: str, config: dict[str, Any], appended: bool = False) -> None:
+    """Moderatörlü odada bir mesaj: moderatör yanıtlar, alt odalara görev verir, ekip konuşur;
+    alt odaların sonucu kendiliğinden yukarı çıkar. Çağrı sınırı bütün zincir için geçerlidir."""
+    room = ctx()
+    where_name = room_name(room.konu, room.oda)
+    where = f"{where_name}: " if where_name else ""
+    state = {"base": calls_so_far(), "cap": config.get("sinir", 0), "ran": set()}
+    history_before = read_history()
+    if not appended:
+        append_message("fatih", user_message)
+    else:  # akış sürerken söz alınmıştı: mesaj zaten sohbette, moderatöre giden geçmişten çıkar
+        history_before = history_before.rstrip()
+    try:
+        meeting(room, user_message, config, history_before, 0, state, parent="")
+    except Exception as exc:
+        run_state.add_error(f"Akış hatası: {exc}")
+        run_state.update(phase="failed", model=None, notice="Akış beklenmedik bir hatayla durdu; söz sizde.")
+        maybe_notify(config, f"{where}Akış bir hatayla durdu.")
+        return
+    if run_state.snapshot()["phase"] in ("cancelled", "failed"):
+        return
+    spent = calls_so_far() - state["base"]
+    errors = run_state.snapshot()["errors"]
+    run_state.update(
+        phase="complete",
+        model=None,
+        notice=(f"Bitti: {spent} çağrı. Söz sizde." if not errors else f"Bitti ({spent} çağrı); bazı çağrılar hata verdi. Söz sizde."),
+    )
+    maybe_notify(config, f"{where}Toplantı bitti ({spent} çağrı). Söz sende.")
+
+
+def meeting(
+    room: Oda,
+    message: str,
+    config: dict[str, Any],
+    history_before: str,
+    depth: int,
+    state: dict[str, Any],
+    parent: str,
+) -> str:
+    """Bir odanın toplantısı. Dönen: üst odaya çıkacak rapor ("" = rapor yok)."""
+    topic = topic_entry(room.konu)
+    if topic is None or run_state.cancel_event.is_set():
+        return ""
+    state["ran"].add(room.oda)
+    name = room_name(room.konu, room.oda)
+    with odada(room):
+        mark_room(room, "calisiyor")
+        run_state.update(phase="running", yer=room_label(room), notice=f"{name}: moderatör düşünüyor…", kisi=konular.MODERATOR_AD, konustu=[])
+        everyone = participants(config)
+        present = [p for p in everyone if p["acik"]]
+        directed = directed_participants(message, everyone)
+        children = child_rooms(topic, room.oda) if depth < konular.GOREV_DERINLIK else []
+        cap = state["cap"]
+        spent = lambda: calls_so_far() - state["base"]  # noqa: E731
+        decision, extra = None, {"yanit": "", "odalar": [], "oneri": ""}
+        levels: dict[str, str] = {}
+        chosen_mode = ""
+        info = plan_for(message, config)
+        if not directed:
+            engine = config["yonetici"]["motor"]
+            run_state.update(model=engine)
+            decision, extra = ask_room_moderator(
+                config, present, message, history_before, children, max(cap - spent() - 1, 0) if cap else 0, parent
+            )
+            if run_state.cancel_event.is_set():
+                run_state.update(phase="cancelled", model=None, notice="Akış durduruldu; söz sizde.")
+                return ""
+            if decision is not None:
+                levels = decision["seviye"]
+                if decision["kimse"]:
+                    info = {**info, "plan": [], "per_round": [[] for _ in info["per_round"]], "bekleyen": present}
+                else:
+                    info = plan_for(message, config, only=decision["kisiler"])
+                    chosen_mode = resolve_mode(config, message, info, decision["calisma"])
+                shown = {p["ad"]: p["seviye"] or levels.get(p["ad"], "") for p in present}
+                shown_mode = chosen_mode if config.get("calisma") == "otomatik" and len(info["plan"]) > 1 else ""
+                append_message(
+                    engine,
+                    konular.moderator_mesaji(decision, extra, shown, shown_mode),
+                    label=konular.MODERATOR_AD,
+                    olay={"tur": "moderator", "sure": extra.get("sure", 0)},
+                )
+        mark_children = {c["ad"]: c for c in children}
+        for child_name, _task in extra["odalar"]:
+            mark_room(room_ctx(room.konu, mark_children[child_name]["id"]), "bekliyor")
+
+    # Görev aşağı: her alt odanın kendi toplantısı, sonucu bu odaya rapor olur.
+    for child_name, task in extra["odalar"]:
+        child = mark_children[child_name]
+        run_child(room, name, child["id"], child_name, task, depth, state, child["kisi"], config)
+        if run_state.cancel_event.is_set():
+            return ""
+
+    with odada(room):
+        # Ekip konuşur (alt odaların raporlarını da görür). Çağrı sınırı bütün zincir için.
+        if cap and info["plan"] and not directed:
+            info = cap_check(info, max(cap - spent(), 0), False, f"{name}: ", cap)
+            if info is None:
+                return ""
+        answers: list[tuple[dict[str, Any], str]] = []
+        if info["plan"]:
+            room_block = yol_room_block() + kadro_room_block(config) + task_block(message, parent)
+            answers = run_speakers(
+                info,
+                message,
+                config,
+                levels,
+                chosen_mode,
+                room_block,
+                current_cards(),
+                extra_rule=konular.KARAR_KURALI if depth > 0 else "",
+            )
+        mark_room(room, "bitti")
+        if run_state.cancel_event.is_set():
+            return ""
+        closers = [text for person, text in answers if person["hakem"]]
+        final = closers[-1] if closers else (answers[-1][1] if answers else extra["yanit"])
+        if answers and closers and depth > 0:
+            found = konular.karar_coz(final)
+            if found["var"]:
+                log_event(room, {"tur": "karar", "kim": answers[-1][0]["ad"], "metin": konular.rapor_metni(final)})
+    return konular.rapor_metni(final) if final else ""
+
+
+def task_block(message: str, parent: str) -> str:
+    if not parent:
+        return ""
+    return f"ÜST ODADAN GELEN GÖREV ({parent} moderatörü)\n---\n{message.strip()}\n---\n\n"
+
+
+def run_child(
+    room: Oda,
+    room_title: str,
+    child_id: str,
+    child_name: str,
+    task: str,
+    depth: int,
+    state: dict[str, Any],
+    people: int,
+    config: dict[str, Any],
+) -> None:
+    """Alt odaya görev ver, toplantısını yap, raporunu bu odaya yaz."""
+    if child_id in state["ran"]:
+        return
+    cap = state["cap"]
+    spent = calls_so_far() - state["base"]
+    most = 1 + people
+    if cap and spent + most > cap:
+        answer = run_state.ask_approval(
+            {"tur": "alt", "oda": child_name, "en_cok": most, "harcanan": spent, "sinir": cap},
+            f"Onayını bekliyor: {child_name} odasına görev en çok {most} çağrı daha harcar.",
+        )
+        if answer == "hayir" or run_state.cancel_event.is_set():
+            if not run_state.cancel_event.is_set():
+                with odada(room):
+                    log_event(room, {"tur": "not", "kim": konular.MODERATOR_AD, "metin": f"{child_name} odasına görev verilmedi (sınır)."})
+            return
+    child = room_ctx(room.konu, child_id)
+    with odada(child):
+        before = read_history()
+        append_message(
+            config["yonetici"]["motor"],
+            task,
+            label=f"Görev: {room_title}"[:30],
+            olay={"tur": "gorev", "hedef": child_id},
+        )
+    try:
+        child_config = room_config_for(child)
+    except RuntimeError as exc:
+        run_state.add_error(f"{child_name}: {exc}")
+        return
+    report = meeting(child, task, child_config, before, depth + 1, state, room_title)
+    if report and not run_state.cancel_event.is_set():
+        with odada(room):
+            append_message(
+                child_config["yonetici"]["motor"],
+                report,
+                label=f"{child_name} raporu"[:30],
+                olay={"tur": "rapor", "hedef": child_id},
+            )
+        # Yan oklar: bu odanın sonucu öbür odaya görev olur (otomatik ya da sorarak).
+        run_side_edges(child, child_name, report, depth, state, config)
+
+
+def run_side_edges(room: Oda, name: str, report: str, depth: int, state: dict[str, Any], config: dict[str, Any]) -> None:
+    """Proje haritasındaki yan oklar: bu odanın sonucu öbür odaya görev olur."""
+    try:
+        raw = konular.get_topic_map(KONULAR_DIR, room.konu)
+    except konular.TopicError:
+        return
+    topic = topic_entry(room.konu)
+    if topic is None:
+        return
+    ids = [r["id"] for r in topic["rooms"]]
+    try:
+        edges = konular.proje_yanlari_dogrula(raw.get("yanlar", []), ids)
+    except ValueError:
+        return
+    parents = {r["id"]: r.get("ust") for r in topic["rooms"]}
+    names = {r["id"]: r["name"] for r in topic["rooms"]}
+    for edge in edges:
+        if edge["a"] != room.oda or edge["b"] in state["ran"] or run_state.cancel_event.is_set():
+            continue
+        target = edge["b"]
+        if edge["tur"] == "sorarak":
+            answer = run_state.ask_approval(
+                {"tur": "gecis", "oda": names[target], "kaynak": name},
+                f"{name} bitti. Sonucu {names[target]} odasına geçireyim mi?",
+            )
+            if answer != "evet" or run_state.cancel_event.is_set():
+                continue
+        owner = parents.get(target) or topic.get("ana_oda")
+        if not owner:
+            continue
+        task = f"{name} odasının sonucu geldi. Bunu temel al ve kendi işini yap.\n\n{report}"
+        try:
+            child_config = room_config_for(room_ctx(room.konu, target))
+        except (RuntimeError, konular.TopicError):
+            continue
+        run_child(
+            room_ctx(room.konu, owner),
+            names.get(owner, ""),
+            target,
+            names[target],
+            task,
+            depth,
+            state,
+            sum(1 for p in participants(child_config) if p["acik"]),
+            config,
+        )
+
+
+# Akış dışı tek-iş kilidini kullanan işlemler: bunlar sürerken söz alınmaz.
+OTHER_JOBS = ("kadro-oneri", "ekip-oneri", "guncelleme", "belge-yukleme")
+MAIN_SINIR = 12  # yeni ana odada mesaj başına çağrı sınırı (bütün zincir); Kadro'dan değişir
+
+
+def setup_main_room(topic: str, room: str) -> None:
+    """Ana odanın ekibi: Moderatör (Claude, güçlü) ve Ortak (GPT). Çağrı sınırı bütün zincir için."""
+    general = load_config()
+    base = {
+        **general,
+        "calisma": "sirayla",
+        "sinir": general.get("sinir") or MAIN_SINIR,
+        "yonetici": {"acik": True, "motor": "claude", "seviye": "guclu"},
+    }
+    config, titles = cast_to_config(konular.ana_oda_ekibi(), base)
+    chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
+    konular.kadro_save(konular.kadro_path(chat), konular.ANA_ODA_AMAC, titles, hazir=True, tur="")
+    konular.set_room_config(KONULAR_DIR, topic, room, config)
+
+
+def setup_child_room(topic: str, parent: str | None, name: str, purpose: str, members: list[dict], tur: str = "") -> str:
+    """Hazır ekipli alt oda (moderatörü dengeli seviyede)."""
+    room = konular.create_room(KONULAR_DIR, topic, name, parent)
+    base = {**load_config(), "calisma": "otomatik", "yonetici": {"acik": True, "motor": "claude", "seviye": "dengeli"}}
+    config, titles = cast_to_config(members, base)
+    chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
+    konular.kadro_save(konular.kadro_path(chat), purpose, titles, hazir=True, tur=tur)
+    konular.set_room_config(KONULAR_DIR, topic, room, config)
+    return room
+
+
+def team_suggest(text: str) -> dict[str, Any]:
+    """Moderatöre 1 çağrı: bu iş için hangi odalar ve kimler. Okunamazsa hazır genel ekip."""
+    available = command_availability()
+    engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+    if engine is None:
+        raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır genel ekibi kullan.")
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    prompt = konular.ekip_oneri_istemi(text)
+    result = call_model(engine, prompt)
+    record_usage("Ekip önerisi", engine, result, prompt)
+    if not result.ok:
+        raise RuntimeError(result.error)
+    rooms = konular.ekip_oneri_duzelt(konular.kadro_json_ayikla(result.text))
+    if rooms:
+        return {"odalar": rooms, "kaynak": "model", "oneren": DISPLAY_NAMES[engine], "not": ""}
+    return {
+        "odalar": konular.genel_ekip(),
+        "kaynak": "hazir",
+        "not": "Moderatörün önerisi okunamadı; hazır genel ekip gösteriliyor.",
+    }
+
+
+def team_build(text: str, rooms: list[dict]) -> dict[str, Any]:
+    """Seçili moderatörlü konuda ekibi kurar: her oda ana odanın altında, sırayla "sorarak" bağlı."""
+    topic = ACTIVE["konu"]
+    entry = topic_entry(topic)
+    if not entry or not entry.get("yapi"):
+        raise ValueError("Bu konu moderatörlü değil.")
+    main_room = entry["ana_oda"]
+    made = [setup_child_room(topic, main_room, r["ad"], r["amac"], r["uyeler"]) for r in rooms]
+    side = [{"a": a, "b": b, "tur": "sorarak"} for a, b in zip(made, made[1:])]
+    current = konular.get_topic_map(KONULAR_DIR, topic)
+    konular.set_topic_map(KONULAR_DIR, topic, {**current, "yanlar": list(current.get("yanlar", [])) + side})
+    if text:
+        with odada(room_ctx(topic, main_room)):
+            state = kadro_state()
+            konular.kadro_save(
+                konular.kadro_path(ctx().chat),
+                f"{konular.ANA_ODA_AMAC} İş: {text}"[: konular.KADRO_AMAC_MAX],
+                state["unvan"],
+                hazir=True,
+                tur=state["tur"],
+            )
+    konular.set_active(KONULAR_DIR, topic, main_room)
+    return {"kuruldu": len(made)}
+
+
+def ortam_suggest(alan: str, text: str, tools: list[dict], ritim: str, kredi: str) -> dict[str, Any]:
+    """Moderatöre 1 çağrı: bu kullanıcıya en uygun ortam. Okunamazsa alanın hazır başlangıcı."""
+    available = command_availability()
+    engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+    if engine is None:
+        raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır başlangıcı kullan.")
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    prompt = konular.ortam_istemi(alan, text, tools, ritim, kredi)
+    result = call_model(engine, prompt)
+    record_usage("Ortam önerisi", engine, result, prompt)
+    if not result.ok:
+        raise RuntimeError(result.error)
+    ortam = konular.ortam_oneri_duzelt(konular.kadro_json_ayikla(result.text), tools, kredi)
+    if ortam:
+        return {**ortam, "kaynak": "model", "oneren": DISPLAY_NAMES[engine], "not": ""}
+    return {
+        **konular.ortam_hazir(alan, tools, kredi),
+        "kaynak": "hazir",
+        "not": "Moderatörün önerisi okunamadı; hazır başlangıç gösteriliyor.",
+    }
+
+
+def ortam_build(
+    text: str,
+    ortam: dict[str, Any],
+    topic: str | None = None,
+    activate: bool = True,
+    ritim: str = "tek",
+    kredi: str = "dengeli",
+) -> dict[str, Any]:
+    """Onaylanan ortamı seçili (ya da verilen) moderatörlü konuda kurar: alt odalar (ekip + harita),
+    odalar arası geçişler, ana odanın çağrı sınırı ve ana odaya moderatörün "nasıl çalışalım" mesajı.
+    Araç uzmanının koşulu haritadaki oka taşınır (toparlayanın yazdığına bakar); süren işte son
+    odanın kararları konunun notlarına yazılır; "az" kredide araç uzmanından önce sorulur."""
+    topic = topic or ACTIVE["konu"]
+    entry = topic_entry(topic)
+    if not entry or not entry.get("yapi"):
+        raise ValueError("Bu konu moderatörlü değil.")
+    main_room = entry["ana_oda"]
+    made: list[tuple[str, str]] = []
+    rooms = ortam["odalar"]
+    for index, room in enumerate(rooms):
+        raw_edges = konular.ortam_harita(
+            room["uyeler"], room["calisma"], kredi, notlara=ritim == "surekli" and index == len(rooms) - 1
+        )
+        gated = {e["b"] for e in raw_edges if e.get("bakar") == "cikti"}
+        members = [
+            {k: ("" if k == "tetik" and m["ad"] in gated else v) for k, v in m.items() if k != "arac"}
+            for m in room["uyeler"]
+        ]
+        room_id = setup_child_room(topic, main_room, room["ad"], room["amac"], members)
+        names = [p["ad"] for p in participants(room_config_for(room_ctx(topic, room_id)))]
+        edges = konular.harita_dogrula(raw_edges, names)
+        konular.set_room_map(KONULAR_DIR, topic, room_id, {"elle": True, "baglar": edges, "konum": {}})
+        made.append((room_id, room["gecis"]))
+    side = [{"a": a, "b": b, "tur": kind} for (a, kind), (b, _) in zip(made, made[1:])]
+    current = konular.get_topic_map(KONULAR_DIR, topic)
+    konular.set_topic_map(KONULAR_DIR, topic, {**current, "yanlar": list(current.get("yanlar", [])) + side})
+    config = konular.get_room_config(KONULAR_DIR, topic, main_room)
+    if config is not None and ortam.get("sinir"):
+        konular.set_room_config(KONULAR_DIR, topic, main_room, {**config, "sinir": min(ortam["sinir"], MAX_CALL_CAP)})
+    with odada(room_ctx(topic, main_room)):
+        state = kadro_state()
+        if text:
+            konular.kadro_save(
+                konular.kadro_path(ctx().chat),
+                f"{konular.ANA_ODA_AMAC} İş: {text}"[: konular.KADRO_AMAC_MAX],
+                state["unvan"],
+                hazir=True,
+                tur=state["tur"],
+            )
+        engine = (config or {}).get("yonetici", {}).get("motor", "claude")
+        append_message(
+            engine if engine in DISPLAY_NAMES else "claude",
+            konular.ortam_rehber(ortam.get("nasil", ""), ortam["odalar"], ortam.get("sinir", 0)),
+            label=konular.MODERATOR_AD,
+            olay={"tur": "moderator"},
+        )
+    if activate:
+        konular.set_active(KONULAR_DIR, topic, main_room)
+    return {"kuruldu": len(made)}
+
+
+def ensure_dev_topic() -> str:
+    """Geliştirme odası her kurulumda hep durur: yoksa kurar. Etkin konuyu değiştirmez."""
+    found = konular.gelistirme_konusu(KONULAR_DIR)
+    if found:
+        return found
+    with file_lock:
+        topic, main_room = konular.create_topic(KONULAR_DIR, konular.GELISTIRME_AD, yapi=konular.YAPI_MODERATORLU)
+        konular.gelistirme_isaretle(KONULAR_DIR, topic)
+        setup_main_room(topic, main_room)
+        with odada(room_ctx(topic, main_room)):
+            state = kadro_state()
+            konular.kadro_save(konular.kadro_path(ctx().chat), konular.GELISTIRME_AMAC, state["unvan"], hazir=True, tur="")
+            append_message("claude", konular.GELISTIRME_KARSILAMA, label=konular.MODERATOR_AD, olay={"tur": "moderator"})
+        team = konular.gelistirme_ekibi()
+        room = setup_child_room(topic, main_room, "Öneri masası", "Kullanıcının uygulama fikrini netleştir ve gönderilebilir bir öneri yaz.", team)
+        edges = konular.harita_otomatik([{"ad": m["ad"], "son": m["son"]} for m in team], "sirayla")
+        konular.set_room_map(KONULAR_DIR, topic, room, {"elle": True, "baglar": edges, "konum": {}})
+        notes = konular.paths(KONULAR_DIR, topic, main_room)["notes"]
+        notes.write_text(konular.GELISTIRME_NOT + "\n", encoding="utf-8")
+    return topic
+
+
+# ---- Geliştirici: Geliştirme odasındaki öneriyi ayrı kopyada kodlar, test eder, izinle yayınlar -----------------
+# Varsayılan KAPALI. Kod, kullanıcı verisinden ayrı bir klonda (veri klasörü/gelistirici/depo) yazılır; testleri
+# model değil uygulama koşar; değişiklik konular.gelistirici_denetle ile denetlenir. Sorulacak bir şey varsa yayın
+# durur ("onay"). Yayın yalnız depoya yazma yetkisi olan GitHub hesabıyla çalışır: başkasının kurulumunda
+# (ör. arkadaş paketi) hazırlık yapılabilir ama yayınlanamaz.
+GELISTIRICI_UZAK_VARSAYILAN = f"https://github.com/{konular.GELISTIRICI_DEPO}.git"
+GELISTIRICI_UZAK = os.environ.get("AI_CHAT_GELISTIRICI_UZAK") or GELISTIRICI_UZAK_VARSAYILAN
+GELISTIRICI_ZAMAN = int(os.environ.get("AI_CHAT_GELISTIRICI_ZAMAN") or 1800)
+GELISTIRICI_VARSAYILAN = {"acik": False, "motor": "gpt", "yayin": "elle"}
+GELISTIRICI_KOMUTLAR: dict[str, list[str]] = {
+    # Codex: yalnız çalışma klasörüne yazar, internet yok. Claude: yalnız dosya ve python3 araçları, web yok.
+    "gpt": _command_from_env(
+        "gelistirici_gpt",
+        ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "workspace-write", "--color", "never", "-"],
+    ),
+    "claude": _command_from_env(
+        "gelistirici_claude",
+        [
+            "claude", "-p", "--no-session-persistence", "--permission-mode", "acceptEdits",
+            "--disallowedTools", "WebFetch", "WebSearch",
+            "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", "Bash(python3:*)", "Bash(git diff:*)", "Bash(git status:*)",
+        ],
+    ),
+}
+GEL = {"is": None, "lock": threading.RLock(), "iptal": threading.Event(), "surec": None, "calisiyor": False}
+
+
+def gelistirici_dir() -> Path:
+    return DATA_DIR / "gelistirici"
+
+
+def gelistirici_ayar() -> dict[str, Any]:
+    result = dict(GELISTIRICI_VARSAYILAN)
+    try:
+        raw = json.loads((DATA_DIR / "gelistirici.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return result
+    if isinstance(raw, dict):
+        if isinstance(raw.get("acik"), bool):
+            result["acik"] = raw["acik"]
+        if raw.get("motor") in konular.GELISTIRICI_MOTORLAR:
+            result["motor"] = raw["motor"]
+        if raw.get("yayin") in konular.GELISTIRICI_YAYIN:
+            result["yayin"] = raw["yayin"]
+    return result
+
+
+def gelistirici_ayar_yaz(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ValueError("Geçersiz istek.")
+    current = gelistirici_ayar()
+    if "acik" in raw:
+        if not isinstance(raw["acik"], bool):
+            raise ValueError("Açık/kapalı değeri geçersiz.")
+        current["acik"] = raw["acik"]
+    if "motor" in raw:
+        if raw["motor"] not in konular.GELISTIRICI_MOTORLAR:
+            raise ValueError("Geliştirici motoru geçersiz.")
+        current["motor"] = raw["motor"]
+    if "yayin" in raw:
+        if raw["yayin"] not in konular.GELISTIRICI_YAYIN:
+            raise ValueError("Yayın kipi geçersiz.")
+        current["yayin"] = raw["yayin"]
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = DATA_DIR / "gelistirici.json.tmp"
+    tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(DATA_DIR / "gelistirici.json")
+    return current
+
+
+def gelistirici_is_oku() -> dict[str, Any] | None:
+    with GEL["lock"]:
+        if GEL["is"] is not None:
+            return json.loads(json.dumps(GEL["is"]))
+    try:
+        data = json.loads((gelistirici_dir() / "is.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and data.get("durum") in ("hazirlaniyor", "kod", "test", "denetim"):
+        data["durum"] = "hata"  # uygulama işin ortasında kapanmış
+        data["hata"] = "Uygulama kapandığı için iş yarıda kaldı. Yeniden başlat."
+    return data if isinstance(data, dict) else None
+
+
+def _gel_kaydet(job: dict[str, Any]) -> None:
+    with GEL["lock"]:
+        GEL["is"] = job
+        try:
+            folder = gelistirici_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            tmp = folder / "is.json.tmp"
+            tmp.write_text(json.dumps(job, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            tmp.replace(folder / "is.json")
+        except OSError:
+            pass
+
+
+def _gel_adim(job: dict[str, Any], durum: str, satir: str = "") -> None:
+    with GEL["lock"]:
+        job["durum"] = durum
+        if satir:
+            job["adimlar"].append({"z": time.strftime("%H:%M:%S"), "t": satir[:300]})
+            job["adimlar"] = job["adimlar"][-40:]
+        _gel_kaydet(job)
+
+
+def _komut(args: list[str], cwd: Path | str | None = None, timeout: int = 120, env: dict[str, str] | None = None) -> tuple[int, str]:
+    """Komutu çalıştırır; (çıkış kodu, birleşik çıktı). Bulunamazsa 127, zaman aşımında 124."""
+    extend_path()
+    try:
+        done = subprocess.run(
+            args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, env=env, stdin=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        return 127, f"{args[0]} bulunamadı"
+    except subprocess.TimeoutExpired:
+        return 124, f"{args[0]} {timeout} saniyede bitmedi"
+    except OSError as exc:
+        return 126, str(exc)
+    return done.returncode, (done.stdout or "") + (done.stderr or "")
+
+
+def _git(depo: Path, *args: str, timeout: int = 120) -> tuple[int, str]:
+    # Kodlayıcı kopyada yazabildiği için git kancaları (hooks) çalıştırılmaz.
+    return _komut(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=depo, timeout=timeout)
+
+
+GH_BAGLA_BETIGI = r"""#!/bin/bash
+# 85 Dialab: GitHub aracını (gh) kurar ve GitHub'a girişi yapar. Yönetici şifresi gerekmez.
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+echo "85 Dialab: GitHub aracı (gh) kurulumu ve girişi"
+echo
+if ! command -v gh >/dev/null 2>&1; then
+  echo "gh kurulu değil; resmi sürüm indiriliyor."
+  case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+  work="$(mktemp -d)"
+  api="$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest)" || { echo "GitHub'a ulaşılamadı."; exit 1; }
+  url="$(printf '%s' "$api" | grep -o 'https://[^"]*/gh_[0-9.]*_macOS_'"$arch"'\.zip' | head -1)"
+  sums="$(printf '%s' "$api" | grep -o 'https://[^"]*/gh_[0-9.]*_checksums\.txt' | head -1)"
+  if [ -z "$url" ] || [ -z "$sums" ]; then
+    echo "İndirme adresi bulunamadı. cli.github.com adresinden elle kurabilirsin."
+    exit 1
+  fi
+  name="$(basename "$url")"
+  curl -fsSL "$url" -o "$work/$name" && curl -fsSL "$sums" -o "$work/sums.txt" || { echo "İndirilemedi."; exit 1; }
+  (cd "$work" && grep " $name\$" sums.txt | shasum -a 256 -c -) || { echo "Dosya doğrulanamadı; kurulum durduruldu."; exit 1; }
+  unzip -q "$work/$name" -d "$work/x" || { echo "Dosya açılamadı."; exit 1; }
+  mkdir -p "$HOME/.local/bin"
+  cp "$work"/x/*/bin/gh "$HOME/.local/bin/gh" && chmod +x "$HOME/.local/bin/gh" || { echo "Kurulamadı."; exit 1; }
+  echo "gh kuruldu."
+fi
+echo
+if gh auth status >/dev/null 2>&1; then
+  echo "GitHub girişi zaten var."
+else
+  echo "Şimdi GitHub girişi: ekranda çıkan kodu tarayıcıda gireceksin."
+  gh auth login --hostname github.com --git-protocol https --web || { echo "Giriş tamamlanmadı."; exit 1; }
+fi
+gh auth setup-git
+echo
+gh auth status
+echo
+echo "Bitti. 85 Dialab'a dönüp Geliştirici panelinde Kontrol et'e bas."
+read -r -p "Kapatmak için Enter'a bas. " _
+"""
+
+
+def gelistirici_gh_bagla() -> dict[str, Any]:
+    """Mac'te Terminal'i gh kurulum ve giriş betiğiyle açar; açamazsa elle yapıştırılacak komutu söyler."""
+    manual = {
+        "acildi": False,
+        "komut": "https://cli.github.com adresinden gh'yi kur, sonra Terminal'de: gh auth login && gh auth setup-git",
+        "mesaj": "Terminal açılamadı. gh'yi cli.github.com adresinden kurup Terminal'de 'gh auth login' çalıştır.",
+    }
+    if sys.platform != "darwin" or shutil.which("open") is None:
+        return manual
+    try:
+        folder = Path(tempfile.mkdtemp(prefix="yazi-odasi-baglan-"))
+        script = folder / "GitHub_bagla.command"
+        script.write_text(GH_BAGLA_BETIGI, encoding="utf-8")
+        script.chmod(0o700)
+        subprocess.run(
+            ["open", "-a", "Terminal", str(script)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=15, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return manual
+    return {"acildi": True}
+
+
+def gelistirici_kontrol() -> list[dict[str, str]]:
+    """Ücretsiz kontrol: git, kodlayıcı araç, gh girişi ve depoya yazma yetkisi."""
+    checks: list[dict[str, str]] = []
+    ayar = gelistirici_ayar()
+
+    def add(kod: str, durum: str, baslik: str, aciklama: str, eylem: str = "") -> None:
+        checks.append({"kod": kod, "durum": durum, "baslik": baslik, "aciklama": aciklama, "eylem": eylem})
+
+    extend_path()
+    add("git", "iyi" if shutil.which("git") else "sorun", "git",
+        "Kurulu." if shutil.which("git") else "git bulunamadı. Terminal'de 'xcode-select --install' ile kur.")
+    tool = GELISTIRICI_KOMUTLAR[ayar["motor"]][0]
+    if shutil.which(tool):
+        add("arac", "iyi", f"{DISPLAY_NAMES[ayar['motor']]} aracı", f"'{tool}' kurulu.")
+    else:
+        add("arac", "sorun", f"{DISPLAY_NAMES[ayar['motor']]} aracı", f"'{tool}' bulunamadı. Ayarlar › Yapay zekâ bağlantıları'ndan bağla.")
+    if shutil.which("gh"):
+        code, out = _komut(["gh", "auth", "status"], timeout=30)
+        add("gh", "iyi" if code == 0 else "uyari", "GitHub girişi (gh)",
+            "Girişli." if code == 0 else "Giriş yok. Hazırlık yine çalışır; yayın için GitHub'a girmen gerekir.",
+            "" if code == 0 else "ghbagla")
+        if code == 0:
+            code, out = _komut(["gh", "api", f"repos/{konular.GELISTIRICI_DEPO}", "--jq", ".permissions.push"], timeout=30)
+            ok = code == 0 and out.strip() == "true"
+            add("yetki", "iyi" if ok else "uyari", "Depoya yazma yetkisi",
+                "Var: yayınlayabilirsin." if ok else "Yok: hazırlayabilirsin ama yayınlayamazsın (yalnız depo sahibi yayınlar).")
+    else:
+        add("gh", "uyari", "GitHub aracı (gh)", "Kurulu değil. Hazırlık çalışır; yayın için kurulup GitHub'a girilmesi gerekir.", "ghbagla")
+    return checks
+
+
+def gelistirici_durum() -> dict[str, Any]:
+    return {"ayar": gelistirici_ayar(), "is": gelistirici_is_oku(), "calisiyor": bool(GEL["calisiyor"])}
+
+
+def gelistirici_baslat(oneri: Any, seviye: Any = "") -> dict[str, Any]:
+    ayar = gelistirici_ayar()
+    if not ayar["acik"]:
+        raise ValueError("Geliştirici kapalı. Önce Geliştirici panelinden aç.")
+    text = oneri.strip() if isinstance(oneri, str) else ""
+    if len(text) < 20:
+        raise ValueError("Öneri çok kısa.")
+    if seviye not in konular.SEVIYE_IDS:
+        raise ValueError("Model seviyesi geçersiz.")
+    with GEL["lock"]:
+        if GEL["calisiyor"]:
+            raise ValueError("Geliştirici şu an başka bir işte.")
+        level = seviye or konular.gelistirici_boyut(text)
+        first = next((line.strip(" #*") for line in text.splitlines() if line.strip()), "Öneri")
+        title = re.sub(r"^(ÖNERİ|ONERI)\s*:\s*", "", first, flags=re.IGNORECASE)[:100]
+        job = {
+            "id": uuid.uuid4().hex[:8], "baslik": title, "oneri": text[: konular.GELISTIRICI_ONERI_MAX],
+            "motor": ayar["motor"], "seviye": level, "yayin": ayar["yayin"], "durum": "hazirlaniyor",
+            "adimlar": [], "dal": "", "surum": "", "degisen": [], "sebepler": [], "ozet": "", "cagri": "",
+            "veri": "", "pr": "", "hata": "", "deneme": 0,
+        }
+        GEL["calisiyor"] = True
+        GEL["iptal"].clear()
+        _gel_kaydet(job)
+    threading.Thread(target=_gel_is, args=(job,), daemon=True).start()
+    return job
+
+
+def _gel_kodla(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tuple[bool, str]:
+    """Kodlayıcıyı klonda çalıştırır. (tamam mı, son yanıt ya da hata)."""
+    motor = job["motor"]
+    command = list(GELISTIRICI_KOMUTLAR[motor])
+    name = konular.model_adi(load_config().get("modeller"), motor, job["seviye"])
+    if name and konular.MODEL_AD_RE.match(name) and MODEL_FLAGS.get(motor, True):
+        flag = ["--model", name]
+        command = command[:-1] + flag + ["-"] if command and command[-1] == "-" else command + flag
+    if shutil.which(command[0]) is None:
+        return False, f"'{command[0]}' bulunamadı. Ayarlar › Yapay zekâ bağlantıları'ndan bağla."
+    prompt = konular.gelistirici_istem(job["oneri"], onceki_hata)
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    extend_path()
+    try:
+        process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            encoding="utf-8", errors="replace", cwd=depo, start_new_session=True,
+        )
+    except OSError as exc:
+        return False, f"{command[0]} başlatılamadı: {exc}"
+    GEL["surec"] = process
+    try:
+        stdout, stderr = process.communicate(prompt, timeout=GELISTIRICI_ZAMAN)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
+        process.communicate()
+        return False, f"Kodlayıcı {GELISTIRICI_ZAMAN // 60} dakikada bitiremedi."
+    finally:
+        GEL["surec"] = None
+    record_usage("Geliştirici", motor, ModelResult(ok=True, text=stdout or "", model=name), prompt)
+    if GEL["iptal"].is_set():
+        return False, "Durduruldu."
+    if process.returncode != 0:
+        detail = (stderr or stdout or "").strip()[-600:]
+        return False, f"Kodlayıcı hata kodu {process.returncode} ile kapandı: {detail}" + baglanti_ipucu(motor, detail)
+    return True, stdout or ""
+
+
+def _gel_testler(depo: Path) -> tuple[bool, str]:
+    """Testleri uygulama koşar (model değil). Kullanıcının ev klasörüne ve verisine bakamasın diye geçici HOME."""
+    home = tempfile.mkdtemp(prefix="gelistirici-home-")
+    try:
+        env = {**os.environ, "HOME": home, "AI_CHAT_DATA_DIR": home, "PYTHONDONTWRITEBYTECODE": "1"}
+        code, out = _komut([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=depo, timeout=900, env=env)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    return code == 0, out[-1800:]
+
+
+def _gel_is(job: dict[str, Any]) -> None:
+    try:
+        _gel_is_yap(job)
+    except Exception as exc:  # beklenmedik hata işi durdurur, uygulamayı değil
+        hata_kaydet("geliştirici", f"{type(exc).__name__}: {exc}")
+        job["hata"] = f"Beklenmedik hata: {exc}"
+        _gel_adim(job, "hata", job["hata"])
+    finally:
+        with GEL["lock"]:
+            GEL["calisiyor"] = False
+
+
+def _gel_is_yap(job: dict[str, Any]) -> None:
+    folder = gelistirici_dir()
+    depo = folder / "depo"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def stop(durum: str, mesaj: str, detay: str = "") -> None:
+        job["hata"] = (mesaj + ("\n" + detay if detay else "")) if durum == "hata" else ""
+        _gel_adim(job, durum, mesaj)
+
+    _gel_adim(job, "hazirlaniyor", "Depo hazırlanıyor (ayrı kopya).")
+    if not (depo / ".git").is_dir():
+        shutil.rmtree(depo, ignore_errors=True)
+        code, out = _komut(["git", "clone", "--quiet", GELISTIRICI_UZAK, str(depo)], timeout=300)
+        if code != 0:
+            return stop("hata", f"Depo indirilemedi: {out.strip()[-300:]}")
+    code, out = _git(depo, "fetch", "--quiet", "origin", "main", timeout=300)
+    if code != 0:
+        return stop("hata", f"Depo güncellenemedi: {out.strip()[-300:]}")
+    job["dal"] = f"gelistirici/{time.strftime('%Y%m%d-%H%M%S')}-{job['id']}"
+    code, out = _git(depo, "checkout", "--quiet", "-f", "-B", job["dal"], "origin/main")
+    if code != 0:
+        return stop("hata", f"Dal açılamadı: {out.strip()[-300:]}")
+    _git(depo, "clean", "-fdq")
+    job["onceki_surum"] = (depo / "VERSION").read_text(encoding="utf-8").strip() if (depo / "VERSION").is_file() else ""
+    if GEL["iptal"].is_set():
+        return stop("iptal", "Durduruldu.")
+
+    hata = ""
+    ozet: dict[str, str] = {}
+    for deneme in (1, 2):
+        job["deneme"] = deneme
+        _gel_adim(job, "kod", f"{DISPLAY_NAMES[job['motor']]} kodu yazıyor ({konular.SEVIYE_AD.get(job['seviye'], 'Otomatik').lower()} seviye, {deneme}. deneme).")
+        ok, answer = _gel_kodla(job, depo, hata)
+        if GEL["iptal"].is_set():
+            return stop("iptal", "Durduruldu.")
+        if not ok:
+            return stop("hata", answer)
+        ozet = konular.gelistirici_ozet_oku(answer)
+        _gel_adim(job, "test", "Testleri uygulama koşuyor.")
+        passed, out = _gel_testler(depo)
+        if passed:
+            break
+        hata = out
+        _gel_adim(job, "test", "Testler geçmedi." + (" Bir kez daha deniyorum." if deneme == 1 else ""))
+    else:
+        return stop("hata", "Testler iki denemede de geçmedi; hiçbir şey yayınlanmaz.", hata[-600:])
+
+    _gel_adim(job, "denetim", "Değişiklik denetleniyor.")
+    _git(depo, "add", "-A")
+    code, names = _git(depo, "diff", "--cached", "--name-status", "-M", "origin/main")
+    changed = []
+    for line in names.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2:
+            changed.append((parts[0], parts[-1]))
+    if not changed:
+        return stop("hata", "Kodlayıcı hiçbir şey değiştirmedi.")
+    _, diff = _git(depo, "diff", "--cached", "-U0", "origin/main")
+    new_version = (depo / "VERSION").read_text(encoding="utf-8").strip() if (depo / "VERSION").is_file() else ""
+    reasons = konular.gelistirici_denetle(changed, diff, job.get("onceki_surum", ""), new_version, ozet)
+    job.update(surum=new_version, degisen=[f"{s[:1]} {p}" for s, p in changed][:60], sebepler=reasons,
+               ozet=ozet.get("ozet", ""), cagri=ozet.get("cagri", ""), veri=ozet.get("veri", ""))
+    if reasons:
+        return _gel_adim(job, "onay", "Sorulacak şeyler var; yayın durdu.")
+    _gel_adim(job, "hazir", f"Hazır: sürüm {new_version}, testler geçti, denetim temiz.")
+    if job["yayin"] == "otomatik":
+        try:
+            gelistirici_yayinla(False)
+        except ValueError as exc:
+            job["hata"] = str(exc)
+            _gel_adim(job, "hazir", f"Otomatik yayın olmadı: {exc}")
+
+
+def gelistirici_yayinla(zorla: bool = False) -> dict[str, Any]:
+    """Hazır (ya da kullanıcı 'yine de' derse onay bekleyen) işi dala işler, PR açar ve birleştirir."""
+    with GEL["lock"]:
+        job = GEL["is"] or gelistirici_is_oku()
+        if not job:
+            raise ValueError("Yayınlanacak iş yok.")
+        if job["durum"] == "onay" and not zorla:
+            raise ValueError("Bu işte kullanıcıya sorulacak şeyler var; 'Yine de yayınla' ile onaylayabilirsin.")
+        if job["durum"] not in ("hazir", "onay"):
+            raise ValueError("İş yayına hazır değil.")
+        GEL["is"] = job
+    depo = gelistirici_dir() / "depo"
+    uzak = GELISTIRICI_UZAK != GELISTIRICI_UZAK_VARSAYILAN  # deneme ortamı: gerçek GitHub'a gidilmez
+    if not uzak:
+        if shutil.which("gh") is None:
+            raise ValueError("Yayın için GitHub aracı (gh) gerekli: panelde Kontrol et'e basıp GitHub'ı bağla.")
+        code, out = _komut(["gh", "api", f"repos/{konular.GELISTIRICI_DEPO}", "--jq", ".permissions.push"], timeout=30)
+        if code != 0 or out.strip() != "true":
+            raise ValueError("Bu GitHub hesabının depoya yazma yetkisi yok; yalnız depo sahibi yayınlayabilir.")
+    title = f"Sürüm {job['surum']}: {job['ozet'] or job['baslik']}"[:150]
+    message = f"{title}\n\nGeliştirici ({DISPLAY_NAMES[job['motor']]}) hazırladı; testleri uygulama koştu.\nÖneri: {job['baslik']}\n"
+    ident = ["-c", "user.name=85 Dialab Geliştirici", "-c", "user.email=gelistirici@users.noreply.github.com"]
+    if _git(depo, "diff", "--cached", "--quiet")[0] == 1:  # kaydedilmemiş değişiklik var (ilk deneme)
+        code, out = _git(depo, *ident, "commit", "--quiet", "-m", message)
+        if code != 0:
+            raise ValueError(f"Kaydedilemedi: {out.strip()[-300:]}")
+    code, out = _git(depo, "push", "--quiet", "-u", "origin", job["dal"], timeout=300)
+    if code != 0:
+        raise ValueError(f"Dal gönderilemedi: {out.strip()[-300:]}")
+    if uzak:  # deneme ortamı: yalnız dal gönderilir
+        _gel_adim(job, "yayinlandi", "Dal gönderildi (deneme uzağı).")
+        return job
+    body = (
+        f"Geliştirme odasındaki öneriden Geliştirici ({DISPLAY_NAMES[job['motor']]}) ile hazırlandı.\n\n"
+        f"- Özet: {job['ozet']}\n- Çağrı: {job['cagri']}\n- Veri: {job['veri']}\n- Testleri uygulama koştu, denetim "
+        f"{'temiz' if not job['sebepler'] else 'sorular çıkardı, kullanıcı onayladı: ' + '; '.join(job['sebepler'])}.\n"
+    )
+    code, out = _komut(
+        ["gh", "api", f"repos/{konular.GELISTIRICI_DEPO}/pulls", "-f", f"title={title}", "-f", f"head={job['dal']}",
+         "-f", "base=main", "-f", f"body={body}", "--jq", ".number"], timeout=60)
+    if code != 0 or not out.strip().isdigit():
+        raise ValueError(f"PR açılamadı: {out.strip()[-300:]}")
+    number = out.strip()
+    job["pr"] = f"https://github.com/{konular.GELISTIRICI_DEPO}/pull/{number}"
+    merged = ""
+    for _ in range(4):  # GitHub birleştirilebilirliği biraz sonra hesaplar
+        code, merged = _komut(
+            ["gh", "api", "-X", "PUT", f"repos/{konular.GELISTIRICI_DEPO}/pulls/{number}/merge", "-f", "merge_method=squash",
+             "-f", f"commit_title={title} (#{number})"], timeout=60)
+        if code == 0:
+            break
+        time.sleep(6)
+    else:
+        job["hata"] = f"PR açıldı ama birleştirilemedi: {merged.strip()[-200:]}"
+        _gel_adim(job, "onay", f"PR #{number} açık; birleştirilemedi, GitHub'da bak.")
+        return job
+    _gel_adim(job, "yayinlandi", f"Yayınlandı: PR #{number} birleşti, sürüm {job['surum']}.")
+    return job
+
+
+def gelistirici_iptal() -> None:
+    GEL["iptal"].set()
+    process = GEL.get("surec")
+    if process is not None:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            process.terminate()
+
+
+def gelistirici_vazgec() -> None:
+    """Bitmiş ya da bekleyen işi kapatır; kopya bir sonraki işte temizlenir."""
+    with GEL["lock"]:
+        if GEL["calisiyor"]:
+            raise ValueError("İş sürüyor; önce durdur.")
+        GEL["is"] = None
+        try:
+            (gelistirici_dir() / "is.json").unlink()
+        except OSError:
+            pass
+
+
+def project_payload() -> dict[str, Any] | None:
+    """Moderatörlü konunun ekranı: ana oda, oda ağacı, her odanın ekibi ve bu işteki durumu."""
+    entry = topic_entry(ACTIVE["konu"])
+    if not entry or not entry.get("yapi"):
+        return None
+    status = run_state.snapshot()
+    working = status.get("odalar") or {} if status.get("running") else {}
+    try:
+        events = konular.akis_oku(konular.akis_path(konular.topic_dir(KONULAR_DIR, entry["id"])), 600)
+    except konular.TopicError:
+        events = []
+    rooms = []
+    for room in entry["rooms"]:
+        try:
+            config = room_config_for(room_ctx(entry["id"], room["id"]))
+            with odada(room_ctx(entry["id"], room["id"])):
+                state = kadro_state()
+        except (RuntimeError, konular.TopicError):
+            continue
+        people = [p for p in participants(config) if p["acik"]]
+        last = next((e for e in reversed(events) if e.get("oda") == room["id"]), None)
+        report = next(
+            (e.get("metin", "") for e in reversed(events) if e.get("tur") == "rapor" and e.get("hedef") == room["id"]),
+            "",
+        )
+        rooms.append(
+            {
+                "id": room["id"],
+                "ad": room["name"],
+                "ust": room.get("ust"),
+                "amac": state["amac"] if state["hazir"] else "",
+                "moderator": {"motor": config["yonetici"]["motor"], "seviye": config["yonetici"]["seviye"]},
+                "ekip": [{"ad": p["ad"], "motor": p["motor"], "son": p["hakem"], "gerekince": bool(p["tetik"])} for p in people],
+                "durum": working.get(room["id"], ""),
+                "son": max(last["z"] if last else 0, room.get("son") or 0),
+                "son_metin": f"{last.get('kim', '')}: {last.get('metin', '')}"[:200] if last else "",
+                "cozuldu": room.get("cozuldu") or 0,
+                "rapor": report[:600],
+            }
+        )
+    return {
+        "ana_oda": entry["ana_oda"],
+        "odalar": rooms,
+        "calisan": status.get("yer") if status.get("running") else None,
+        "sinir": room_config_for(room_ctx(entry["id"], entry["ana_oda"])).get("sinir", 0),
+    }
+
+
+def feed_payload(job: str = "") -> dict[str, Any]:
+    """Genel akış: konunun son olayları (canlı) ve toplantı listesi (geri oynatma için)."""
+    topic = ACTIVE["konu"]
+    if not topic:
+        return {"olaylar": [], "toplantilar": [], "odalar": {}}
+    try:
+        path = konular.akis_path(konular.topic_dir(KONULAR_DIR, topic))
+    except konular.TopicError:
+        return {"olaylar": [], "toplantilar": [], "odalar": {}}
+    events = konular.akis_oku(path, 2000 if job else 120, job)
+    entry = topic_entry(topic) or {"rooms": []}
+    return {
+        "olaylar": events,
+        "toplantilar": konular.akis_toplantilar(konular.akis_oku(path, konular.AKIS_MAX_SATIR))[-40:] if not job else [],
+        "odalar": {r["id"]: r["name"] for r in entry["rooms"]},
+    }
+
+
+def map_target(body: Any) -> tuple[str, str]:
+    topic = ACTIVE["konu"]
+    room = body.get("oda") if isinstance(body, dict) else None
+    if not topic or not isinstance(room, str):
+        raise ValueError("Oda seçilmedi.")
+    konular.room_dir(KONULAR_DIR, topic, room)
+    return topic, room
+
+
+def room_people_change(config: dict[str, Any], yeni: Any, cikar: Any) -> dict[str, Any]:
+    """Harita önerisi uygulanırken odaya yeni kişiler eklenir, çıkarılanlar kapatılır (silinmez)."""
+    if not isinstance(yeni, list) or not isinstance(cikar, list) or len(yeni) > konular.HARITA_YENI_MAX:
+        raise ValueError("Önerideki kişi değişikliği geçersiz.")
+    new = konular.kadro_uyeler_dogrula([{**m, "ana": False} if isinstance(m, dict) else m for m in yeni])
+    out = {name for name in cikar if isinstance(name, str)}
+    taken = {konular._ad_anahtar(p["ad"]) for p in participants(config)}
+    for member in new:
+        if konular._ad_anahtar(member["ad"]) in taken:
+            raise ValueError(f"'{member['ad']}' adı odada zaten var.")
+    changed = json.loads(json.dumps(config))
+    for model in MODEL_ORDER:
+        if DISPLAY_NAMES[model] in out:
+            changed["katilim"][model] = False
+    changed["ekstra"] = [{**e, "acik": False} if e["ad"] in out else e for e in changed["ekstra"]]
+    changed["ekstra"] += [
+        {k: m[k] for k in ("ad", "motor", "rol", "acik", "son", "tetik", "seviye")} for m in new
+    ]
+    return validate_config(changed)
+
+
+def save_room_map(body: dict[str, Any]) -> None:
+    topic, room = map_target(body)
+    config = room_config_for(room_ctx(topic, room))
+    if body.get("yeni") or body.get("cikar"):
+        config = room_people_change(config, body.get("yeni") or [], body.get("cikar") or [])
+        names = [p["ad"] for p in participants(config) if p["acik"]]
+        konular.harita_dogrula(body.get("baglar"), names)  # kişiler değişmeden önce oklar doğrulansın
+        konular.set_room_config(KONULAR_DIR, topic, room, config)
+    names = [p["ad"] for p in participants(config) if p["acik"]]
+    edges = konular.harita_dogrula(body.get("baglar"), names)
+    konular.set_room_map(
+        KONULAR_DIR, topic, room, {"elle": True, "baglar": edges, "konum": konular.konum_dogrula(body.get("konum"))}
+    )
+
+
+def save_project_map(body: dict[str, Any]) -> None:
+    topic = ACTIVE["konu"]
+    entry = topic_entry(topic)
+    if not entry or not entry.get("yapi"):
+        raise ValueError("Bu konu moderatörlü değil.")
+    ids = [r["id"] for r in entry["rooms"]]
+    current = konular.get_topic_map(KONULAR_DIR, topic)
+    data = dict(current)
+    if "yanlar" in body:
+        data["yanlar"] = konular.proje_yanlari_dogrula(body.get("yanlar"), ids)
+    if "konum" in body:
+        data["konum"] = konular.konum_dogrula(body.get("konum"))
+    konular.set_topic_map(KONULAR_DIR, topic, data)
+
+
+def room_map_info(topic: str, room: str) -> dict[str, Any]:
+    """Bir odanın haritası: kişiler, oklar (elle ya da çalışma şeklinden), yerler, çağrı sayısı."""
+    rc = room_ctx(topic, room)
+    config = room_config_for(rc)
+    with odada(rc):
+        people = [p for p in participants(config) if p["acik"]]
+        raw = konular.get_room_map(KONULAR_DIR, topic, room)
+        edges = konular.harita_yukle(raw, [p["ad"] for p in people])
+        mode = config.get("calisma", "otomatik")
+        shown_mode = konular.yol_calisma(yol_state(), room) if mode == "otomatik" else mode
+    auto = edges is None
+    if auto:
+        edges = konular.harita_otomatik([{"ad": p["ad"], "son": p["hakem"]} for p in people], shown_mode)
+    plan = konular.harita_plan(edges, [p["ad"] for p in people], {p["ad"] for p in people if not p["tetik"]}, "")
+    return {
+        "oda": room,
+        "kisiler": [
+            {
+                "ad": p["ad"],
+                "motor": p["motor"],
+                "son": p["hakem"],
+                "tetik": p["tetik_metin"],
+                "rol": p["rol"][:300],
+                "seviye": p["seviye"],
+            }
+            for p in people
+        ],
+        "baglar": edges,
+        "otomatik": auto,
+        "calisma": mode,
+        "calisma_ad": konular.calisma_ad(shown_mode) or "Sırayla konuşma",
+        "konum": raw.get("konum", {}) if isinstance(raw, dict) else {},
+        "moderator": config["yonetici"],
+        "cagri": len(plan["sira"]),
+        "ulasilan": plan["ulasilan"],
+    }
+
+
+def map_payload(room: str | None = None) -> dict[str, Any]:
+    """Haritanın ekranı: proje (odalar ve oklar) ve istenen (ya da seçili) odanın iç haritası."""
+    topic = ACTIVE["konu"]
+    entry = topic_entry(topic)
+    if not entry:
+        return {"proje": None, "oda": None}
+    room = room if isinstance(room, str) and any(r["id"] == room for r in entry["rooms"]) else ACTIVE["oda"]
+    project = None
+    if entry.get("yapi"):
+        raw = konular.get_topic_map(KONULAR_DIR, topic)
+        ids = [r["id"] for r in entry["rooms"]]
+        try:
+            side = konular.proje_yanlari_dogrula(raw.get("yanlar", []), ids)
+        except ValueError:
+            side = []
+        project = {
+            "ana_oda": entry["ana_oda"],
+            "odalar": [{"id": r["id"], "ad": r["name"], "ust": r.get("ust")} for r in entry["rooms"]],
+            "yanlar": side,
+            "konum": raw.get("konum", {}),
+        }
+    try:
+        inner = room_map_info(topic, room) if room else None
+    except (RuntimeError, konular.TopicError):
+        inner = None
+    return {"proje": project, "oda": inner, "secili": room, "kutuphane": konular.rol_kutuphanesi()}
+
+
+def efficiency_payload() -> dict[str, Any]:
+    """Verimlilik: son toplantılarda her kişinin katkısı (model çağırmadan, sözcük izinden)."""
+    topic = ACTIVE["konu"]
+    if not topic:
+        return {"toplantilar": []}
+    try:
+        path = konular.akis_path(konular.topic_dir(KONULAR_DIR, topic))
+    except konular.TopicError:
+        return {"toplantilar": []}
+    events = konular.akis_oku(path, konular.AKIS_MAX_SATIR)
+    entry = topic_entry(topic) or {"rooms": []}
+    names = {r["id"]: r["name"] for r in entry["rooms"]}
+    meetings = []
+    for meeting_info in konular.akis_toplantilar(events)[-12:]:
+        mine = [e for e in events if e.get("is") == meeting_info["is"]]
+        rooms = []
+        for room in meeting_info["odalar"]:
+            talk = [e for e in mine if e.get("oda") == room and e.get("tur") == "mesaj"]
+            if not talk:
+                continue
+            closing = next((e for e in reversed(mine) if e.get("oda") == room and e.get("tur") == "karar"), None)
+            try:
+                clean = konular.temiz_load(konular.temiz_path(konular.paths(KONULAR_DIR, topic, room)["chat"]))
+            except konular.TopicError:
+                clean = ""
+            final = talk[-1]["metin"]
+            rows = konular.katki_olc([{"kim": e["kim"], "metin": e["metin"]} for e in talk], final, clean)
+            found = konular.karar_coz(final)
+            for row, event in zip(rows, talk):
+                row["sure"] = event.get("sure", 0)
+                row["motor"] = event.get("motor", "")
+                row["katti"] = found["katkilar"].get(row["kim"], "")
+            moderator_calls = sum(1 for e in mine if e.get("oda") == room and e.get("tur") == "moderator")
+            calls = len(talk) + moderator_calls
+            decisions = len(found["kararlar"])
+            rooms.append(
+                {
+                    "oda": room,
+                    "ad": names.get(room, room),
+                    "cagri": calls,
+                    "karar": decisions,
+                    "soru": len(found["sorular"]),
+                    "karar_basina": round(calls / decisions, 1) if decisions else None,
+                    "kisiler": rows,
+                    "kapanis": bool(closing) or found["var"],
+                }
+            )
+        if rooms:
+            meetings.append({**meeting_info, "odalar_veri": rooms})
+    return {"toplantilar": meetings}
+
+
+# ---- Güncelleme (guncelle.py) ----
+APP_VERSION = guncelle.local_version(ROOT)
+UPDATE_LOCK = threading.Lock()
+UPDATE_STATE: dict[str, Any] = {"son": None, "hata": None}
+RESTART = threading.Event()
+SERVER: ThreadingHTTPServer | None = None  # main() atar
+
+
+def update_payload() -> dict[str, Any]:
+    with UPDATE_LOCK:
+        payload = {"surum": APP_VERSION, "son": UPDATE_STATE["son"], "hata": UPDATE_STATE["hata"]}
+    payload["oto"] = {
+        "acik": auto_update_enabled(),
+        "kuruldu": OTO_DURUM["kuruldu"],
+        "hata": OTO_DURUM["hata"],
+    }
+    return payload
+
+
+def waiting_version() -> str:
+    """Bulunmuş ama henüz kurulmamış yeni sürüm ("" = yok). Açık sayfa bunu görünce Güncelle çubuğunu gösterir."""
+    with UPDATE_LOCK:
+        found = UPDATE_STATE["son"]
+    return str(found.get("uzak", "")) if found and found.get("var") else ""
+
+
+def run_update_check() -> dict[str, Any]:
+    """Yeni sürüm var mı diye bakar; sonucu saklar. Hiçbir dosyayı değiştirmez."""
+    try:
+        result, error = guncelle.check(ROOT), None
+    except guncelle.UpdateError as exc:
+        result, error = None, str(exc)
+    with UPDATE_LOCK:
+        UPDATE_STATE.update(son=result, hata=error)
+    return update_payload()
+
+
+def request_shutdown() -> None:
+    """Yanıt gittikten sonra sunucuyu kapatır (yeniden başlatmaz). Çalışan model akışı da durur."""
+    if SERVER is not None:
+        threading.Thread(target=SERVER.shutdown, daemon=True).start()
+
+
+def request_restart() -> None:
+    """Yanıt gittikten sonra sunucuyu kapatıp main()'in kendini yeniden başlatmasını sağlar."""
+    RESTART.set()
+    if SERVER is not None:
+        threading.Thread(target=SERVER.shutdown, daemon=True).start()
+
+
+# ---- Hata bildir ve teknik eleman (yerel teşhis; model çağırmaz, ücretsiz) ----
+RAPOR_TURLERI = {"hata": "Hata", "oneri": "Öneri"}
+RAPOR_METIN_SINIRI = 4000
+TAKILMA_PAYI = 60  # saniye: en uzun model çağrısından bu kadar sonra hâlâ ilerlemiyorsa takılmıştır
+TESHIS_ONBELLEK: dict[str, Any] = {"zaman": 0.0, "sonuc": None}
+
+
+def _madde(kod: str, durum: str, baslik: str, aciklama: str, duzelt: str = "") -> dict[str, str]:
+    """Teşhis satırı. durum: iyi | uyari | sorun. duzelt: tek tıkla düzeltme düğmesinin adı."""
+    return {"kod": kod, "durum": durum, "baslik": baslik, "aciklama": aciklama, "duzelt": duzelt}
+
+
+def arac_surumu(executable: str) -> str:
+    """`<araç> --version` çıktısının ilk satırı; araç açılmazsa ''. Model çağırmaz."""
+    try:
+        result = subprocess.run(
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    lines = (result.stdout or result.stderr or "").strip().splitlines()
+    return lines[0].strip()[:60] if result.returncode == 0 and lines else ""
+
+
+def gereken_araclar(config: dict[str, Any]) -> list[str]:
+    """Ayarlara göre çalışması gereken araçlar (açık modeller, açık ek katılımcılar, yönetici)."""
+    needed = {m for m in MODEL_ORDER if config["katilim"].get(m)}
+    needed |= {e["motor"] for e in config.get("ekstra", []) if e.get("acik", True)}
+    if config.get("yonetici", {}).get("acik"):
+        needed.add(config["yonetici"].get("motor", "claude"))
+    return [m for m in MODEL_ORDER if m in needed]
+
+
+def teshis() -> list[dict[str, str]]:
+    """Teknik elemanın ücretsiz kontrolleri: ayarlar, araçlar, takılan toplantı, sürüm, veri klasörü."""
+    items: list[dict[str, str]] = []
+    try:
+        config = load_config()
+        items.append(_madde("ayarlar", "iyi", "Ayarlar", "Ayar dosyası sağlam."))
+    except RuntimeError as exc:
+        config = validate_config(DEFAULT_CONFIG)
+        items.append(_madde(
+            "ayarlar", "sorun", "Ayarlar bozuk",
+            f"{temiz_hata(exc)}. Varsayılana döndürülebilir; eski dosya silinmez, yedeklenir.",
+            "Varsayılana döndür",
+        ))
+
+    availability = command_availability()
+    needed = gereken_araclar(config)
+    missing = [m for m in needed if not availability[m]["available"]]
+    ready = [m for m in needed if availability[m]["available"]]
+    where = "Ayarlar › Yapay zekâ bağlantıları'ndan Bağla'ya bas."
+    if needed and not ready:
+        items.append(_madde(
+            "araclar", "sorun", "Yapay zekâ aracı bulunamadı",
+            "Açık olan " + ", ".join(DISPLAY_NAMES[m] for m in missing) + " bu Mac'te kurulu değil. " + where,
+            "Bağlantılara git",
+        ))
+    else:
+        silent = [m for m in ready if not arac_surumu(availability[m].get("path") or availability[m]["executable"])]
+        logged_out = [m for m in ready if availability[m].get("giris") == "girissiz"]
+        parts = []
+        if missing:
+            parts.append(", ".join(DISPLAY_NAMES[m] for m in missing) + " kurulu değil; o kişi atlanıyor.")
+        if silent:
+            parts.append(", ".join(DISPLAY_NAMES[m] for m in silent) + " açılmadı (`--version` yanıt vermedi).")
+        if logged_out:
+            parts.append(", ".join(DISPLAY_NAMES[m] for m in logged_out) + " için giriş yapılmamış.")
+        if parts:
+            fix = "Bulunamayanı kapat" if any(config["katilim"].get(m) for m in missing) else "Bağlantılara git"
+            items.append(_madde("araclar", "uyari", "Araçlar", " ".join(parts) + " " + where, fix))
+        else:
+            names = ", ".join(DISPLAY_NAMES[m] for m in ready) or "Hiçbiri açık değil"
+            items.append(_madde("araclar", "iyi", "Araçlar", f"Hazır: {names}."))
+
+    snap = run_state.snapshot()
+    still = time.time() - float(snap.get("updated_at") or time.time())
+    if not snap.get("running"):
+        items.append(_madde("akis", "iyi", "Toplantı", "Takılan toplantı yok."))
+    elif snap.get("phase") == "onay":
+        items.append(_madde("akis", "uyari", "Toplantı", "Bir toplantı senin onayını bekliyor (yazı kutusunun üstünde)."))
+    elif still > CLI_TIMEOUT_SECONDS + TAKILMA_PAYI:
+        items.append(_madde(
+            "akis", "sorun", "Toplantı takılmış",
+            f"{int(still // 60)} dakikadır ilerlemiyor. Durdurup sıfırlanabilir; sohbet geçmişi silinmez.",
+            "Durdur ve sıfırla",
+        ))
+    else:
+        items.append(_madde("akis", "iyi", "Toplantı", "Şu an bir toplantı sürüyor."))
+
+    with UPDATE_LOCK:
+        found, failed = UPDATE_STATE["son"], UPDATE_STATE["hata"]
+    if found and found.get("var"):
+        items.append(_madde(
+            "guncelleme", "uyari", f"Yeni sürüm var: {found.get('uzak')}",
+            "Sorun yenisinde düzeltilmiş olabilir. Önce güncellemeyi dene.", "Güncelle",
+        ))
+    elif failed:
+        items.append(_madde("guncelleme", "uyari", "Güncelleme", f"Yeni sürüme bakılamadı: {temiz_hata(failed)}"))
+    else:
+        items.append(_madde("guncelleme", "iyi", "Sürüm", f"Kullandığın sürüm {APP_VERSION}" + (", güncel." if found else ".")))
+
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        probe = DATA_DIR / ".yazma-denemesi"
+        probe.write_text("x", encoding="utf-8")
+        probe.unlink()
+        free_mb = shutil.disk_usage(DATA_DIR).free // 1_000_000
+        if free_mb < 200:
+            items.append(_madde("veri", "uyari", "Disk", f"Diskte yalnız {free_mb} MB yer kaldı; kayıtlar yazılamayabilir."))
+        else:
+            items.append(_madde("veri", "iyi", "Veri klasörü", "Yazılabiliyor, yer var."))
+    except OSError as exc:
+        items.append(_madde("veri", "sorun", "Veri klasörü", f"Yazılamıyor: {temiz_hata(exc)}"))
+    TESHIS_ONBELLEK.update(zaman=time.time(), sonuc=items)
+    return items
+
+
+def teshis_duzelt(kod: Any) -> str:
+    """Teşhisteki tek tıklık düzeltmeler. Hiçbiri sohbet, belge ya da konu silmez."""
+    if kod == "ayarlar":
+        with file_lock:
+            note = ""
+            if CONFIG_FILE.exists():
+                backup = CONFIG_FILE.with_name(f"ayarlar.bozuk-{time.strftime('%Y%m%d-%H%M%S')}.json")
+                shutil.copy2(CONFIG_FILE, backup)
+                note = f" Eski dosya {backup.name} adıyla duruyor."
+            atomic_write_json(CONFIG_FILE, validate_config(DEFAULT_CONFIG))
+        return "Ayarlar varsayılana döndü." + note
+    if kod == "araclar":
+        config = load_config()
+        availability = command_availability()
+        off = [m for m in MODEL_ORDER if config["katilim"].get(m) and not availability[m]["available"]]
+        if not off:
+            return "Kapatılacak bir şey yok."
+        katilim = {m: bool(config["katilim"].get(m)) and m not in off for m in MODEL_ORDER}
+        save_config({**config, "katilim": katilim})  # kimse kalmazsa ValueError: hiçbir şey değişmez
+        return ", ".join(DISPLAY_NAMES[m] for m in off) + " kapatıldı. Kurunca Oda ayarları'ndan yeniden açarsın."
+    if kod == "akis":
+        run_state.request_cancel()
+        for _ in range(50):
+            if not run_state.snapshot()["running"]:
+                return "Toplantı durduruldu."
+            time.sleep(0.1)
+        hata_kaydet("teknik eleman", "Takılan toplantı durmadı; durum elle sıfırlandı.")
+        run_state.update(running=False, phase="idle", notice="Hazır.", model=None, onay=None)
+        return "Toplantı durmuyordu; durum sıfırlandı. Yeniden yazabilirsin."
+    raise ValueError("Bu sorun için tek tıklık düzeltme yok.")
+
+
+def _surum_satiri() -> str:
+    mac = platform.mac_ver()[0]
+    system = f"macOS {mac}" if mac else platform.system() or "bilinmiyor"
+    return f"{system} · Python {platform.python_version()}"
+
+
+def rapor_yap(body: Any) -> dict[str, str]:
+    """GitHub hata kaydının başlığı ve gövdesi. İçine yalnız kullanıcının yazdığı ve teknik bilgi girer:
+    sohbet, belge, kart, not, konu ve oda adı asla girmez."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    kind = body.get("tur")
+    if kind not in RAPOR_TURLERI:
+        raise ValueError("Tür hata ya da öneri olmalı.")
+    text = str(body.get("metin") or "").strip()
+    if not text:
+        raise ValueError("Önce ne olduğunu yaz.")
+    if len(text) > RAPOR_METIN_SINIRI:
+        raise ValueError(f"Metin çok uzun (en çok {RAPOR_METIN_SINIRI} karakter).")
+    name = re.sub(r"[^\w .'-]", "", str(body.get("ad") or "")).strip()[:30] or USER_NAME
+    first = re.sub(r"\s+", " ", text.splitlines()[0]).strip()
+    title = f"[{RAPOR_TURLERI[kind]}] {first[:70]}{'…' if len(first) > 70 else ''}"
+    lines = [
+        f"<!-- 85cl-rapor v1 tur={kind} -->",
+        f"**Tür:** {RAPOR_TURLERI[kind]}  ",
+        f"**Gönderen:** {name}  ",
+        f"**Sürüm:** {APP_VERSION}",
+        "",
+        "### Ne oldu" if kind == "hata" else "### Öneri",
+        text,
+    ]
+    if kind == "hata":
+        cached = TESHIS_ONBELLEK["sonuc"]
+        items = cached if cached and time.time() - TESHIS_ONBELLEK["zaman"] < 300 else teshis()
+        try:
+            config = load_config()
+            shape = (
+                f"çalışma şekli {config['calisma']}, yönetici {'açık' if config['yonetici']['acik'] else 'kapalı'}"
+            )
+        except RuntimeError:
+            shape = "ayarlar okunamadı"
+        signs = {"iyi": "✓", "uyari": "!", "sorun": "✕"}
+        lines += [
+            "",
+            "### Teknik bilgi",
+            f"- Sistem: {_surum_satiri()}",
+            f"- Kurulum: {'Mac uygulaması' if os.environ.get('AI_CHAT_DATA_DIR') else 'klasör'}",
+            f"- Ayar: {shape}; moderatörlü konu: {'evet' if is_moderated(ACTIVE.get('konu')) else 'hayır'}",
+        ]
+        lines += [f"- {signs.get(i['durum'], '?')} {i['baslik']}: {i['aciklama']}" for i in items]
+        errors = son_hatalar()
+        lines += ["", "### Son hatalar"]
+        lines += [f"- {e['saat']} {e['kaynak']}: {e['metin']}" for e in errors[-10:]] or ["- Kayıtlı hata yok."]
+    return {"baslik": title, "govde": "\n".join(lines) + "\n"}
+
+
+def destek_payload(with_checks: bool = True) -> dict[str, Any]:
+    info = guncelle.rollback_info(ROOT)
+    return {
+        "surum": APP_VERSION,
+        "ad": USER_NAME,
+        "depo": guncelle.REPO,
+        "teshis": teshis() if with_checks else [],
+        "hatalar": son_hatalar(),
+        "geri": {"surum": info["surum"]} if info else None,
+    }
+
+
+# ---- Moderatör (kapı): kullanıcının tek muhatabı ------------------------------------------------
+# Kullanıcı ne istediğini yazar; moderatör (1 çağrı) anlar, gerekirse sorar ve uygulamanın içinde iş
+# yapar: proje açar ve paketine göre kurar, oda açar, toplantı toplar, kullanıcıyı bir odaya ya da
+# ekrana götürür. Kredi harcayan iş (ekibe görev) bir kart olarak onaya gelir; sonucu buraya döner.
+# Sistemde hata görünce teknik eleman (ücretsiz teşhis) hemen bakar; çözülemeyen Geliştirme odasına
+# ve teknik ekibe (GitHub kaydı, kullanıcı görüp gönderir) iletilir.
+FRONT: dict[str, str | None] = {"konu": None, "oda": None}
+KAPI_KART_DOSYA = "kapi.json"
+KAPI_KART_MAX = 40
+KAPI_KART_TURLERI = ("gorev", "gelistirme", "rapor", "oneri", "git", "ekran", "toplanti")
+KAPI_HATA_TEKRAR = 6 * 3600  # aynı hata bu süre içinde yeniden bildirilmez
+KAPI_HATA_GORULEN: dict[str, float] = {}
+SON_IS_KONU: dict[str, str | None] = {"konu": None}  # moderatör dışında en son çalışılan konu
+
+
+def ensure_front_topic() -> tuple[str, str]:
+    """Moderatör konusu her kurulumda hep durur: yoksa kurar (karşılama mesajıyla). Etkin konuyu
+    değiştirmez. Arşivlenmişse yenisi kurulur."""
+    with file_lock:
+        found = konular.kapi_konusu(KONULAR_DIR)
+        if found:
+            rooms = konular._rooms(konular.topic_dir(KONULAR_DIR, found))
+            if rooms:
+                FRONT.update(konu=found, oda=rooms[0]["id"])
+                return found, rooms[0]["id"]
+            room = konular.create_room(KONULAR_DIR, found, konular.KAPI_AD)
+        else:
+            found, room = konular.create_topic(KONULAR_DIR, konular.KAPI_AD)
+            konular.kapi_isaretle(KONULAR_DIR, found)
+            konular.rename_room(KONULAR_DIR, found, room, konular.KAPI_AD)
+        FRONT.update(konu=found, oda=room)
+        with odada(room_ctx(found, room)):
+            append_message(
+                "claude",
+                konular.KAPI_KARSILAMA.format(ad=USER_NAME),
+                label=konular.MODERATOR_AD,
+                olay={"tur": "moderator"},
+            )
+    return found, room
+
+
+def is_front(topic: str | None) -> bool:
+    return bool(topic) and topic == FRONT["konu"]
+
+
+def first_use() -> bool:
+    """İlk kullanım mı: moderatör ve Geliştirme odası dışında hiçbir odada tek mesaj yok."""
+    for topic in konular.list_all(KONULAR_DIR):
+        if topic.get("gelistirme") or topic["id"] == FRONT["konu"]:
+            continue
+        for room in topic["rooms"]:
+            try:
+                if konular.paths(KONULAR_DIR, topic["id"], room["id"])["chat"].stat().st_size > 0:
+                    return False
+            except (OSError, konular.TopicError):
+                continue
+    return True
+
+
+def front_cards_path() -> Path:
+    return konular.topic_dir(KONULAR_DIR, FRONT["konu"]) / KAPI_KART_DOSYA
+
+
+def front_cards() -> list[dict[str, Any]]:
+    if not FRONT["konu"]:
+        return []
+    try:
+        data = json.loads(front_cards_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError, konular.TopicError):
+        return []
+    cards = data.get("kartlar") if isinstance(data, dict) else None
+    return [c for c in cards if isinstance(c, dict) and c.get("tur") in KAPI_KART_TURLERI] if isinstance(cards, list) else []
+
+
+def _save_front_cards(cards: list[dict[str, Any]]) -> None:
+    atomic_write_json(front_cards_path(), {"kartlar": cards[-KAPI_KART_MAX:]})
+
+
+def add_front_card(kind: str, title: str, **fields: Any) -> dict[str, Any]:
+    """Moderatör sohbetinin altına bir kart: onay bekleyen iş, gidilecek oda, açılacak ekran, rapor."""
+    card = {"id": uuid.uuid4().hex[:10], "z": time.time(), "tur": kind, "baslik": title[:200], "durum": "bekliyor", **fields}
+    with file_lock:
+        cards = front_cards()
+        cards.append(card)
+        _save_front_cards(cards)
+    return card
+
+
+def set_front_card(card_id: Any, status: str) -> dict[str, Any] | None:
+    with file_lock:
+        cards = front_cards()
+        card = next((c for c in cards if c.get("id") == card_id), None)
+        if card is None:
+            return None
+        card["durum"] = status
+        _save_front_cards(cards)
+    return card
+
+
+def front_post(text: str, engine: str = "claude") -> None:
+    """Moderatör sohbetine çağrısız bir moderatör mesajı (rapor, not, sonuç)."""
+    if not FRONT["konu"]:
+        return
+    with odada(room_ctx(FRONT["konu"], FRONT["oda"])):
+        append_message(engine if engine in DISPLAY_NAMES else "claude", text, label=konular.MODERATOR_AD, olay={"tur": "moderator"})
+
+
+def remember_work_topic(topic: str | None) -> None:
+    if topic and not is_front(topic) and topic != konular.gelistirme_konusu(KONULAR_DIR):
+        SON_IS_KONU["konu"] = topic
+
+
+def front_state() -> dict[str, Any]:
+    """Moderatörün göreceği kısa durum: konular, bağlı yapay zekâlar, sürüm, son hatalar. Sohbet yok."""
+    available = command_availability()
+    words = {"girisli": "hazır", "girissiz": "giriş gerekli"}
+    engines = []
+    for model in MODEL_ORDER:
+        info = available.get(model, {})
+        state = words.get(info.get("giris", ""), "hazır") if info.get("available") else "kurulu değil"
+        engines.append(f"{DISPLAY_NAMES[model] if model != 'gpt' else 'ChatGPT'} {state}")
+    topics = []
+    for topic in konular.list_all(KONULAR_DIR):
+        if is_front(topic["id"]):
+            continue
+        topics.append(
+            {
+                "ad": topic["name"] + (" (Geliştirme odası)" if topic.get("gelistirme") else ""),
+                "son": topic["id"] == SON_IS_KONU["konu"],
+                "odalar": [r["name"] for r in topic["rooms"]],
+            }
+        )
+    with UPDATE_LOCK:
+        found = UPDATE_STATE["son"]
+    version = APP_VERSION + (f" (yeni sürüm {found.get('uzak')} var)" if found and found.get("var") else "")
+    return {
+        "kullanici": USER_NAME,
+        "yapay_zeka": ", ".join(engines),
+        "surum": version,
+        "konular": topics,
+        "hatalar": [f"{e['saat']} {e['kaynak']}: {e['metin']}" for e in son_hatalar()],
+    }
+
+
+def _find_topic(name: str, made: dict[str, str]) -> dict[str, Any] | None:
+    """Moderatörün yazdığı proje adı: bu yanıtta açılan ya da var olan konu (adın anahtarıyla)."""
+    key = konular._ad_anahtar(name.replace("(Geliştirme odası)", ""))
+    if not key:
+        return None
+    if key in made:
+        return topic_entry(made[key])
+    topics = [t for t in konular.list_all(KONULAR_DIR) if not is_front(t["id"])]
+    exact = next((t for t in topics if konular._ad_anahtar(t["name"]) == key), None)
+    return exact or next((t for t in topics if key in konular._ad_anahtar(t["name"])), None)
+
+
+def _find_room(topic: dict[str, Any], name: str) -> str | None:
+    if not name.strip():
+        return topic.get("ana_oda") or (topic["rooms"][0]["id"] if topic["rooms"] else None)
+    key = konular._ad_anahtar(name)
+    rooms = topic["rooms"]
+    exact = next((r["id"] for r in rooms if konular._ad_anahtar(r["name"]) == key), None)
+    return exact or next((r["id"] for r in rooms if key and key in konular._ad_anahtar(r["name"])), None)
+
+
+def _room_cost(topic: str, room: str) -> int:
+    """Bir odaya iş vermenin en çok çağrısı: sınır varsa sınır, yoksa moderatör + açık kişiler."""
+    try:
+        config = room_config_for(room_ctx(topic, room))
+    except (RuntimeError, konular.TopicError):
+        return 0
+    people = sum(1 for p in participants(config) if p["acik"])
+    most = people + (1 if config.get("yonetici", {}).get("acik") or is_moderated(topic) else 0)
+    return min(config.get("sinir") or most, most) if is_moderated(topic) and config.get("sinir") else most
+
+
+def go_to(topic: str, room: str) -> None:
+    """Kullanıcıyı bir odaya götürür (ekran bir saniye içinde oraya geçer)."""
+    with file_lock:
+        konular.set_active(KONULAR_DIR, topic, room)
+        apply_active()
+        chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
+        if not chat.exists():
+            chat.touch()
+    remember_work_topic(topic)
+
+
+def front_open_topic(action: dict[str, Any]) -> tuple[str, str]:
+    """KONU eylemi: moderatörlü yeni konu, paketine göre hazır kurulum (ücretsiz). (konu, satır)"""
+    with file_lock:
+        topic, main_room = konular.create_topic(KONULAR_DIR, action["ad"], yapi=konular.YAPI_MODERATORLU)
+        setup_main_room(topic, main_room)
+        pack, job = action.get("paket", ""), action.get("is", "")
+        line = f"✓ Proje açtım: {action['ad']}."
+        if pack in {n["id"] for n in konular.YOL_NE}:
+            answers = {"ne": pack, "elde": ["fikir"], "nerede": "belirsiz", "aciklama": job}
+            stages = konular.yol_varsayilan(pack, ["fikir"])
+            built = yol_build({**answers, "asamalar": stages}, topic=topic, activate=False)
+            line += f" Proje yolu kuruldu: {built['kuruldu']} aşama odası."
+        elif pack in {a["id"] for a in konular.ORTAM_ALANLAR}:
+            ortam = konular.ortam_hazir(pack, [], "dengeli")
+            built = ortam_build(job, ortam, topic=topic, activate=False)
+            line += f" Ortam kuruldu: {built['kuruldu']} oda."
+        elif job:
+            with odada(room_ctx(topic, main_room)):
+                state = kadro_state()
+                konular.kadro_save(
+                    konular.kadro_path(ctx().chat),
+                    f"{konular.ANA_ODA_AMAC} İş: {job}"[: konular.KADRO_AMAC_MAX],
+                    state["unvan"],
+                    hazir=True,
+                    tur=state["tur"],
+                )
+    remember_work_topic(topic)
+    add_front_card("git", f"{action['ad']} projesine git", konu=topic, oda=main_room, durum="bilgi")
+    return topic, line
+
+
+def front_meeting(action: dict[str, Any], made: dict[str, str]) -> str:
+    """TOPLANTI eylemi: toplantı odası (moderatörlü konuda ana odanın altında), kişiler, açılış mesajı;
+    kullanıcı oraya götürülür. Kurmak ücretsizdir, konuşmak çağrı harcar."""
+    topic = _find_topic(action.get("konu", ""), made) if action.get("konu") else None
+    if topic is None and SON_IS_KONU["konu"]:
+        topic = topic_entry(SON_IS_KONU["konu"])
+    agenda = action.get("gundem", "")
+    if topic is None:
+        new_topic, _ = front_open_topic({"ad": (agenda or "Toplantı")[:50], "paket": "bos", "is": agenda})
+        topic = topic_entry(new_topic)
+    if topic is None:
+        raise ValueError("Toplantı için proje bulunamadı.")
+    kind = konular.toplanti_tur_bul(action.get("toplanti")) or konular.TOPLANTI_TURLERI[0]
+    members = konular.toplanti_uyeleri(kind["id"], action.get("kisiler"))
+    name = f"Toplantı: {agenda or kind['ad']}"[:60]
+    parent = topic.get("ana_oda") if topic.get("yapi") else None
+    with file_lock:
+        if parent:
+            room = setup_child_room(topic["id"], parent, name, konular.toplanti_amac(kind["id"], agenda), members)
+            config = konular.get_room_config(KONULAR_DIR, topic["id"], room) or {}
+            konular.set_room_config(KONULAR_DIR, topic["id"], room, {**config, "calisma": kind["calisma"]})
+        else:
+            room = konular.create_room(KONULAR_DIR, topic["id"], name)
+            base = {**load_config(), "calisma": kind["calisma"]}
+            base["yonetici"] = {**base["yonetici"], "acik": True}  # toplantıda söz vermeyi moderatör yapar
+            config, titles = cast_to_config(members, base)
+            chat = konular.paths(KONULAR_DIR, topic["id"], room)["chat"]
+            konular.kadro_save(konular.kadro_path(chat), konular.toplanti_amac(kind["id"], agenda), titles, hazir=True, tur="")
+            konular.set_room_config(KONULAR_DIR, topic["id"], room, config)
+        konular.toplanti_isaretle(KONULAR_DIR, topic["id"], room, kind["id"], agenda)
+        with odada(room_ctx(topic["id"], room)):
+            append_message(
+                "claude",
+                konular.toplanti_acilis(kind["id"], agenda, [m["ad"] for m in members]),
+                label=konular.MODERATOR_AD,
+                olay={"tur": "moderator"},
+            )
+    go_to(topic["id"], room)
+    add_front_card("toplanti", f"{name} ({topic['name']})", konu=topic["id"], oda=room, durum="bilgi")
+    return f"✓ {kind['ad']} kurdum ({topic['name']}): {', '.join(m['ad'] for m in members)}. Seni toplantıya götürüyorum."
+
+
+def technician() -> tuple[list[str], list[dict[str, str]]]:
+    """Teknik eleman (ücretsiz): teşhis ve güvenli düzeltmeler. (düzeltilenler, kalan maddeler)
+    Kendiliğinden düzeltilenler: bozuk ayar (yedeklenir), takılan toplantı, kurulu olmayan yapay zekâyı
+    kapatma. Hiçbiri sohbet, belge ya da konu silmez."""
+    fixed: list[str] = []
+    left: list[dict[str, str]] = []
+    for item in teshis():
+        if item["durum"] == "iyi":
+            continue
+        safe = item["kod"] in ("ayarlar", "akis") or (item["kod"] == "araclar" and item["duzelt"] == "Bulunamayanı kapat")
+        if safe and item["duzelt"]:
+            try:
+                fixed.append(teshis_duzelt(item["kod"]))
+                continue
+            except (ValueError, RuntimeError, OSError):
+                pass
+        left.append(item)
+    return fixed, left
+
+
+def front_report(text: str, kind: str = "hata", where: str = "", escalate: bool | None = None) -> list[str]:
+    """Hata ya da öneri. Hata: teknik eleman hemen bakar, düzeltebildiğini düzeltir. Çözülmeyen iş (ya da
+    öneri) Geliştirme odasına çağrısız yazılır ve teknik ekibe gönderilecek rapor kartı açılır (kullanıcı
+    görüp gönderir). escalate=None: hata ise "hiçbir şey düzelmediyse" iletilir."""
+    lines: list[str] = []
+    if kind == "hata":
+        fixed, left = technician()
+        if fixed:
+            lines.append("Teknik eleman düzeltti: " + " ".join(fixed))
+        for item in left:
+            if item["kod"] == "guncelleme":
+                lines.append(f"{item['baslik']}: uygulama boştayken kendiliğinden kurulur.")
+            else:
+                lines.append(f"Teknik eleman: {item['baslik']}. {item['aciklama']}")
+        if any(item["kod"] == "araclar" for item in left):
+            add_front_card("ekran", konular.KAPI_EKRANLAR["baglantilar"], ekran="baglantilar")
+        if not fixed and not left:
+            lines.append("Teknik eleman bilinen bir sorun bulmadı (ayarlar, araçlar, toplantı, sürüm, veri klasörü sağlam).")
+        if escalate is None:
+            escalate = not fixed
+    elif escalate is None:
+        escalate = True
+    if not escalate or not text.strip():
+        return lines
+    dev = ensure_dev_topic()
+    entry = topic_entry(dev)
+    body = (f"{where}\n" if where else "") + text.strip()
+    title = "Hata raporu" if kind == "hata" else "Öneri"
+    if entry and entry.get("ana_oda"):
+        with odada(room_ctx(dev, entry["ana_oda"])):
+            append_message("claude", f"{title} (moderatörden):\n{body}", label="Moderatör raporu", olay={"tur": "rapor"})
+        add_front_card(
+            "gelistirme",
+            "Geliştirme odası konuşsun",
+            metin=f"{title}: {body}"[: konular.KAPI_METIN_MAX],
+            konu=dev,
+            oda=entry["ana_oda"],
+            cagri=_room_cost(dev, entry["ana_oda"]),
+        )
+        lines.append("Geliştirme odasına yazdım (çağrısız).")
+    report = (konular.GELISTIRME_KAYNAK + "\n\n" if kind == "oneri" else "") + body
+    add_front_card("rapor", "Teknik ekibe gönder", metin=report[:RAPOR_METIN_SINIRI], rapor_turu=kind)
+    lines.append("Teknik ekibe göndermek için \"Teknik ekibe gönder\"e bas; gitmeden önce görürsün.")
+    return lines
+
+
+def front_actions(actions: list[dict[str, Any]]) -> list[str]:
+    """Moderatörün eylemlerini doğrulayıp yapar. Dönen: sohbete yazılacak kısa sonuç satırları."""
+    lines: list[str] = []
+    made: dict[str, str] = {}
+    for action in actions:
+        kind = action["tur"]
+        try:
+            if kind == "konu":
+                topic, line = front_open_topic(action)
+                made[konular._ad_anahtar(action["ad"])] = topic
+                lines.append(line)
+            elif kind == "toplanti":
+                lines.append(front_meeting(action, made))
+            elif kind in ("gorev", "git", "oda", "cozuldu"):
+                topic = _find_topic(action["konu"], made)
+                if topic is None:
+                    lines.append(f"• \"{action['konu']}\" adında bir proje bulamadım.")
+                    continue
+                if kind == "oda":
+                    with file_lock:
+                        parent = topic.get("ana_oda") if topic.get("yapi") else None
+                        room = konular.create_room(KONULAR_DIR, topic["id"], action["ad"], parent)
+                        if action.get("amac"):
+                            chat = konular.paths(KONULAR_DIR, topic["id"], room)["chat"]
+                            konular.kadro_save(konular.kadro_path(chat), action["amac"], {}, hazir=False, tur="")
+                    lines.append(f"✓ {topic['name']} projesine oda açtım: {action['ad']}.")
+                    continue
+                room = _find_room(topic, action.get("oda", ""))
+                if room is None:
+                    lines.append(f"• {topic['name']} içinde \"{action.get('oda')}\" odasını bulamadım.")
+                    continue
+                if kind == "git":
+                    go_to(topic["id"], room)
+                    lines.append(f"✓ Seni {topic['name']} › {room_name(topic['id'], room)} odasına götürüyorum.")
+                elif kind == "cozuldu":
+                    with file_lock:
+                        konular.resolve_room(KONULAR_DIR, topic["id"], room, True)
+                    lines.append(f"✓ {room_name(topic['id'], room)} odasını çözüldü saydım.")
+                else:
+                    cost = _room_cost(topic["id"], room)
+                    add_front_card(
+                        "gorev",
+                        f"{topic['name']} › {room_name(topic['id'], room)}",
+                        metin=action["gorev"],
+                        konu=topic["id"],
+                        oda=room,
+                        cagri=cost,
+                    )
+                    remember_work_topic(topic["id"])
+                    lines.append(f"• İşi {topic['name']} ekibine vermek için onayını bekliyorum (en çok {cost} çağrı).")
+            elif kind == "ekran":
+                add_front_card("ekran", konular.KAPI_EKRANLAR[action["ekran"]], ekran=action["ekran"])
+            elif kind in ("hata", "oneri"):
+                lines += front_report(action["metin"], kind)
+        except (ValueError, RuntimeError, OSError, konular.TopicError) as exc:
+            lines.append(f"• Yapamadım: {temiz_hata(exc)}")
+    return lines
+
+
+def front_engine() -> str | None:
+    available = command_availability()
+    return next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+
+
+def run_front(user_message: str, appended: bool = False) -> None:
+    """Moderatör sohbetinde bir mesaj: 1 çağrı; yanıt ve eylemler. Model yoksa ücretsiz yönlendirme."""
+    history_before = read_history()
+    if not appended:
+        append_message("fatih", user_message)
+    else:
+        history_before = history_before.rstrip()
+    engine = front_engine()
+    if engine is None:
+        front_post(
+            "Henüz bağlı bir yapay zekâ yok; o yüzden şimdilik sana yalnız yol gösterebilirim. Bağlantılar "
+            "ekranında Claude ya da ChatGPT'nin yanındaki Bağla'ya bas; giriş yapınca buradan devam ederiz. "
+            "İstersen aşağıdan bir paket seçip kendin de kurabilirsin."
+        )
+        add_front_card("ekran", konular.KAPI_EKRANLAR["baglantilar"], ekran="baglantilar")
+        run_state.update(phase="complete", model=None, notice="Söz sende.")
+        return
+    config = load_config()
+    level = config["yonetici"]["seviye"] if config["yonetici"]["motor"] == engine else "guclu"
+    run_state.update(phase="running", model=engine, kisi=konular.KAPI_AD, notice="Moderatör düşünüyor…")
+    prompt = konular.kapi_istemi(front_state(), user_message, trim_history(history_before, konular.KAPI_GECMIS))
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    result = call_model(engine, prompt, model_name_for(config, engine, level))
+    record_usage(konular.KAPI_AD, engine, result, prompt)
+    if result.note:
+        run_state.add_note(result.note)
+    if run_state.cancel_event.is_set():
+        run_state.update(phase="cancelled", model=None, notice="Durduruldu; söz sende.")
+        return
+    if not result.ok:
+        run_state.add_error(f"Moderatör yanıt veremedi ({result.error})")
+        front_post(f"Şu an yanıt veremedim: {temiz_hata(result.error)} Biraz sonra yeniden yaz ya da Bağlantılar ekranına bak.")
+        run_state.update(phase="failed", model=None, notice="Moderatör yanıt veremedi.")
+        return
+    parsed = konular.kapi_coz(result.text)
+    lines = front_actions(parsed["eylemler"])
+    text = parsed["yanit"] or ("Tamam." if lines else "Not aldım.")
+    front_post(text + ("\n\n" + "\n".join(lines) if lines else ""), result.yapan or engine)
+    run_state.update(phase="complete", model=None, kisi=None, notice="Bitti: 1 çağrı. Söz sende.")
+
+
+def run_front_task(job_id: str, card: dict[str, Any]) -> None:
+    """Onaylanan kart: işi hedef odanın ekibine verir; sonuç moderatör sohbetine tek ses olarak döner."""
+    target = room_ctx(card["konu"], card["oda"])
+    base = calls_so_far()
+    try:
+        set_front_card(card["id"], "calisiyor")
+        config = room_config_for(target)
+        engine = config["yonetici"]["motor"] if config["yonetici"]["motor"] in DISPLAY_NAMES else "claude"
+        with odada(target):
+            run_state.update(phase="running", yer=room_label(target), notice=f"{room_name(target.konu, target.oda)}: iş başladı…")
+            before = read_history()
+            append_message(engine, card["metin"], label="Görev: Moderatör", olay={"tur": "gorev", "hedef": target.oda})
+        report = ""
+        if is_moderated(target.konu):
+            state = {"base": base, "cap": config.get("sinir", 0), "ran": set()}
+            report = meeting(target, card["metin"], config, before, 0, state, parent="")
+        else:
+            with odada(target):
+                _run_classic(job_id, card["metin"], config, appended=True)
+                messages = parse_history()
+            report = messages[-1]["text"] if messages and messages[-1]["actor"] != "fatih" else ""
+        spent = calls_so_far() - base
+        where = f"{(topic_entry(target.konu) or {}).get('name', '')} › {room_name(target.konu, target.oda)}"
+        if run_state.cancel_event.is_set():
+            set_front_card(card["id"], "durdu")
+            front_post(f"{where}: iş durduruldu ({spent} çağrı).")
+            return
+        set_front_card(card["id"], "yapildi")
+        summary = konular.rapor_metni(report, konular.KAPI_YANIT_MAX) if report else "Ekip bir sonuç yazmadı; ayrıntı odada."
+        front_post(f"✓ {where} bitti ({spent} çağrı).\n\n{summary}", engine)
+        add_front_card("git", f"Ayrıntı: {where}", konu=target.konu, oda=target.oda, durum="bilgi")
+        run_state.update(phase="complete", model=None, notice=f"Bitti: {spent} çağrı. Sonuç Moderatör'de.")
+        maybe_notify(config, f"{where} bitti ({spent} çağrı). Sonuç Moderatör'de.")
+    except Exception as exc:  # sunucu ayakta kalsın
+        set_front_card(card["id"], "bekliyor")
+        run_state.add_error(f"Akış hatası: {exc}")
+        run_state.update(phase="failed", model=None, notice="İş bir hatayla durdu; söz sende.")
+    finally:
+        finish_job(job_id)
+
+
+def finish_job(job_id: str) -> None:
+    """İş bitti: hata olduysa teknik eleman bakar ve moderatöre yazar; sırada mesaj varsa çalışır."""
+    snap = run_state.snapshot()
+    if snap.get("job_id") == job_id and not PENDING:
+        front_watch(snap.get("errors") or [], snap.get("yer"))
+    with run_state.lock:
+        if run_state.data.get("job_id") != job_id:
+            return
+        if run_state.cancel_event.is_set() or not PENDING:
+            PENDING.clear()
+            run_state.data.update(running=False, yer=None, kalan=0, kisi=None, updated_at=time.time())
+            return
+        room, message = PENDING.pop(0)
+    try:
+        config = room_config_for(room)
+    except RuntimeError as exc:
+        run_state.add_error(str(exc))
+        config = load_config()
+    run_job(job_id, message, config, room, appended=True)
+
+
+def front_watch(errors: list[str], where: dict[str, Any] | None = None) -> None:
+    """Bir iş hatayla bitti: teknik eleman bakar, moderatör sohbetine yazar. Program hatası ("Akış
+    hatası") Geliştirme odasına ve teknik ekibe iletilir; yapay zekâ hatası (limit, bağlantı) iletilmez.
+    Aynı hata kısa süre içinde ikinci kez bildirilmez. Model çağırmaz."""
+    if not FRONT["konu"] or not errors:
+        return
+    now = time.time()
+    fresh = [e for e in errors if now - KAPI_HATA_GORULEN.get(e, 0) > KAPI_HATA_TEKRAR]
+    if not fresh:
+        return
+    for error in fresh:
+        KAPI_HATA_GORULEN[error] = now
+    place = f"{where['ad']} odasında " if where and where.get("ad") else ""
+    code = [e for e in fresh if e.startswith("Akış hatası")]
+    try:
+        lines = front_report("\n".join(code), "hata", f"Yer: {place.strip() or 'bilinmiyor'}", escalate=bool(code))
+        front_post(f"Az önce {place}bir sorun çıktı: {fresh[-1]}\n\n" + "\n".join(lines))
+    except (OSError, ValueError, RuntimeError, konular.TopicError) as exc:
+        hata_kaydet("moderatör", f"Hata raporu yazılamadı: {exc}")
+
+
+def front_payload() -> dict[str, Any]:
+    cards = front_cards()
+    return {
+        "konu": FRONT["konu"],
+        "oda": FRONT["oda"],
+        "kartlar": cards[-12:],
+        "paketler": konular.paketler(),
+        "toplantilar": konular.toplanti_turleri(),
+        "son_konu": SON_IS_KONU["konu"],
+    }
+
+
+# ---- Toplantı: bitir ve rapor, tutanak, paylaşılan ekran -----------------------------------------------
+# "Bitir": ücretsiz özet (model çağırmaz) ya da "Raporla bitir" (moderatöre 1 çağrı). Paylaşılan ekran
+# tarayıcıda kalır; yalnız kullanıcı "Toplantıya göster" derse bir kare (JPEG) odanın klasörüne yazılır
+# ve bir sonraki mesajın konuşmacılarına (Claude, ChatGPT) gider. Gemini görüntü almaz.
+def meeting_room() -> tuple[str, str, dict[str, Any]]:
+    topic, room = ACTIVE["konu"], ACTIVE["oda"]
+    info = konular.toplanti_bilgi(KONULAR_DIR, topic, room)
+    if info is None:
+        raise ValueError("Bu oda bir toplantı odası değil.")
+    return topic, room, info
+
+
+def meeting_messages(topic: str, room: str) -> list[dict[str, str]]:
+    """Toplantı odasındaki konuşma: [{ad, text}] (kullanıcı adıyla)."""
+    with odada(room_ctx(topic, room)):
+        messages = parse_history()
+    return [
+        {"ad": m.get("label") or (USER_NAME if m["actor"] == "fatih" else DISPLAY_NAMES.get(m["actor"], m["actor"])), "text": m["text"]}
+        for m in messages
+    ]
+
+
+def meeting_minutes_md(topic: str, room: str, info: dict[str, Any]) -> str:
+    """Tutanak (Markdown): toplantı bilgisi ve bütün konuşma (rapor dahil)."""
+    entry = topic_entry(topic) or {}
+    kind = konular.toplanti_tur_bul(info.get("tur")) or {}
+    start = info.get("z") or time.time()
+    end = info.get("bitti") or time.time()
+    lines = [
+        f"# Toplantı tutanağı: {info.get('gundem') or kind.get('ad') or 'Toplantı'}",
+        "",
+        f"- Proje: {entry.get('name', '')}",
+        f"- Tür: {kind.get('ad', '')}",
+        f"- Başlangıç: {time.strftime('%d.%m.%Y %H:%M', time.localtime(start))}",
+        f"- Süre: yaklaşık {max(1, round((end - start) / 60))} dakika" + ("" if info.get("bitti") else " (süren toplantı)"),
+        "",
+        "## Konuşma",
+        "",
+    ]
+    for message in meeting_messages(topic, room):
+        lines += [f"**{message['ad']}:** {message['text']}", ""]
+    return "\n".join(lines)
+
+
+def finish_meeting(topic: str, room: str, info: dict[str, Any], with_report: bool) -> str:
+    """Toplantıyı bitirir: rapor mesajı odaya yazılır, oda çözülmüş sayılır. Dönen: kısa sonuç satırı."""
+    context = room_ctx(topic, room)
+    if konular.ekran_bekleyen(KONULAR_DIR, topic, room):  # rapor çağrısına paylaşılan ekran gitmesin
+        konular.ekran_gonderildi(KONULAR_DIR, topic, room)
+    with odada(context):
+        config = room_config_for(context)
+        names = [p["ad"] for p in participants(config) if p["acik"]]
+        engine = config["yonetici"]["motor"] if config["yonetici"]["motor"] in DISPLAY_NAMES else "claude"
+        messages = meeting_messages(topic, room)
+        minutes = max(1, round((time.time() - (info.get("z") or time.time())) / 60))
+        kind = konular.toplanti_tur_bul(info.get("tur")) or {}
+        summary = konular.toplanti_ozeti(messages, info.get("gundem", ""), names, minutes, USER_NAME)
+        text, spent, who = summary, 0, ""
+        if with_report and messages:
+            transcript = "\n\n".join(f"{m['ad']}: {m['text']}" for m in messages)
+            prompt = konular.toplanti_rapor_istemi(info.get("gundem", ""), kind.get("ad", ""), names, transcript, minutes)
+            with CALL_LOCK:
+                CALLS["toplam"] += 1
+            spent = 1
+            result = call_model(engine, prompt, model_name_for(config, engine, "dengeli"))
+            record_usage(konular.MODERATOR_AD, engine, result, prompt)
+            if result.ok and result.text.strip():
+                text, who = result.text.strip(), result.yapan
+            else:
+                run_state.add_error(f"Toplantı raporu yazılamadı ({result.error}); ücretsiz özet yazıldı.")
+        append_message(who or engine, text, label="Toplantı raporu", olay={"tur": "rapor"})
+    konular.toplanti_bitir(KONULAR_DIR, topic, room)
+    return f"Toplantı bitti ({minutes} dk, {spent} çağrı)."
+
+
+def run_meeting_report(job_id: str, topic: str, room: str, info: dict[str, Any]) -> None:
+    context = room_ctx(topic, room)
+    try:
+        run_state.update(phase="running", yer=room_label(context), model="claude", kisi=konular.MODERATOR_AD, konustu=[], notice="Toplantı raporu yazılıyor…")
+        line = finish_meeting(topic, room, info, True)
+        run_state.update(phase="complete", model=None, kisi=None, notice=f"{line} Rapor odada.")
+        maybe_notify(load_config(), line)
+    except Exception as exc:  # sunucu ayakta kalsın
+        run_state.add_error(f"Akış hatası: {exc}")
+        run_state.update(phase="failed", model=None, notice="Rapor yazılamadı; söz sende.")
+    finally:
+        finish_job(job_id)
+
+
+# ---- Kendiliğinden güncelleme: uygulama boştayken kurulur, sorun olursa eskisi geri gelir --------------
+OTO_ILK_BEKLE = 120  # açılıştan sonra ilk bakış (saniye)
+OTO_ARALIK = 15 * 60  # GitHub'a bu sıklıkla bakılır (yalnız küçük bir bildirim dosyası; 6 saat çok geç kalıyordu)
+# ---- zamanlı tur: bir konunun ana odasına belirli saatte kendiliğinden mesaj gider ------------------------
+# Görev yoksa hiçbir şey olmaz (varsayılan). Görev DATA_DIR/zamanli.json'da durur; Ayarlar > Zamanlı turlar'dan
+# kapatılır ya da silinir. Tur açık konuyu değiştirmez, kullanıcı yazarken ya da başka iş sürerken başlamaz; çağrı
+# sınırı görevde yazılıdır ve aşılmaz (onay beklenmez: sınıra indirilir ya da atlanır).
+ZAMANLI_DOSYA = "zamanli.json"
+ZAMANLI_TUR = 60  # döngü adımı (saniye)
+ZAMANLI_SESSIZ = 60  # kullanıcı bu kadar süredir bir şey yapmıyorsa tur başlar
+ZAMANLI_KILIT = threading.RLock()
+
+
+def zamanli_oku() -> list[dict[str, Any]]:
+    try:
+        raw = json.loads((DATA_DIR / ZAMANLI_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    result = []
+    for item in (raw.get("gorevler") if isinstance(raw, dict) else None) or []:
+        try:
+            result.append(konular.zamanli_gecerli(item))
+        except ValueError:
+            continue
+    return result
+
+
+def zamanli_yaz(gorevler: list[dict[str, Any]]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / ZAMANLI_DOSYA, {"gorevler": gorevler})
+
+
+def zamanli_durum(simdi: datetime.datetime | None = None) -> dict[str, Any]:
+    now = simdi or datetime.datetime.now()
+    items = []
+    for item in zamanli_oku():
+        entry = topic_entry(item["konu"])
+        items.append(
+            {
+                **item,
+                "konu_ad": entry["name"] if entry else "(konu yok)",
+                "sonraki": konular.zamanli_sonraki(item, now) if item["acik"] and entry else "",
+            }
+        )
+    return {"gorevler": items}
+
+
+def zamanli_konu(value: Any) -> dict[str, Any]:
+    """Konuyu kimliğiyle ya da adıyla bulur (Moderatör konusu hariç)."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Konu geçersiz.")
+    topics = [t for t in konular.list_all(KONULAR_DIR) if not is_front(t["id"])]
+    found = next((t for t in topics if t["id"] == value.strip()), None)
+    key = konular._ad_anahtar(value)
+    found = found or next((t for t in topics if konular._ad_anahtar(t["name"]) == key), None)
+    if not found:
+        raise ValueError("Böyle bir konu yok.")
+    return found
+
+
+def zamanli_baslat(gorev: dict[str, Any]) -> bool:
+    """Turu başlatır (konunun ana odasında, görevin çağrı sınırıyla). Başlamazsa False; kayıt tutmaz."""
+    entry = topic_entry(gorev["konu"])
+    if not entry or is_front(entry["id"]):
+        return False
+    room_id = entry.get("ana_oda") or (entry["rooms"][0]["id"] if entry["rooms"] else None)
+    if not room_id:
+        return False
+    room = room_ctx(entry["id"], room_id)
+    try:
+        config = {**room_config_for(room), "sinir": min(gorev["sinir"], MAX_CALL_CAP)}
+    except RuntimeError:
+        return False
+    job_id = uuid.uuid4().hex
+    if not run_state.begin(job_id):
+        return False
+    run_state.otomatik = True
+    run_state.internet = bool(gorev.get("internet"))
+    if run_state.internet:
+        run_state.add_note("Takip turu: GPT bu işte canlı internet araması yapabilir (başka işlerde kapalı).")
+    threading.Thread(
+        target=zamanli_calistir,
+        args=(job_id, konular.zamanli_mesaj(gorev), config, room, bool(gorev.get("ogren"))),
+        daemon=True,
+        name="zamanli-tur",
+    ).start()
+    return True
+
+
+def zamanli_calistir(job_id: str, message: str, config: dict[str, Any], room: Oda, ogren: bool) -> None:
+    """Zamanlı turu çalıştırır. ogren: tur bitince yeni cevaplardaki kartları Öğrenilenler'e (onay bekleyen) alır."""
+    try:
+        before = room.chat.stat().st_size if ogren else 0
+    except OSError:
+        before = 0
+    try:
+        run_job(job_id, message, config, room)
+    finally:
+        run_state.internet = False
+        if ogren:
+            try:
+                ogrenilen_topla(room.chat, before)
+            except Exception as exc:  # tur ne olursa olsun bitsin
+                hata_kaydet("öğrenilenler", f"Öğrenilenler toplanamadı: {exc}")
+
+
+def zamanli_adim(simdi: datetime.datetime | None = None) -> int:
+    """Döngünün bir adımı: vakti gelen bir tur varsa başlatır. Dönen: başlayan tur sayısı (0 ya da 1)."""
+    now = simdi or datetime.datetime.now()
+    if time.time() - SON_ETKINLIK["z"] < ZAMANLI_SESSIZ:
+        return 0
+    with ZAMANLI_KILIT:
+        items = zamanli_oku()
+        for item in items:
+            if not konular.zamanli_vakti(item, now):
+                continue
+            if run_state.snapshot().get("running") or not zamanli_baslat(item):
+                continue
+            item["sayi"] += 1
+            item["son"] = now.date().isoformat()
+            zamanli_yaz(items)
+            return 1
+    return 0
+
+
+def zamanli_islem(body: Any) -> None:
+    """POST /api/zamanli: ekle | ac | kapat | sil | simdi. Hata: ValueError (Türkçe)."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    action = body.get("islem")
+    if action not in ("ekle", "ac", "kapat", "sil", "simdi"):
+        raise ValueError("Geçersiz istek.")
+    topic = zamanli_konu(body.get("konu"))
+    with ZAMANLI_KILIT:
+        items = zamanli_oku()
+        if action == "ekle":  # aynı konuya yeni görev eskisinin yerini alır; sayaç sıfırlanır
+            item = konular.zamanli_gecerli({**body, "konu": topic["id"], "sayi": 0, "son": ""})
+            zamanli_yaz([g for g in items if g["konu"] != topic["id"]] + [item])
+            return
+        item = next((g for g in items if g["konu"] == topic["id"]), None)
+        if item is None:
+            raise ValueError("Bu konuda zamanlı tur yok.")
+        if action == "sil":
+            zamanli_yaz([g for g in items if g is not item])
+            return
+        if action in ("ac", "kapat"):
+            item["acik"] = action == "ac"
+        else:  # simdi: bugünün turunu şimdi çalıştır
+            if not zamanli_baslat(item):
+                raise ValueError("Tur başlamadı: bir işlem sürüyor ya da konu uygun değil.")
+            item["sayi"] += 1
+            item["son"] = datetime.date.today().isoformat()
+        zamanli_yaz(items)
+
+
+def zamanli_loop() -> None:
+    time.sleep(OTO_ILK_BEKLE)
+    while True:
+        try:
+            zamanli_adim()
+        except Exception as exc:  # döngü hiç ölmesin
+            hata_kaydet("zamanlı tur", f"Zamanlı tur adımı: {exc}")
+        if RESTART.is_set():
+            return
+        time.sleep(ZAMANLI_TUR)
+
+
+# ---- Öğrenilenler (Ayarlar > Öğrenilenler) -------------------------------------------------------------
+# Haftalık takip turu ya da kullanıcının yapıştırdığı kartlar önce "bekliyor" olur; kullanıcı onaylarsa "aktif" olur ve
+# senaryo bilgisine (konular.bilgi_birlestir) girer. Dosya DATA_DIR/senaryo_ogrenilen.json (kullanıcı verisi).
+OGRENILEN_KILIT = threading.RLock()
+
+
+def ogrenilen_dosya() -> Path:
+    return DATA_DIR / konular.OGRENILEN_DOSYA
+
+
+def ogrenilen_oku() -> list[dict[str, Any]]:
+    return konular.ogrenilen_yukle(ogrenilen_dosya())
+
+
+def ogrenilen_yaz(liste: list[dict[str, Any]]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(ogrenilen_dosya(), {"kartlar": liste})
+
+
+def ogrenilen_aktif() -> list[dict[str, Any]]:
+    """İsteme girebilecek öğrenilen kartlar (onaylı ve süresi dolmamış)."""
+    return konular.ogrenilen_kartlari(ogrenilen_oku())
+
+
+def ogrenilen_durumu() -> dict[str, Any]:
+    today = datetime.date.today()
+    order = {"bekliyor": 0, "aktif": 1, "kapali": 2}
+    cards = sorted(ogrenilen_oku(), key=lambda c: (order[c["durum"]], c["tarih"]), reverse=False)
+    counts = {d: sum(1 for c in cards if c["durum"] == d) for d in konular.OGRENILEN_DURUMLAR}
+    return {
+        "kartlar": [{**c, "eski": konular.ogrenilen_eskidi(c, today)} for c in cards],
+        "sayilar": counts,
+        "istem": konular.OGRENILEN_ISTEM,
+        "takip": takip_durumu(),
+    }
+
+
+def takip_durumu() -> dict[str, Any]:
+    """Haftalık takip kurulu mu, açık mı, sıradaki tur ne zaman (Zamanlı turlar ekranıyla aynı görev)."""
+    key = konular._ad_anahtar(konular.TAKIP_KONU_AD)
+    for item in zamanli_durum()["gorevler"]:
+        if konular._ad_anahtar(item["konu_ad"]) == key:
+            return {"kurulu": True, "acik": item["acik"], "sonraki": item["sonraki"], "tur": item["sayi"]}
+    return {"kurulu": False, "acik": False, "sonraki": "", "tur": 0}
+
+
+def ogrenilen_ekle_metinden(text: str, alan_basi: int | None = None) -> tuple[int, list[dict[str, str]]]:
+    """Metindeki kartları bekleyen olarak kaydeder: (eklenen sayısı, atlananlar [{baslik, neden}])."""
+    cards, skipped = konular.ogrenilen_ayikla(text)
+    with OGRENILEN_KILIT:
+        merged, added, skipped2 = konular.ogrenilen_ekle(
+            ogrenilen_oku(), cards, datetime.date.today().isoformat(), konular.bilgi_yukle(BILGI_FILE), alan_basi
+        )
+        if added:
+            ogrenilen_yaz(merged)
+    return len(added), skipped + skipped2
+
+
+def ogrenilen_topla(chat: Path, offset: int) -> int:
+    """Sohbet dosyasında `offset` baytından sonra yazılan yapay zekâ cevaplarındaki kartları alır. Kullanıcının kendi
+    mesajı (tur istemi örnek kart içerir) okunmaz. Dönen: eklenen kart sayısı."""
+    try:
+        with chat.open("rb") as handle:
+            handle.seek(offset)
+            fresh = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return 0
+    parts = ACTOR_LINE.split(fresh)  # [önce, başlık, gövde, başlık, gövde, ...]
+    replies = [body for header, body in zip(parts[1::2], parts[2::2]) if header != DISPLAY_NAMES["fatih"]]
+    added, _ = ogrenilen_ekle_metinden("\n".join(replies), konular.OGRENILEN_ALAN_BASI)
+    return added
+
+
+def ogrenilen_islem(body: Any) -> dict[str, Any]:
+    """POST /api/ogrenilen: ekle {metin} | onayla | kapat | sil {id}. Model çağırmaz. Hata: ValueError (Türkçe)."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    action = body.get("islem")
+    extra: dict[str, Any] = {}
+    if action == "ekle":
+        text = body.get("metin")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Kart metni boş.")
+        if len(text) > konular.OGRENILEN_METIN_MAX:
+            raise ValueError("Metin çok uzun.")
+        cards, skipped = konular.ogrenilen_ayikla(text)
+        if not cards:
+            why = f": {skipped[0]['neden']}" if skipped else ""
+            raise ValueError(f"Metinde geçerli kart yok{why}. Kartlar \"## kimlik | Başlık\" ile başlar; biçim için \"Kart biçimi\"ne bak.")
+        added, skipped2 = ogrenilen_ekle_metinden(text)
+        extra = {"eklenen": added, "atlanan": skipped + skipped2}
+    elif action == "takip_kur":
+        takip_kur()
+    elif action in ("onayla", "kapat", "sil"):
+        card_id = body.get("id")
+        if not isinstance(card_id, str):
+            raise ValueError("Kart seçilmedi.")
+        with OGRENILEN_KILIT:
+            ogrenilen_yaz(konular.ogrenilen_durum(ogrenilen_oku(), card_id, action))
+    else:
+        raise ValueError("Geçersiz işlem.")
+    return {**ogrenilen_durumu(), **extra}
+
+
+def takip_kur() -> dict[str, Any]:
+    """Haftalık takibi kurar: "Haftalık Takip" konusu (iki GPT tarayıcı, bilgi kartı kapalı) ve zamanlı görevi
+    (her akşam 20:00 sonrası, ilk iki gün derin tarama, sonra haftada bir; çağrı sınırı 4; GPT canlı arar; cevaplardaki
+    kartlar Öğrenilenler'e bekleyen olarak düşer). Tek bir kullanıcı eylemiyle kurulur; zaten kuruluysa hata."""
+    with ZAMANLI_KILIT:
+        topics = konular.list_all(KONULAR_DIR)
+        key = konular._ad_anahtar(konular.TAKIP_KONU_AD)
+        found = next((t for t in topics if konular._ad_anahtar(t["name"]) == key), None)
+        if found and any(g["konu"] == found["id"] for g in zamanli_oku()):
+            raise ValueError("Haftalık takip zaten kurulu. Zamanlı turlar'dan yönetebilirsin.")
+        if found:
+            topic_id = found["id"]
+        else:
+            topic_id, room = konular.create_topic(KONULAR_DIR, konular.TAKIP_KONU_AD)
+            cast = [
+                {"ad": ad, "motor": "gpt", "rol": rol, "acik": True, "ana": n == 0, "son": False, "neden": ""}
+                for n, (ad, rol) in enumerate(konular.TAKIP_ROLLER)
+            ]
+            base = {
+                **load_config(),
+                "rounds": 1,
+                "calisma": "sirayla",
+                "bilgi": "kapali",
+                "sinir": 4,
+                "yonetici": {**DEFAULT_CONFIG["yonetici"], "acik": False},
+            }
+            config, titles = cast_to_config(cast, base)
+            chat = konular.paths(KONULAR_DIR, topic_id, room)["chat"]
+            konular.kadro_save(konular.kadro_path(chat), konular.TAKIP_AMAC, titles, hazir=True, tur="")
+            konular.set_room_config(KONULAR_DIR, topic_id, room, config)
+        task = konular.zamanli_gecerli(
+            {
+                "konu": topic_id,
+                "saat": "20:00",
+                "gun": 2,
+                "sonra": "haftalik",
+                "sinir": 4,
+                "mesajlar": konular.takip_mesajlari(),
+                "ogren": True,
+                "internet": True,
+            }
+        )
+        zamanli_yaz([g for g in zamanli_oku() if g["konu"] != topic_id] + [task])
+    return zamanli_durum()
+
+
+OTO_BOSTA = 5 * 60  # kullanıcı bu kadar süredir bir şey yapmıyorsa "boşta"
+OTO_TUR = 60  # döngü adımı
+OTO_ISARET = "_oto.json"  # .yedek/ içinde: kendiliğinden kurulan sürüm (açılışta okunur)
+SON_ETKINLIK = {"z": time.time()}
+OTO_DURUM: dict[str, Any] = {"son_bakis": 0.0, "atla": "", "kuruldu": None, "hata": ""}
+
+
+def mark_activity() -> None:
+    SON_ETKINLIK["z"] = time.time()
+
+
+def app_idle() -> bool:
+    snap = run_state.snapshot()
+    return not snap.get("running") and time.time() - SON_ETKINLIK["z"] >= OTO_BOSTA
+
+
+def auto_update_enabled() -> bool:
+    try:
+        return bool(load_config().get("oto_guncelle", True))
+    except RuntimeError:
+        return False
+
+
+def auto_update_step(now: float | None = None) -> str:
+    """Döngünün bir adımı. Dönen: "", "bakildi", "kuruluyor", "hata". Kurulursa sunucu yeniden başlar."""
+    now = now or time.time()
+    if now - OTO_DURUM["son_bakis"] >= OTO_ARALIK:
+        OTO_DURUM["son_bakis"] = now
+        run_update_check()
+    with UPDATE_LOCK:
+        found = UPDATE_STATE["son"]
+    if not (found and found.get("var")) or found.get("uzak") == OTO_DURUM["atla"]:
+        return ""
+    if not auto_update_enabled() or not app_idle():
+        return "bakildi"
+    if not run_state.begin("guncelleme"):
+        return "bakildi"
+    run_state.update(phase="update", notice=f"Yeni sürüm {found.get('uzak')} kuruluyor…")
+    try:
+        result = guncelle.apply(ROOT)
+    except Exception as exc:  # doğrulama, açılış denemesi ya da yazma hatası: eskisi yerinde kaldı
+        OTO_DURUM.update(atla=found.get("uzak", ""), hata=str(exc)[:300])
+        hata_kaydet("güncelleme", f"{found.get('uzak')} kendiliğinden kurulamadı: {exc}")
+        run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+        front_post(
+            f"Yeni sürüm {found.get('uzak')} kendiliğinden kurulamadı; eski sürüm yerinde, hiçbir şey "
+            f"değişmedi. Neden: {temiz_hata(exc)}"
+        )
+        return "hata"
+    if not result.get("guncellendi"):
+        run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+        return ""
+    try:
+        (ROOT / guncelle.BACKUP_DIR).mkdir(parents=True, exist_ok=True)
+        atomic_write_json(ROOT / guncelle.BACKUP_DIR / OTO_ISARET, {"onceki": result["yerel"], "yeni": result["uzak"], "z": time.time()})
+    except OSError:
+        pass
+    run_state.update(notice=f"Yeni sürüm {result['uzak']} kuruldu, yeniden başlıyor…")
+    request_restart()
+    return "kuruluyor"
+
+
+def auto_update_loop() -> None:
+    time.sleep(OTO_ILK_BEKLE)
+    while True:
+        try:
+            auto_update_step()
+        except Exception as exc:  # döngü hiç ölmesin
+            hata_kaydet("güncelleme", f"Kendiliğinden güncelleme adımı: {exc}")
+        if RESTART.is_set():
+            return
+        time.sleep(OTO_TUR)
+
+
+def read_auto_marker() -> dict[str, Any] | None:
+    """Açılışta: az önce kendiliğinden kurulan sürüm (bir kez okunur, sonra silinir)."""
+    path = ROOT / guncelle.BACKUP_DIR / OTO_ISARET
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.unlink()
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("yeni") else None
+
+
+def auto_marker_pending() -> bool:
+    return (ROOT / guncelle.BACKUP_DIR / OTO_ISARET).is_file()
+
+
+# Sayfa yalnız kendi dosyalarını (betik, stil, istek) kullanır; yabancı betik, çerçeve ya da
+# eklenti çalışamaz. Bir model yanıtı ya da yüklenen belge sayfaya kod sokmaya çalışsa bile
+# tarayıcı çalıştırmaz.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors 'none'; object-src 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
+class AppHandler(BaseHTTPRequestHandler):
+    server_version = "YaziOdasi/1.0"
+    # Yarım kalan bir bağlantı sunucu iş parçacığını sonsuza dek tutmasın.
+    timeout = 60
+
+    def end_headers(self) -> None:
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
+        super().end_headers()
+
+    def log_message(self, format_string: str, *args: Any) -> None:
+        # Açık sayfa her saniye durum sorar; bu satırlar günlüğü doldurmasın.
+        if args and isinstance(args[0], str) and args[0].startswith("GET /api/status"):
+            return
+        print(f"[{self.log_date_time_string()}] {format_string % args}")
+
+    def send_json(self, data: Any, status: int = 200) -> None:
+        payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def read_json(self) -> Any:
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            raise ValueError("Content-Length eksik.")
+        length = int(raw_length)
+        if length < 0:
+            raise ValueError("Content-Length geçersiz.")
+        if length > 1_000_000:
+            raise ValueError("İstek çok büyük.")
+        raw = self.rfile.read(length)
+        return json.loads(raw.decode("utf-8"))
+
+    def request_allowed(self, post: bool) -> bool:
+        """Yalnızca bu sunucunun kendi sayfasından gelen istekleri kabul et.
+
+        Başka bir web sitesinin localhost'a istek atmasını (Origin) ve DNS
+        yeniden bağlama saldırısını (Host) engeller. Tarayıcı dışı istemciler
+        (curl, başlatıcı) bu başlıkları kendiliğinden doğru gönderir.
+        """
+        port = self.server.server_address[1]
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        host = self.headers.get("Host")
+        origin = self.headers.get("Origin")
+        bad_host = host is not None and host.lower() not in hosts
+        bad_origin = (
+            post and origin is not None and origin.lower() not in {f"http://{h}" for h in hosts}
+        )
+        if bad_host or bad_origin:
+            self.send_json({"error": "İstek reddedildi."}, HTTPStatus.FORBIDDEN)
+            return False
+        return True
+
+    def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
+        self._korumali(self._do_get)
+
+    def do_POST(self) -> None:  # noqa: N802 - stdlib handler API
+        self._korumali(self._do_post)
+
+    def _korumali(self, handler: Any) -> None:
+        """Beklenmedik sunucu hatasını Hata bildir için kaydeder; davranışı değiştirmez."""
+        try:
+            handler()
+        except (BrokenPipeError, ConnectionResetError):
+            raise
+        except Exception as exc:
+            hata_kaydet("sunucu", f"{urlparse(self.path).path}: {type(exc).__name__}: {exc}")
+            raise
+
+    def _do_get(self) -> None:
+        if not self.request_allowed(False):
+            return
+        path = urlparse(self.path).path
+        if path == "/api/health":
+            self.send_json(
+                {
+                    "app": "yazi-odasi",
+                    "status": "ok",
+                    "pid": os.getpid(),
+                    "project": str(ROOT),
+                }
+            )
+            return
+        if path == "/api/gelistirici":
+            self.send_json(gelistirici_durum())
+            return
+        if path == "/api/zamanli":
+            self.send_json(zamanli_durum())
+            return
+        if path == "/api/ogrenilen":
+            self.send_json(ogrenilen_durumu())
+            return
+        if path == "/api/bootstrap":
+            try:
+                self.send_json(
+                    {
+                        "messages": parse_history(),
+                        **settings_payload(),
+                        "availability": command_availability(),
+                        "status": run_state.snapshot(),
+                        "document": belge.active_info(DOCS_DIR),
+                        "limits": belge.limits(),
+                        "user_name": USER_NAME,
+                        "guncelleme": update_payload(),
+                        "cagri_sayisi": calls_so_far(),
+                        "kadro": kadro_payload(),
+                        "yol": yol_payload(),
+                        "proje": project_payload(),
+                        "kapi": front_payload(),
+                        **topics_payload(),
+                    }
+                )
+            except RuntimeError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        if path == "/api/chat":
+            self.send_json({"messages": parse_history(), "aktif": dict(ACTIVE)})
+            return
+        if path == "/api/status":
+            query = parse_qs(urlparse(self.path).query)
+            seen = query.get("gorunur")
+            if seen:
+                page_seen(seen[-1] == "1")
+            if query.get("etkin", [""])[-1] == "1":  # kullanıcı sayfada bir şey yapıyor: güncelleme beklesin
+                mark_activity()
+            self.send_json(
+                {
+                    "status": run_state.snapshot(),
+                    "availability": command_availability(),
+                    "aktif": dict(ACTIVE),
+                    "cagri_sayisi": calls_so_far(),
+                    "surum": APP_VERSION,
+                    "yeni_surum": waiting_version(),
+                    "limit": limit_payload(),
+                }
+            )
+            return
+        if path == "/api/konular":
+            self.send_json(topics_payload())
+            return
+        if path == "/api/kapi":
+            self.send_json(front_payload())
+            return
+        if path == "/api/toplanti/tutanak":
+            self.send_minutes()
+            return
+        if path == "/api/destek":
+            self.send_json(destek_payload())
+            return
+        if path == "/api/guncelleme":
+            self.send_json(update_payload())
+            return
+        if path == "/api/kullanim":
+            self.send_json(usage_payload())
+            return
+        if path == "/api/temiz":
+            self.send_json({"metin": konular.temiz_load(konular.temiz_path(CHAT_FILE))})
+            return
+        if path == "/api/kartlar":
+            self.send_json(cards_payload())
+            return
+        if path == "/api/senaryo":
+            with file_lock:
+                self.send_json(senaryo_payload())
+            return
+        if path == "/api/mekan":
+            with file_lock:
+                self.send_json(mekan_payload())
+            return
+        if path == "/api/senaryo/belge":
+            doc = belge.load_active(ctx().docs)
+            if doc is None:
+                self.send_json({"error": "Bu konuda yüklü belge yok."}, HTTPStatus.NOT_FOUND)
+                return
+            self.send_json({"ad": doc.name, "metin": doc.text[: konular.SENARYO_METIN_MAX]})
+            return
+        if path == "/api/kadro":
+            self.send_json(kadro_payload())
+            return
+        if path == "/api/yol":
+            self.send_json(yol_payload())
+            return
+        if path == "/api/ortam":
+            self.send_json(konular.ortam_katalog())
+            return
+        if path == "/api/proje":
+            self.send_json(project_payload())
+            return
+        if path == "/api/akis":
+            query = parse_qs(urlparse(self.path).query)
+            self.send_json(feed_payload(query.get("is", [""])[-1]))
+            return
+        if path == "/api/harita":
+            room = parse_qs(urlparse(self.path).query).get("oda", [""])[-1]
+            self.send_json(map_payload(room or None))
+            return
+        if path == "/api/verim":
+            self.send_json(efficiency_payload())
+            return
+        if path == "/api/temiz.docx":
+            payload = belge.to_docx(konular.temiz_load(konular.temiz_path(CHAT_FILE)))
+            self.send_response(HTTPStatus.OK)
+            self.send_header(
+                "Content-Type",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+            self.send_header("Content-Disposition", 'attachment; filename="temiz-metin.docx"')
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if path == "/api/settings":
+            self.send_json(settings_payload())
+            return
+        if path == "/api/genel":
+            self.send_json(general_payload())
+            return
+        if path == "/api/ses":
+            self.send_json(SES.status())
+            return
+        if path == "/api/ses/olay":
+            try:
+                since = int(parse_qs(urlparse(self.path).query).get("son", ["0"])[0])
+            except ValueError:
+                since = 0
+            self.send_json(SES.events_since(since))
+            return
+        if path == "/api/document":
+            self.send_json({"document": belge.active_info(DOCS_DIR), "limits": belge.limits()})
+            return
+        self.serve_static(path)
+
+    def handle_upload(self) -> None:
+        """Ham dosya gövdesi (X-File-Name başlığıyla) al, belge olarak ekle."""
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self.send_json({"error": "Content-Length eksik."}, HTTPStatus.BAD_REQUEST)
+            return
+        if length <= 0:
+            self.send_json({"error": "Dosya boş."}, HTTPStatus.BAD_REQUEST)
+            return
+        if length > belge.MAX_UPLOAD_BYTES:
+            self.send_json(
+                {
+                    "error": f"Dosya çok büyük. En çok {belge.MAX_UPLOAD_BYTES // (1024 * 1024)} MB yüklenebilir."
+                },
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+            )
+            return
+        data = self.rfile.read(length)
+        if len(data) != length:
+            self.send_json({"error": "Yükleme yarım kaldı."}, HTTPStatus.BAD_REQUEST)
+            return
+        name = unquote(self.headers.get("X-File-Name", "belge"))
+        # Belge işlenirken model akışı başlamasın: aynı tek-iş kilidini kullan.
+        if not run_state.begin("belge-yukleme"):
+            self.send_json({"error": "Bir model akışı çalışıyor; bitince belge ekle."}, HTTPStatus.CONFLICT)
+            return
+        run_state.update(phase="document", notice="Belge işleniyor…")
+        try:
+            with file_lock:
+                info = belge.add_document(DOCS_DIR, name, data)
+        except belge.DocumentError as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
+            return
+        except OSError as exc:
+            self.send_json({"error": f"Belge kaydedilemedi: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        finally:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+        self.send_json({"document": info, "limits": belge.limits()})
+
+    def handle_topics(self, body: Any) -> None:
+        """Konu ve oda işlemleri: yeni, seç, ad değiştir, arşivle, alt oda, taşı. Silme yok.
+
+        Akış sürerken odalar arasında gezilebilir (akış kendi odasında sürer); arşivleme beklemeli.
+        """
+        if not isinstance(body, dict):
+            self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+            return
+        operation = body.get("islem")
+        if run_state.snapshot()["running"] and operation in ("konu_arsiv", "oda_arsiv", "tasi", "moderatorlu_yap"):
+            self.send_json(
+                {"error": "Model akışı çalışırken bu işlem yapılamaz; bitmesini bekle."},
+                HTTPStatus.CONFLICT,
+            )
+            return
+        topic = body.get("konu") or ACTIVE["konu"]
+        room = body.get("oda")
+        try:
+            with file_lock:
+                if operation == "konu_yeni":
+                    new_topic, new_room = konular.create_topic(
+                        KONULAR_DIR, body.get("ad"), yapi=konular.YAPI_MODERATORLU
+                    )
+                    setup_main_room(new_topic, new_room)
+                    konular.set_active(KONULAR_DIR, new_topic, new_room)
+                elif operation == "oda_yeni":
+                    parent = body.get("ust") if is_moderated(topic) else None
+                    if parent is not None and not isinstance(parent, str):
+                        raise konular.TopicError("Üst oda geçersiz.")
+                    new_room = konular.create_room(KONULAR_DIR, topic, body.get("ad"), parent or None)
+                    konular.set_active(KONULAR_DIR, topic, new_room)
+                elif operation == "tasi":
+                    parent = body.get("ust")
+                    if not is_moderated(topic) or (parent is not None and not isinstance(parent, str)):
+                        raise konular.TopicError("Bu konuda odalar taşınamaz.")
+                    konular.set_parent(KONULAR_DIR, topic, room, parent)
+                elif operation == "moderatorlu_yap":
+                    main_room, fresh = konular.moderatorlu_yap(KONULAR_DIR, topic)
+                    if fresh or not konular.get_room_config(KONULAR_DIR, topic, main_room):
+                        setup_main_room(topic, main_room)
+                    konular.set_active(KONULAR_DIR, topic, main_room)
+                elif operation == "sec":
+                    konular.set_active(KONULAR_DIR, topic, room)
+                elif operation == "konu_sabit":
+                    konular.pin_topic(KONULAR_DIR, topic, body.get("sabit"))
+                elif operation == "oda_coz":
+                    konular.resolve_room(KONULAR_DIR, topic, room, body.get("cozuldu"))
+                elif operation == "konu_ad":
+                    konular.rename_topic(KONULAR_DIR, topic, body.get("ad"))
+                elif operation == "oda_ad":
+                    konular.rename_room(KONULAR_DIR, topic, room, body.get("ad"))
+                elif operation == "konu_arsiv":
+                    if is_front(topic):
+                        raise konular.TopicError("Moderatör hep durur; arşivlenmez.")
+                    konular.archive_topic(KONULAR_DIR, topic)
+                elif operation == "oda_arsiv":
+                    konular.archive_room(KONULAR_DIR, topic, room)
+                else:
+                    self.send_json({"error": "Bilinmeyen işlem."}, HTTPStatus.BAD_REQUEST)
+                    return
+                apply_active()
+                ensure_chat_file()
+                remember_work_topic(ACTIVE["konu"])
+        except konular.TopicError as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        except OSError as exc:
+            self.send_json({"error": f"İşlem yapılamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json(topics_payload())
+
+    def handle_limit(self, body: Any) -> None:
+        """Limit notu: "kaldir" (limit açıldı sayılır, sıradaki çağrı eskisini dener) ya da "kota" (tahmini kota yazar)."""
+        if not isinstance(body, dict) or body.get("motor") not in MODEL_ORDER:
+            self.send_json({"error": "Geçersiz yapay zekâ."}, HTTPStatus.BAD_REQUEST)
+            return
+        motor = body["motor"]
+        action = body.get("islem")
+        if action == "kaldir":
+            limit_kalk(motor)
+        elif action == "kota":
+            if KULLANIM_FILE is None:
+                self.send_json({"error": "Kullanım kaydı kapalı."}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                with file_lock:
+                    konular.kullanim_kota_yaz(KULLANIM_FILE, motor, body.get("kota"))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            LIMIT_UYARI["zaman"] = 0.0
+        else:
+            self.send_json({"error": "Bilinmeyen işlem."}, HTTPStatus.BAD_REQUEST)
+            return
+        self.send_json(usage_payload())
+
+    def handle_front(self, body: Any) -> None:
+        """Moderatör kartları: onayla (kredi harcayan iş başlar), vazgeç, yapıldı (ekran açıldı vb.)."""
+        if not isinstance(body, dict) or body.get("islem") not in ("onayla", "vazgec", "yapildi", "toplanti"):
+            self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+            return
+        if body["islem"] == "toplanti":  # elle toplantı: tür seçilir, kişiler sonra eklenir (ücretsiz)
+            agenda = body.get("gundem", "")
+            if not konular.toplanti_tur_bul(body.get("tur")) or not isinstance(agenda, str) or len(agenda) > konular.TOPLANTI_GUNDEM_MAX:
+                self.send_json({"error": "Toplantı türü ya da gündem geçersiz."}, HTTPStatus.BAD_REQUEST)
+                return
+            if run_state.snapshot()["running"]:
+                self.send_json({"error": "Bir iş sürüyor; bitince kur."}, HTTPStatus.CONFLICT)
+                return
+            try:
+                line = front_meeting({"toplanti": body["tur"], "kisiler": [], "gundem": agenda.strip(), "konu": ""}, {})
+                apply_active()
+                ensure_chat_file()
+            except (ValueError, OSError, konular.TopicError) as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json({**front_payload(), "not": line})
+            return
+        card = next((c for c in front_cards() if c.get("id") == body.get("id")), None)
+        if card is None:
+            self.send_json({"error": "Kart bulunamadı."}, HTTPStatus.NOT_FOUND)
+            return
+        action = body["islem"]
+        if action in ("vazgec", "yapildi"):
+            set_front_card(card["id"], "vazgecildi" if action == "vazgec" else "yapildi")
+            self.send_json(front_payload())
+            return
+        if card["tur"] not in ("gorev", "gelistirme") or card.get("durum") != "bekliyor":
+            self.send_json({"error": "Bu kart onay beklemiyor."}, HTTPStatus.BAD_REQUEST)
+            return
+        if not _room_exists(card.get("konu", ""), card.get("oda", "")):
+            set_front_card(card["id"], "vazgecildi")
+            self.send_json({"error": "Odası artık yok (arşivlenmiş olabilir)."}, HTTPStatus.CONFLICT)
+            return
+        job_id = uuid.uuid4().hex
+        if not run_state.begin(job_id):
+            self.send_json({"error": "Bir iş sürüyor; bitince başlat."}, HTTPStatus.CONFLICT)
+            return
+        mark_activity()
+        threading.Thread(target=run_front_task, args=(job_id, card), daemon=True, name=f"kapi-{job_id[:8]}").start()
+        self.send_json({**front_payload(), "job_id": job_id}, HTTPStatus.ACCEPTED)
+
+    def handle_meeting(self, body: Any) -> None:
+        """Toplantı işlemleri: bitir (raporlu ya da ücretsiz), yeniden aç, paylaşılan ekranı bırak."""
+        operation = body.get("islem") if isinstance(body, dict) else None
+        try:
+            topic, room, info = meeting_room()
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if operation == "ekran_kaldir":
+            if konular.ekran_bekleyen(KONULAR_DIR, topic, room):
+                konular.ekran_gonderildi(KONULAR_DIR, topic, room)
+            self.send_json({"ok": True})
+            return
+        if operation not in ("bitir", "ac"):
+            self.send_json({"error": "Bilinmeyen toplantı işlemi."}, HTTPStatus.BAD_REQUEST)
+            return
+        if run_state.snapshot()["running"]:
+            self.send_json({"error": "Bir iş sürüyor; bitince dene."}, HTTPStatus.CONFLICT)
+            return
+        if operation == "ac":
+            konular.toplanti_ac(KONULAR_DIR, topic, room)
+            self.send_json(topics_payload())
+            return
+        if info.get("bitti"):
+            self.send_json({"error": "Toplantı zaten bitti."}, HTTPStatus.CONFLICT)
+            return
+        if body.get("rapor") is True:
+            job_id = uuid.uuid4().hex
+            if not run_state.begin(job_id):
+                self.send_json({"error": "Bir iş sürüyor; bitince dene."}, HTTPStatus.CONFLICT)
+                return
+            mark_activity()
+            threading.Thread(target=run_meeting_report, args=(job_id, topic, room, info), daemon=True, name=f"rapor-{job_id[:8]}").start()
+            self.send_json({"job_id": job_id}, HTTPStatus.ACCEPTED)
+            return
+        try:
+            line = finish_meeting(topic, room, info, False)
+        except (ValueError, RuntimeError, OSError, konular.TopicError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        self.send_json({**topics_payload(), "not": line})
+
+    def handle_screen_upload(self) -> None:
+        """"Toplantıya göster": tarayıcının yakaladığı bir ekran karesi (JPEG, ham gövde)."""
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self.send_json({"error": "Content-Length eksik."}, HTTPStatus.BAD_REQUEST)
+            return
+        if length <= 0 or length > konular.EKRAN_MAX:
+            self.send_json({"error": "Ekran görüntüsü boş ya da çok büyük (en çok 3 MB)."}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
+        data = self.rfile.read(length)
+        try:
+            topic, room, _ = meeting_room()
+            konular.ekran_kaydet(KONULAR_DIR, topic, room, data)
+        except (ValueError, konular.TopicError, OSError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        self.send_json({"ok": True, "kisi": [DISPLAY_NAMES[m] for m in ("claude", "gpt")]})
+
+    def handle_voice_audio(self) -> None:
+        """Yerel ses tanıma: tarayıcının yolladığı ses parçası (16 kHz, tek kanal, 16 bit; ham gövde)."""
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self.send_json({"error": "Content-Length eksik."}, HTTPStatus.BAD_REQUEST)
+            return
+        if length <= 0 or length > SES_MAX_CHUNK:
+            self.send_json({"error": "Ses parçası boş ya da çok büyük."}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
+        data = self.rfile.read(length)
+        try:
+            SES.audio(data)
+        except SesHata as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
+            return
+        self.send_json({"ok": True})
+
+    def send_minutes(self) -> None:
+        try:
+            topic, room, info = meeting_room()
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        payload = meeting_minutes_md(topic, room, info).encode("utf-8")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/markdown; charset=utf-8")
+        self.send_header("Content-Disposition", 'attachment; filename="toplanti-tutanagi.md"')
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _do_post(self) -> None:
+        if not self.request_allowed(True):
+            return
+        path = urlparse(self.path).path
+        if path != "/api/destek":  # sayfa hatası satırı kullanıcı etkinliği sayılmaz
+            mark_activity()
+        if path == "/api/document":
+            self.handle_upload()
+            return
+        if path == "/api/toplanti/ekran":
+            self.handle_screen_upload()
+            return
+        if path == "/api/ses/veri":
+            self.handle_voice_audio()
+            return
+        try:
+            body = self.read_json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            self.send_json({"error": f"Geçersiz istek: {exc}"}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/settings":
+            # kapsam "oda": yalnız seçili odaya yazılır. "genel" (varsayılan): genel
+            # ayara yazılır ve seçili oda kendi ayarını bırakıp genele döner.
+            scope = body.get("kapsam", "genel") if isinstance(body, dict) else "genel"
+            has_room = bool(ACTIVE["konu"] and ACTIVE["oda"])
+            try:
+                if scope == "oda":
+                    if not has_room:
+                        raise ValueError("Seçili oda yok.")
+                    config = validate_config(body)
+                    with file_lock:
+                        konular.set_room_config(KONULAR_DIR, ACTIVE["konu"], ACTIVE["oda"], config)
+                    # Model adları ve bildirim her odada aynıdır: genel ayara yazılır.
+                    shared = {key: config[key] for key in GENERAL_ONLY if key in body}
+                    if shared:
+                        save_config({**load_config(), **shared})
+                else:
+                    # Gönderilmeyen genel ayarlar (ör. eski bir sayfadan kayıt) korunur.
+                    current = load_config()
+                    save_config({**{key: current[key] for key in GENERAL_ONLY}, **body})
+                    if has_room:
+                        with file_lock:
+                            konular.set_room_config(KONULAR_DIR, ACTIVE["konu"], ACTIVE["oda"], None)
+                self.send_json(settings_payload())
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/limit":
+            self.handle_limit(body)
+            return
+
+        if path == "/api/kapi":
+            self.handle_front(body)
+            return
+
+        if path == "/api/toplanti":
+            self.handle_meeting(body)
+            return
+
+        if path == "/api/send":
+            mark_activity()
+            remember_work_topic(ACTIVE["konu"])
+            message = body.get("message") if isinstance(body, dict) else None
+            if not isinstance(message, str) or not message.strip():
+                self.send_json({"error": "Mesaj boş olamaz."}, HTTPStatus.BAD_REQUEST)
+                return
+            if len(message) > 100_000:
+                self.send_json(
+                    {"error": "Mesaj en fazla 100.000 karakter olabilir."},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            try:
+                config = load_effective_config()
+            except RuntimeError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            kime = body.get("kime")
+            if kime is not None:
+                try:
+                    message, config = voice_request(message, config, kime)
+                except ValueError as exc:
+                    self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+            job_id = uuid.uuid4().hex
+            room = active_ctx()
+            with run_state.lock:
+                busy = run_state.data["running"]
+                if busy and run_state.data.get("job_id") in OTHER_JOBS:
+                    self.send_json({"error": "Bir işlem sürüyor; bitince yaz."}, HTTPStatus.CONFLICT)
+                    return
+                if busy:
+                    # Toplantı sürerken söz alma: mesaj hemen odaya düşer, sıradakiler duyar. Bu oda bu
+                    # işte çalışmıyorsa (ya da toplantısı bittiyse) mesaj sıraya girer, iş bitince çalışır.
+                    with odada(room):
+                        append_message("fatih", message.strip())
+                    status = (run_state.data.get("odalar") or {}).get(room.oda)
+                    live = status == "bekliyor" or (status == "calisiyor" and run_state.data.get("kalan", 0) > 0)
+                    if not live:
+                        PENDING.append((room, message.strip()))
+                    self.send_json({"soz": True, "sirada": not live}, HTTPStatus.ACCEPTED)
+                    return
+                if not run_state.begin(job_id):
+                    self.send_json({"error": "Bir model akışı zaten çalışıyor."}, HTTPStatus.CONFLICT)
+                    return
+            thread = threading.Thread(
+                target=run_job,
+                args=(job_id, message.strip(), config, room),
+                daemon=True,
+                name=f"model-run-{job_id[:8]}",
+            )
+            thread.start()
+            self.send_json({"job_id": job_id}, HTTPStatus.ACCEPTED)
+            return
+
+        if path == "/api/konular":
+            self.handle_topics(body)
+            return
+
+        if path == "/api/guncelleme":
+            self.handle_update(body)
+            return
+
+        if path == "/api/tahmin":
+            message = body.get("message") if isinstance(body, dict) else None
+            if is_front(ACTIVE["konu"]):
+                self.send_json({"kapi": True, "toplam": 1, "oturum": calls_so_far(), "motor": front_engine()})
+                return
+            try:
+                config = load_effective_config()
+            except RuntimeError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.send_json(
+                estimate_calls(
+                    message if isinstance(message, str) else "",
+                    config,
+                    cards=current_cards(),
+                    history_tail=read_history()[-CARD_CONTEXT_CHARS:],
+                )
+            )
+            return
+
+        if path == "/api/kadro":
+            self.handle_kadro(body)
+            return
+
+        if path == "/api/yol":
+            self.handle_yol(body)
+            return
+
+        if path == "/api/ekip":
+            self.handle_team(body)
+            return
+
+        if path == "/api/ortam":
+            self.handle_ortam(body)
+            return
+
+        if path == "/api/harita":
+            self.handle_map(body)
+            return
+
+        if path == "/api/onay":
+            answer = body.get("karar") if isinstance(body, dict) else None
+            if answer not in ("evet", "kis", "hayir"):
+                self.send_json({"error": "Geçersiz karar."}, HTTPStatus.BAD_REQUEST)
+                return
+            if not run_state.answer_approval(answer):
+                self.send_json({"error": "Onay bekleyen bir iş yok."}, HTTPStatus.CONFLICT)
+                return
+            self.send_json({"tamam": True})
+            return
+
+        if path == "/api/gelistirici":
+            action = body.get("islem") if isinstance(body, dict) else None
+            try:
+                if action == "ayar":
+                    gelistirici_ayar_yaz(body)
+                elif action == "kontrol":
+                    self.send_json({**gelistirici_durum(), "kontrol": gelistirici_kontrol()})
+                    return
+                elif action == "ghbagla":
+                    self.send_json({**gelistirici_durum(), "gh": gelistirici_gh_bagla()})
+                    return
+                elif action == "baslat":
+                    gelistirici_baslat(body.get("oneri"), body.get("seviye", ""))
+                elif action == "yayinla":
+                    gelistirici_yayinla(body.get("zorla") is True)
+                elif action == "iptal":
+                    gelistirici_iptal()
+                elif action == "vazgec":
+                    gelistirici_vazgec()
+                else:
+                    raise ValueError("Geçersiz istek.")
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(gelistirici_durum())
+            return
+
+        if path == "/api/ogrenilen":
+            try:
+                self.send_json(ogrenilen_islem(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/zamanli":
+            try:
+                zamanli_islem(body)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(zamanli_durum())
+            return
+
+        if path == "/api/baglanti":
+            # islem "kontrol": giriş durumlarına yeniden bak; "bagla": Terminal'de kurulum + giriş.
+            action = body.get("islem") if isinstance(body, dict) else None
+            model = body.get("model") if isinstance(body, dict) else None
+            if action == "kontrol":
+                start_login_check()
+                self.send_json({"availability": command_availability()})
+                return
+            if action == "bagla" and model in BAGLA_ADIM:
+                result = open_connect_terminal(model)
+                self.send_json({**result, "availability": command_availability()})
+                return
+            self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/genel":
+            # Uygulama ayarları: profil, bildirim ve model adları (odaya göre değişmez), veri klasörü.
+            action = body.get("islem") if isinstance(body, dict) else None
+            try:
+                if action == "profil":
+                    save_profile(body.get("profil"))
+                elif action == "ayar":
+                    shared = {key: body[key] for key in GENERAL_ONLY if key in body}
+                    if not shared:
+                        raise ValueError("Kaydedilecek ayar yok.")
+                    save_config({**load_config(), **shared})
+                elif action == "klasor":
+                    self.send_json({**general_payload(), **open_data_folder()})
+                    return
+                else:
+                    raise ValueError("Geçersiz istek.")
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(general_payload())
+            return
+
+        if path == "/api/ses":
+            # Yerel ses tanıma: kur (derle + izin), izin, araçları kur, başlat, sıfırla, durdur.
+            action = body.get("islem") if isinstance(body, dict) else None
+            try:
+                if action == "kur":
+                    result = SES.start_install()
+                elif action == "izin":
+                    result = SES.start_permission()
+                elif action == "araclari":
+                    result = SES.install_tools()
+                elif action == "baslat":
+                    result = SES.start()
+                elif action == "yeni":
+                    SES.reset()
+                    result = {"ok": True}
+                elif action == "dur":
+                    SES.stop()
+                    result = {"ok": True}
+                else:
+                    raise SesHata("Geçersiz istek.")
+            except SesHata as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
+                return
+            self.send_json(result)
+            return
+
+        if path == "/api/tarayici":
+            which = body.get("ad") if isinstance(body, dict) else None
+            if which not in TARAYICILAR:
+                self.send_json({"error": "Geçersiz tarayıcı."}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(open_in_browser(which, f"http://127.0.0.1:{self.server.server_address[1]}"))
+            return
+
+        if path == "/api/kapat":
+            self.send_json({"kapaniyor": True})
+            request_shutdown()
+            return
+
+        if path == "/api/kartlar":
+            raw = body.get("kartlar") if isinstance(body, dict) else None
+            try:
+                with file_lock:
+                    konular.cards_save(konular.cards_path(NOTES_FILE), raw)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(cards_payload())
+            return
+
+        if path == "/api/senaryo":
+            raw = body.get("senaryo") if isinstance(body, dict) else None
+            try:
+                with file_lock:
+                    konular.senaryo_kaydet(konular.senaryo_path(ctx().notes), raw)
+                    payload = senaryo_payload()
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            except OSError as exc:
+                self.send_json({"error": f"Yazılamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.send_json(payload)
+            return
+
+        if path == "/api/senaryo/oner":
+            self.handle_senaryo_oner(body)
+            return
+
+        if path == "/api/mekan":
+            raw = body.get("mekan") if isinstance(body, dict) else None
+            try:
+                with file_lock:
+                    konular.mekan_kaydet(konular.mekan_path(ctx().notes), raw)
+                    payload = mekan_payload()
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            except OSError as exc:
+                self.send_json({"error": f"Yazılamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.send_json(payload)
+            return
+
+        if path == "/api/mekan/kur":
+            self.handle_mekan_kur()
+            return
+
+        if path == "/api/mekan/ciz":
+            self.handle_mekan_ciz(body)
+            return
+
+        if path == "/api/mekan/oner":
+            self.handle_mekan_oner(body)
+            return
+
+        if path == "/api/temiz":
+            text = body.get("metin") if isinstance(body, dict) else None
+            try:
+                with file_lock:
+                    konular.temiz_save(konular.temiz_path(CHAT_FILE), text)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json({"metin": text})
+            return
+
+        if path == "/api/document/remove":
+            if run_state.snapshot()["running"]:
+                self.send_json({"error": "Akış çalışırken belge kaldırılamaz."}, HTTPStatus.CONFLICT)
+                return
+            with file_lock:
+                belge.clear_active(DOCS_DIR)
+            self.send_json({"document": None, "limits": belge.limits()})
+            return
+
+        if path == "/api/destek":
+            self.handle_destek(body)
+            return
+        if path == "/api/cancel":
+            cancelled = run_state.request_cancel()
+            self.send_json({"cancelled": cancelled})
+            return
+
+        self.send_json({"error": "Bulunamadı."}, HTTPStatus.NOT_FOUND)
+
+    def handle_kadro(self, body: Any) -> None:
+        """Toplantı kadrosu: öner (ücretsiz hazır tür ya da 1 çağrı) ve kaydet."""
+        if not isinstance(body, dict):
+            self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+            return
+        amac = body.get("amac", "")
+        if not isinstance(amac, str):
+            self.send_json({"error": "Oda amacı yazı olmalı."}, HTTPStatus.BAD_REQUEST)
+            return
+        action = body.get("islem")
+        if action == "oner":
+            if len(amac) > konular.KADRO_AMAC_MAX:
+                self.send_json(
+                    {"error": f"Oda amacı en fazla {konular.KADRO_AMAC_MAX} karakter olabilir."},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            sablon = body.get("sablon")
+            method = body.get("yontem", "sablon")  # sablon: ücretsiz hazır tür, yapay: 1 çağrı
+            if (sablon is not None and not isinstance(sablon, str)) or method not in ("sablon", "yapay"):
+                self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+                return
+            free = method == "sablon" or bool(sablon) or not amac.strip()
+            if not free and not run_state.begin("kadro-oneri"):
+                self.send_json(
+                    {"error": "Bir model akışı çalışıyor; bitince öneri iste."}, HTTPStatus.CONFLICT
+                )
+                return
+            result: dict[str, Any] | None = None
+            error = ""
+            try:
+                if not free:
+                    run_state.update(phase="kadro", notice="Kadro öneriliyor…")
+                result = kadro_suggest(amac, sablon, ai=not free)
+            except RuntimeError as exc:
+                error = str(exc)
+            finally:  # yanıttan ÖNCE serbest bırak: ekran hemen yeni istek atabilir
+                if not free:
+                    run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            if result is None:
+                self.send_json({"error": error}, HTTPStatus.BAD_GATEWAY)
+            else:
+                self.send_json(result)
+            return
+        if action == "kaydet":
+            if not (ACTIVE["konu"] and ACTIVE["oda"]):
+                self.send_json({"error": "Seçili oda yok."}, HTTPStatus.BAD_REQUEST)
+                return
+            if run_state.snapshot()["running"]:
+                self.send_json(
+                    {"error": "Model akışı çalışırken kadro değiştirilemez."}, HTTPStatus.CONFLICT
+                )
+                return
+            try:
+                if len(amac) > konular.KADRO_AMAC_MAX:
+                    raise ValueError(f"Oda amacı en fazla {konular.KADRO_AMAC_MAX} karakter olabilir.")
+                with file_lock:
+                    state = kadro_state()
+                    titles = state["unvan"]
+                    genre = body.get("tur", state["tur"])  # gönderilmediyse eski seçim kalır
+                    if not isinstance(genre, str):
+                        raise ValueError("Tür seçimi geçersiz.")
+                    config = None
+                    current = load_effective_config()
+                    if "uyeler" in body:
+                        config, titles = cast_to_config(body["uyeler"], current)
+                    base = config or current
+                    changes = {
+                        key: body[key]
+                        for key in ("calisma", "yonetici", "sinir")
+                        if key in body and body[key] != base.get(key)
+                    }
+                    if changes:  # yalnız çalışma şekli, yönetici ya da sınır değiştiyse de yaz
+                        config = validate_config({**base, **changes})
+                    konular.kadro_save(
+                        konular.kadro_path(CHAT_FILE), amac, titles, hazir=True, tur=genre
+                    )
+                    if config is not None:
+                        konular.set_room_config(KONULAR_DIR, ACTIVE["konu"], ACTIVE["oda"], config)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            except OSError as exc:
+                self.send_json({"error": f"Kaydedilemedi: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.send_json({**kadro_payload(), **settings_payload()})
+            return
+        self.send_json({"error": "Bilinmeyen kadro işlemi."}, HTTPStatus.BAD_REQUEST)
+
+    def handle_senaryo_oner(self, body: Any) -> None:
+        """Çekim öner: seçili sahne için taslak çekim listesi (1 çağrı, kaydetmez)."""
+        sahne = body.get("sahne", "") if isinstance(body, dict) else ""
+        try:
+            with file_lock:
+                prompt, _ = senaryo_oner_hazirla(sahne)
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if not run_state.begin("senaryo-oneri"):
+            self.send_json({"error": "Bir akış çalışıyor; bitince öneri iste."}, HTTPStatus.CONFLICT)
+            return
+        try:
+            run_state.update(phase="kadro", notice="Çekim listesi taslağı hazırlanıyor…")
+            result = senaryo_oner(sahne, prompt)
+        except RuntimeError as exc:
+            result = None
+            hata = str(exc)
+        finally:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+        if result is None:  # akış kapandıktan sonra yanıtla: hemen ardından gelen istek 409 almasın
+            self.send_json({"error": hata}, HTTPStatus.BAD_GATEWAY)
+            return
+        self.send_json(result)
+
+    def handle_mekan_kur(self) -> None:
+        """Sculta'yı kurar (kullanıcı düğmeye bastı): yalnız resmî sürüm adresi, sabit SHA-256."""
+        if not SCULTA_KUR_LOCK.acquire(blocking=False):
+            self.send_json({"error": "Kurulum zaten sürüyor, bitmesini bekle."}, HTTPStatus.CONFLICT)
+            return
+        try:
+            tool = sculta_kur()
+        except RuntimeError as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+            return
+        finally:
+            SCULTA_KUR_LOCK.release()
+        self.send_json({"arac": tool})
+
+    def handle_mekan_ciz(self, body: Any) -> None:
+        """Betiği yerelde çizer: ücretsiz, model çağırmaz, kaydetmez."""
+        body = body if isinstance(body, dict) else {}
+        try:
+            result = sculta_ciz(body.get("betik"), body.get("kameralar", []), body.get("oran", "16:9"))
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        except MekanHata as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.CONFLICT if exc.kurulu_degil else HTTPStatus.UNPROCESSABLE_ENTITY)
+            return
+        self.send_json(result)
+
+    def handle_mekan_oner(self, body: Any) -> None:
+        """Mekân önerisi: tek uzman 1, ekip 3, düzeltme 1 çağrı. Kaydetmez."""
+        body = body if isinstance(body, dict) else {}
+        try:
+            with file_lock:
+                context = mekan_baglam(
+                    body.get("mod"), body.get("sahne", konular.MEKAN_GENEL), body.get("istek", ""),
+                    body.get("oran"), body.get("betik"), body.get("hata"),
+                )
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if not run_state.begin("mekan-oneri"):
+            self.send_json({"error": "Bir akış çalışıyor; bitince öneri iste."}, HTTPStatus.CONFLICT)
+            return
+        try:
+            run_state.update(phase="kadro", notice="Mekân 3B hazırlanıyor…")
+            result = mekan_oner(body["mod"], context)
+        except RuntimeError as exc:
+            result = None
+            hata = str(exc)
+        finally:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+        if result is None:  # akış kapandıktan sonra yanıtla: hemen ardından gelen istek 409 almasın
+            self.send_json({"error": hata}, HTTPStatus.BAD_GATEWAY)
+            return
+        self.send_json(result)
+
+    def handle_ortam(self, body: Any) -> None:
+        """Ortam kur: hazır başlangıç (ücretsiz), en uygun ortamı öner (1 çağrı) ve kur."""
+        body = body if isinstance(body, dict) else {}
+        action = body.get("islem")
+        text = body.get("aciklama", "")
+        if not isinstance(text, str) or len(text) > konular.KADRO_AMAC_MAX:
+            self.send_json({"error": f"İşi en çok {konular.KADRO_AMAC_MAX} karakterle anlat."}, HTTPStatus.BAD_REQUEST)
+            return
+        if action in ("hazir", "oner"):
+            try:
+                tools = konular.ortam_araclari(body.get("alan"), body.get("araclar"), body.get("ek_arac", ""))
+                if action == "hazir":
+                    self.send_json({**konular.ortam_hazir(body.get("alan"), tools, body.get("kredi")), "kaynak": "hazir", "not": ""})
+                    return
+                konular.ortam_istemi(body.get("alan"), text, tools, body.get("ritim"), body.get("kredi"))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if not run_state.begin("ekip-oneri"):
+                self.send_json({"error": "Bir akış çalışıyor; bitince öneri iste."}, HTTPStatus.CONFLICT)
+                return
+            try:
+                run_state.update(phase="kadro", notice="Moderatör sana en uygun ortamı düşünüyor…")
+                result = ortam_suggest(body.get("alan"), text, tools, body.get("ritim"), body.get("kredi"))
+            except RuntimeError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+                return
+            finally:
+                run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            self.send_json(result)
+            return
+        if action != "kur":
+            self.send_json({"error": "Bilinmeyen ortam işlemi."}, HTTPStatus.BAD_REQUEST)
+            return
+        if run_state.snapshot()["running"]:
+            self.send_json({"error": "Akış çalışırken ortam kurulamaz."}, HTTPStatus.CONFLICT)
+            return
+        try:
+            ortam = konular.ortam_dogrula(body.get("ortam"))
+            with file_lock:
+                ritim = body.get("ritim") if body.get("ritim") in ("tek", "surekli") else "tek"
+                kredi = body.get("kredi") if body.get("kredi") in ("az", "dengeli", "genis") else "dengeli"
+                result = ortam_build(text.strip(), ortam, ritim=ritim, kredi=kredi)
+                apply_active()
+                ensure_chat_file()
+        except (ValueError, konular.TopicError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        except OSError as exc:
+            self.send_json({"error": f"Kurulamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json({**result, **topics_payload(), "proje": project_payload(), "yol": yol_payload()})
+
+    def handle_team(self, body: Any) -> None:
+        """Her işe ekip: öner (hazır genel ekip ücretsiz, yapay zekâ 1 çağrı) ve kur (alt odalar)."""
+        action = body.get("islem") if isinstance(body, dict) else None
+        text = body.get("aciklama", "") if isinstance(body, dict) else ""
+        if not isinstance(text, str) or len(text) > konular.KADRO_AMAC_MAX:
+            self.send_json(
+                {"error": f"İşi en çok {konular.KADRO_AMAC_MAX} karakterle anlat."}, HTTPStatus.BAD_REQUEST
+            )
+            return
+        if action == "oner":
+            if body.get("yontem") != "yapay" or not text.strip():
+                self.send_json({"odalar": konular.genel_ekip(), "kaynak": "hazir", "not": ""})
+                return
+            if not run_state.begin("ekip-oneri"):
+                self.send_json({"error": "Bir akış çalışıyor; bitince öneri iste."}, HTTPStatus.CONFLICT)
+                return
+            try:
+                run_state.update(phase="kadro", notice="Moderatör ekibi öneriyor…")
+                result = team_suggest(text)
+            except RuntimeError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+                return
+            finally:
+                run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            self.send_json(result)
+            return
+        if action != "kur":
+            self.send_json({"error": "Bilinmeyen ekip işlemi."}, HTTPStatus.BAD_REQUEST)
+            return
+        if run_state.snapshot()["running"]:
+            self.send_json({"error": "Akış çalışırken ekip kurulamaz."}, HTTPStatus.CONFLICT)
+            return
+        try:
+            rooms = konular.ekip_dogrula(body.get("odalar"))
+            with file_lock:
+                result = team_build(text.strip(), rooms)
+                apply_active()
+                ensure_chat_file()
+        except (ValueError, konular.TopicError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        except OSError as exc:
+            self.send_json({"error": f"Kurulamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json({**result, **topics_payload(), "proje": project_payload(), "yol": yol_payload()})
+
+    def handle_map(self, body: Any) -> None:
+        """Harita: oda haritasını ya da proje haritasını (yan oklar, yerler) kaydet; "ne istiyorsun"
+        kutusu için seçenekler (hazır şekiller ücretsiz, moderatör önerisi 1 çağrı)."""
+        action = body.get("islem") if isinstance(body, dict) else None
+        if action in ("sekiller", "oner"):
+            self.handle_map_options(body, action)
+            return
+        if run_state.snapshot()["running"] and action in ("oda_kaydet", "oda_sifirla", "proje_kaydet"):
+            self.send_json({"error": "Akış çalışırken harita değiştirilemez."}, HTTPStatus.CONFLICT)
+            return
+        try:
+            with file_lock:
+                if action == "oda_kaydet":
+                    save_room_map(body)
+                elif action == "oda_sifirla":
+                    topic, room = map_target(body)
+                    konular.set_room_map(KONULAR_DIR, topic, room, None)
+                elif action == "proje_kaydet":
+                    save_project_map(body)
+                else:
+                    self.send_json({"error": "Bilinmeyen harita işlemi."}, HTTPStatus.BAD_REQUEST)
+                    return
+        except (ValueError, konular.TopicError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        except OSError as exc:
+            self.send_json({"error": f"Kaydedilemedi: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json({**map_payload(body.get("oda")), **topics_payload()})
+
+    def handle_map_options(self, body: dict[str, Any], action: str) -> None:
+        try:
+            topic, room = map_target(body)
+            info = room_map_info(topic, room)
+        except (ValueError, RuntimeError, konular.TopicError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        people = info["kisiler"]
+        if action == "sekiller":
+            self.send_json({"secenekler": konular.harita_sekilleri(people), "kaynak": "hazir", "not": ""})
+            return
+        wish = body.get("istek", "")
+        if not isinstance(wish, str) or not wish.strip() or len(wish) > konular.HARITA_ISTEK_MAX:
+            self.send_json({"error": f"Ne istediğini yaz (en çok {konular.HARITA_ISTEK_MAX} karakter)."}, HTTPStatus.BAD_REQUEST)
+            return
+        available = command_availability()
+        engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+        if engine is None:
+            self.send_json({"error": "Hiçbir yapay zekâ komutu bulunamadı; hazır şekilleri kullan."}, HTTPStatus.BAD_GATEWAY)
+            return
+        if not run_state.begin("ekip-oneri"):
+            self.send_json({"error": "Bir akış çalışıyor; bitince seçenek iste."}, HTTPStatus.CONFLICT)
+            return
+        try:
+            run_state.update(phase="kadro", notice="Moderatör harita seçeneklerini düşünüyor…")
+            with odada(room_ctx(topic, room)):
+                state = kadro_state()
+            prompt = konular.harita_oneri_istemi(state["amac"] if state["hazir"] else "", people, info["baglar"], wish)
+            with CALL_LOCK:
+                CALLS["toplam"] += 1
+            result = call_model(engine, prompt)
+            record_usage("Harita önerisi", engine, result, prompt)
+            if not result.ok:
+                self.send_json({"error": result.error}, HTTPStatus.BAD_GATEWAY)
+                return
+            options = konular.harita_oneri_duzelt(konular.kadro_json_ayikla(result.text), people)
+        finally:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+        if options:
+            self.send_json({"secenekler": options, "kaynak": "model", "oneren": DISPLAY_NAMES[engine], "not": ""})
+            return
+        self.send_json({
+            "secenekler": konular.harita_sekilleri(people),
+            "kaynak": "hazir",
+            "not": "Moderatörün seçenekleri okunamadı; hazır şekiller gösteriliyor.",
+        })
+
+    def handle_yol(self, body: Any) -> None:
+        """Proje yolu: öner (önizleme), kur (aşama odaları), geç (sıradaki aşamaya). Model çağırmaz."""
+        action = body.get("islem") if isinstance(body, dict) else None
+        try:
+            if action == "oner":
+                answers = konular.yol_cevap_dogrula(body)
+                chosen = body.get("asamalar")
+                chosen = None if chosen is None else konular.yol_secim_dogrula(chosen)
+                self.send_json({"asamalar": konular.yol_onizle(answers, chosen)})
+                return
+            if action not in ("kur", "gec"):
+                self.send_json({"error": "Bilinmeyen yol işlemi."}, HTTPStatus.BAD_REQUEST)
+                return
+            if run_state.snapshot()["running"]:
+                self.send_json({"error": "Model akışı çalışırken yol değiştirilemez."}, HTTPStatus.CONFLICT)
+                return
+            with file_lock:
+                result = yol_build(body) if action == "kur" else yol_next()
+                apply_active()
+                ensure_chat_file()
+        except (ValueError, konular.TopicError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        except OSError as exc:
+            self.send_json({"error": f"İşlem yapılamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json({**result, "yol": yol_payload(), **topics_payload()})
+
+    def handle_destek(self, body: Any) -> None:
+        """Hata bildir: rapor hazırla, tek tıkla düzelt, sayfa hatası kaydet, önceki sürüme dön."""
+        action = body.get("islem") if isinstance(body, dict) else None
+        if action == "js_hata":
+            hata_kaydet("sayfa", body.get("metin"))
+            self.send_json({"ok": True})
+            return
+        if action == "rapor":
+            try:
+                self.send_json(rapor_yap(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if action == "duzelt":
+            try:
+                message = teshis_duzelt(body.get("kod"))
+            except (ValueError, RuntimeError) as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            except OSError as exc:
+                self.send_json({"error": f"Düzeltilemedi: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self.send_json({"mesaj": message, **destek_payload()})
+            return
+        if action != "geri_al":
+            self.send_json({"error": "Bilinmeyen işlem."}, HTTPStatus.BAD_REQUEST)
+            return
+        if not run_state.begin("geri-al"):
+            self.send_json({"error": "Bir akış çalışırken geri dönülemez; bitmesini bekle."}, HTTPStatus.CONFLICT)
+            return
+        run_state.update(phase="update", notice="Önceki sürüme dönülüyor…")
+        try:
+            result = guncelle.rollback(ROOT)
+        except guncelle.UpdateError as exc:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            self.send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
+            return
+        except Exception as exc:  # beklenmedik: sunucu ayakta kalsın
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            self.send_json({"error": f"Geri dönülemedi: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        run_state.update(notice="Önceki sürüme dönüldü, yeniden başlıyor…")
+        self.send_json({**result, "yeniden_basliyor": True})
+        request_restart()
+
+    def handle_update(self, body: Any) -> None:
+        action = body.get("islem") if isinstance(body, dict) else None
+        if action == "kontrol":
+            OTO_DURUM["atla"] = ""  # elle bakınca, kurulamamış sürüm yeniden denenebilir
+            self.send_json(run_update_check())
+            return
+        if action == "oto":
+            value = body.get("acik")
+            if not isinstance(value, bool):
+                self.send_json({"error": "Açık ya da kapalı olmalı."}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                save_config({**load_config(), "oto_guncelle": value})
+            except (RuntimeError, ValueError) as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(update_payload())
+            return
+        if action != "uygula":
+            self.send_json({"error": "Bilinmeyen güncelleme işlemi."}, HTTPStatus.BAD_REQUEST)
+            return
+        if not run_state.begin("guncelleme"):
+            self.send_json(
+                {"error": "Bir akış çalışırken güncellenemez; bitmesini bekle."}, HTTPStatus.CONFLICT
+            )
+            return
+        run_state.update(phase="update", notice="Güncelleniyor…")
+        try:
+            result = guncelle.apply(ROOT)
+        except guncelle.UpdateError as exc:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+            return
+        except Exception as exc:  # beklenmedik: sunucu ayakta kalsın
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            self.send_json({"error": f"Güncelleme başarısız: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        if not result["guncellendi"]:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            self.send_json({**result, "yeniden_basliyor": False})
+            return
+        run_state.update(notice="Güncellendi, yeniden başlıyor…")
+        self.send_json({**result, "yeniden_basliyor": True})
+        request_restart()
+
+    def serve_static(self, request_path: str) -> None:
+        relative = "index.html" if request_path == "/" else request_path.lstrip("/")
+        candidate = (STATIC_DIR / relative).resolve()
+        try:
+            candidate.relative_to(STATIC_DIR.resolve())
+        except ValueError:
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        if not candidate.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        content_types = {
+            ".html": "text/html; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".js": "text/javascript; charset=utf-8",
+            ".svg": "image/svg+xml",
+        }
+        payload = candidate.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header(
+            "Content-Type", content_types.get(candidate.suffix, "application/octet-stream")
+        )
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+def restart_process() -> None:
+    try:
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
+    except OSError as exc:
+        print(f"Yeniden başlatılamadı ({exc}); uygulamayı elle yeniden açın.")
+
+
+def startup() -> ThreadingHTTPServer:
+    """Veri klasörü, konular, Geliştirme odası, Moderatör ve sunucu. Hata verirse main() bakar."""
+    global KULLANIM_FILE
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    KULLANIM_FILE = DATA_DIR / "kullanim.json"
+    konular.ensure(
+        KONULAR_DIR, legacy_chat=CHAT_FILE, legacy_notes=NOTES_FILE, legacy_docs=DOCS_DIR
+    )
+    apply_active()
+    ensure_chat_file()
+    load_config()
+    try:
+        ensure_dev_topic()  # Geliştirme odası her kurulumda hep durur
+        konular.gelistirme_notu_yenile(KONULAR_DIR)  # eski kurulumlarda notu güncel metne çevirir
+    except (OSError, ValueError, konular.TopicError) as exc:
+        print(f"Geliştirme odası kurulamadı: {exc}")
+    try:
+        front_topic, front_room = ensure_front_topic()  # Moderatör her kurulumda hep durur
+        remember_work_topic(ACTIVE["konu"])
+        if first_use() or not ACTIVE["konu"]:  # ilk kez kullanan moderatörle başlar
+            konular.set_active(KONULAR_DIR, front_topic, front_room)
+            apply_active()
+            ensure_chat_file()
+    except (OSError, ValueError, konular.TopicError) as exc:
+        print(f"Moderatör kurulamadı: {exc}")
+    installed = read_auto_marker()
+    if installed:
+        OTO_DURUM["kuruldu"] = installed
+        front_post(
+            f"Yeni sürüm kendiliğinden kuruldu: {installed.get('onceki')} → {installed.get('yeni')}. "
+            "Ne değiştiğini Hata bildir › Ne değişti'de görürsün. Bir sorun olursa oradan önceki sürüme dönebilirsin."
+        )
+    return ThreadingHTTPServer((HOST, PORT), AppHandler)
+
+
+def main() -> None:
+    try:
+        server = startup()
+    except Exception as exc:
+        # Kendiliğinden kurulan yeni sürüm açılamadıysa eskisine dön ve yeniden başla.
+        if auto_marker_pending() and guncelle.rollback_info(ROOT):
+            print(f"Yeni sürüm açılamadı ({exc}); önceki sürüme dönülüyor…")
+            try:
+                guncelle.rollback(ROOT)
+            except guncelle.UpdateError as error:
+                print(error)
+                raise exc from None
+            restart_process()
+        raise
+    global SERVER
+    SERVER = server
+    if os.environ.get("AI_CHAT_NO_UPDATE") != "1":
+        OTO_DURUM["son_bakis"] = time.time()
+        threading.Thread(target=run_update_check, daemon=True, name="update-check").start()
+        threading.Thread(target=auto_update_loop, daemon=True, name="oto-guncelleme").start()
+    threading.Thread(target=zamanli_loop, daemon=True, name="zamanli-tur-dongusu").start()
+    global YOL_GENISLET
+    YOL_GENISLET = True
+    start_login_check()  # kurulu araçların giriş durumu (ücretsiz, arka planda)
+
+    def stop_on_signal(_signum: int, _frame: Any) -> None:
+        # Raising here lets the existing finally block cancel a running model
+        # process before the HTTP server exits.
+        raise KeyboardInterrupt
+
+    previous_sigterm = signal.signal(signal.SIGTERM, stop_on_signal)
+    print(f"85 Dialab hazır: http://{HOST}:{PORT}")
+    print("Kapatmak için Control-C.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nKapatılıyor…")
+    finally:
+        run_state.request_cancel()
+        SES.stop()
+        server.server_close()
+        signal.signal(signal.SIGTERM, previous_sigterm)
+    if RESTART.is_set():
+        print("Güncelleme tamam, yeniden başlıyor…")
+        restart_process()
+
+
+if __name__ == "__main__":
+    main()

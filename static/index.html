@@ -1,0 +1,1245 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>85 Dialab</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="page">
+    <aside id="sidebar" class="sidebar" aria-label="Konular">
+      <div class="side-brand">
+        <span class="brand-mark" aria-hidden="true">85</span>
+        <span>85 Dialab</span>
+      </div>
+      <button id="frontButton" class="side-front" type="button" title="Ne yapmak istediğini Moderatör'e söyle: projeyi açar, odaları ve ekibi kurar, toplantı toplar, sonucu getirir.">
+        <span class="front-mark" aria-hidden="true">◆</span>
+        <span class="front-label">Moderatör</span>
+        <small>yardım, kurulum, toplantı</small>
+        <span id="frontDot" class="front-dot" hidden title="Yeni mesaj var"></span>
+      </button>
+      <button id="newTopic" class="side-new" type="button"><span aria-hidden="true">✎</span> Yeni konu</button>
+      <input id="topicSearch" class="side-search" type="search" maxlength="60" placeholder="Konularda ara" aria-label="Konularda ara" />
+      <nav id="topicList" class="topic-list"></nav>
+      <div id="updateBar" class="update-bar" role="status" hidden>
+        <span id="updateText"></span>
+        <span class="update-actions">
+          <button id="updateNow" type="button" class="update-now">Güncelle</button>
+          <button id="updateLater" type="button" class="ghost-button small">Sonra</button>
+        </span>
+      </div>
+      <button id="sideAi" class="side-ai" type="button" title="Yapay zekâ bağlantıları: ayrıntı ve Bağla" hidden>
+        <span class="side-ai-head">Yapay zekâ bağlantıları</span>
+        <span id="sideAiList" class="side-ai-list"></span>
+      </button>
+      <div id="sideMenu" class="side-menu" role="menu" aria-label="Hesap ve ayarlar" hidden>
+        <button id="sideSettings" type="button" role="menuitem"><span aria-hidden="true">⚙</span> Ayarlar</button>
+        <button id="sideReport" type="button" role="menuitem"><span aria-hidden="true">🐞</span> Hata bildir</button>
+        <button id="sideChanges" type="button" role="menuitem"><span aria-hidden="true">📋</span> Ne değişti</button>
+      </div>
+      <button id="sideFoot" class="side-foot" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="sideMenu" title="Ayarlar ve hesap">
+        <span id="sideAvatar" class="side-avatar" aria-hidden="true">F</span>
+        <span id="sideUser" class="side-user"></span>
+        <span id="sideVersion" class="side-version"></span>
+        <span class="side-gear" aria-hidden="true">⚙</span>
+      </button>
+    </aside>
+    <div id="sideBackdrop" class="side-backdrop" hidden></div>
+
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="title-group">
+          <button id="sidebarToggle" class="icon-button side-toggle" type="button" aria-label="Konuları aç">☰</button>
+          <div class="title-text">
+            <h1 id="topicTitle">85 Dialab</h1>
+            <nav id="crumb" class="crumb" aria-label="Bulunduğun oda"></nav>
+          </div>
+        </div>
+        <span class="top-actions">
+        <button id="meetButton" class="icon-button" type="button" aria-label="Toplantı görünümünü aç ya da kapat" aria-pressed="false">
+          <span aria-hidden="true">🎥</span>
+          <span>Toplantı</span>
+        </button>
+        <button id="mapButton" class="icon-button" type="button" aria-label="Haritayı aç">
+          <span aria-hidden="true">🕸</span>
+          <span>Harita</span>
+        </button>
+        <button id="verimButton" class="icon-button" type="button" aria-label="Verimliliği aç">
+          <span aria-hidden="true">📊</span>
+          <span>Verim</span>
+        </button>
+        <button id="yolButton" class="icon-button" type="button" aria-label="Proje yolunu aç">
+          <span aria-hidden="true">🧭</span>
+          <span>Yol</span>
+        </button>
+        <button id="kadroButton" class="icon-button" type="button" aria-label="Toplantı kadrosunu aç">
+          <span aria-hidden="true">👥</span>
+          <span>Kadro</span>
+        </button>
+        <button id="cardsButton" class="icon-button" type="button" aria-label="Kartları aç">
+          <span aria-hidden="true">🎭</span>
+          <span>Kartlar</span>
+        </button>
+        <button id="cleanButton" class="icon-button" type="button" aria-label="Temiz metni aç">
+          <span aria-hidden="true">📄</span>
+          <span>Temiz metin</span>
+        </button>
+        <button id="senaryoButton" class="icon-button" type="button" aria-label="Senaryo ve çekim listesini aç">
+          <span aria-hidden="true">🎬</span>
+          <span>Senaryo</span>
+        </button>
+        <button id="destekButton" class="icon-button" type="button" aria-label="Hata bildir">
+          <span aria-hidden="true">🐞</span>
+          <span>Hata bildir</span>
+        </button>
+        <button id="settingsButton" class="icon-button" type="button" aria-label="Bu odanın ayarlarını aç">
+          <span aria-hidden="true">⚙</span>
+          <span>Oda ayarları</span>
+        </button>
+        <button id="rightToggle" class="icon-button panel-toggle" type="button" aria-label="Odalar panelini aç ya da kapat" aria-controls="rightPanel" title="Odalar paneli">
+          <span aria-hidden="true">▥</span>
+          <span>Odalar</span>
+        </button>
+        </span>
+      </header>
+
+      <section id="roster" class="roster" aria-label="Odadakiler" hidden>
+        <span class="roster-label">Odada</span>
+        <span id="rosterChips" class="roster-chips"></span>
+        <span id="rosterPurpose" class="roster-purpose"></span>
+      </section>
+
+      <section id="yolBar" class="yol-bar" aria-label="Proje yolu" hidden>
+        <div id="yolSteps" class="yol-steps"></div>
+        <div class="yol-now">
+          <span id="yolText" role="status"></span>
+          <span class="yol-actions">
+            <button id="yolNext" type="button" class="update-now" hidden>Geçelim</button>
+            <button id="yolStay" type="button" class="ghost-button small" hidden>Biraz daha çalışalım</button>
+          </span>
+        </div>
+      </section>
+
+      <main class="workspace">
+        <p id="tierLabel" class="tier-label" hidden></p>
+        <section id="meetStage" class="meet-stage" aria-label="Toplantı" hidden>
+          <div class="meet-head">
+            <div>
+              <p id="meetKind" class="eyebrow">TOPLANTI</p>
+              <h2 id="meetAgenda">Toplantı</h2>
+            </div>
+            <div class="meet-head-side">
+              <span id="meetTimer" class="meet-timer" title="Toplantı süresi">00:00</span>
+              <span id="meetLive" class="meet-live" role="status"></span>
+            </div>
+          </div>
+          <div id="meetEnded" class="meet-ended" hidden>
+            <span id="meetEndedText"></span>
+            <button id="meetReopen" type="button" class="meet-btn">↺ Yeniden aç</button>
+          </div>
+          <div id="meetShareBox" class="meet-share" hidden>
+            <video id="meetShareVideo" class="meet-share-video" autoplay muted playsinline aria-label="Paylaşılan ekran"></video>
+            <div class="meet-share-bar">
+              <button id="meetShareShow" type="button" class="meet-btn start">📤 Toplantıya göster</button>
+              <button id="meetShareStop" type="button" class="meet-btn danger">Paylaşımı durdur</button>
+              <span id="meetShareNote" class="doc-hint" role="status">Ekranın yalnız senin tarayıcında görünür. "Toplantıya göster" dersen o anki kare bir sonraki mesajda Claude ve ChatGPT'ye gider.</span>
+            </div>
+          </div>
+          <div id="meetGrid" class="meet-grid"></div>
+          <div id="meetPicker" class="meet-picker" hidden>
+            <select id="meetPick" aria-label="Toplantıya eklenecek kişi"></select>
+            <button id="meetPickAdd" type="button" class="update-now">Ekle</button>
+            <button id="meetPickClose" type="button" class="ghost-button small">Vazgeç</button>
+            <span id="meetPickNote" class="doc-hint" role="status"></span>
+          </div>
+          <div id="meetEndBox" class="meet-picker meet-endbox" hidden>
+            <strong>Toplantıyı bitir</strong>
+            <button id="meetEndReport" type="button" class="update-now">Raporla bitir · 1 çağrı</button>
+            <button id="meetEndFree" type="button" class="ghost-button small">Yalnız bitir · ücretsiz özet</button>
+            <button id="meetEndCancel" type="button" class="ghost-button small">Vazgeç</button>
+            <span class="doc-hint">Rapor: ne konuşuldu, kararlar, yapılacaklar. Ücretsiz özet model çağırmaz; kim ne dedi ve toparlayanın kararları.</span>
+          </div>
+          <div class="meet-bar">
+            <button id="meetStart" type="button" class="meet-btn start">▶ Toplantıyı başlat</button>
+            <button id="meetTalk" type="button" class="meet-btn">✋ Söz al</button>
+            <button id="meetDict" type="button" class="meet-btn">🎙 Konuş</button>
+            <button id="meetAdd" type="button" class="meet-btn">＋ Kişi ekle</button>
+            <button id="meetShare" type="button" class="meet-btn">🖥 Ekran paylaş</button>
+            <button id="meetCam" type="button" class="meet-btn" aria-pressed="false">📷 Kameram</button>
+            <button id="meetLayout" type="button" class="meet-btn" title="Konuşan büyük görünsün ya da herkes eşit">▦ Galeri</button>
+            <button id="meetSound" type="button" class="meet-btn" aria-pressed="false" title="Gelen yanıtları kişilere ayrı seslerle okur">🔊 Sesli dinle</button>
+            <button id="meetStop" type="button" class="meet-btn danger" hidden>⏹ Durdur</button>
+            <button id="meetEnd" type="button" class="meet-btn danger-soft">🔚 Toplantıyı bitir</button>
+            <a id="meetMinutes" class="meet-btn" href="/api/toplanti/tutanak" download="toplanti-tutanagi.md">⬇ Tutanak</a>
+            <button id="meetHide" type="button" class="meet-btn ghost">Görünümü kapat</button>
+          </div>
+          <div class="meet-react" role="group" aria-label="Tepkiler (yalnız senin ekranında görünür)">
+            <button type="button" class="meet-emoji" data-emoji="👍" aria-label="Beğendim">👍</button>
+            <button type="button" class="meet-emoji" data-emoji="👏" aria-label="Alkış">👏</button>
+            <button type="button" class="meet-emoji" data-emoji="❤️" aria-label="Kalp">❤️</button>
+            <button type="button" class="meet-emoji" data-emoji="❓" aria-label="Soru">❓</button>
+            <button type="button" class="meet-emoji" data-emoji="✋" aria-label="El kaldır">✋</button>
+          </div>
+          <p id="meetNote" class="field-hint"></p>
+        </section>
+        <section id="chatPanel" class="chat-panel" aria-label="Ortak sohbet">
+          <div id="emptyState" class="empty-state">
+            <div class="empty-mark">Y</div>
+            <h2>İlk fikri sen at.</h2>
+            <p data-dil="html">Normal mesaj tüm akışı başlatır. <code>@claude</code>, <code>@gpt</code> veya <code>@gemini</code> yalnızca seçtiğin modeli çağırır (açıksa). Birden fazla etiket yazarsan yazdığın sırayla birer kez çalışırlar.</p>
+            <div id="yolStart" class="yol-start" hidden>
+              <p id="yolStartGoal"></p>
+              <p>Başlamak için şunu yazabilirsin: <q id="yolStartText"></q></p>
+              <button id="yolStartUse" type="button" class="ghost-button small">Mesaja koy</button>
+            </div>
+          </div>
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <div id="frontPanel" class="front-panel" hidden>
+            <div id="frontCards" class="front-cards"></div>
+            <details id="packBox" class="pack-box">
+              <summary>Kendim kurarım: paket ya da toplantı seç</summary>
+              <p class="field-hint">Paket seçince yeni proje açılır ve kurulum ekranı o pakete hazır gelir; ücretsizdir. Toplantıda türünü seç, kişileri sonra ekleyip çıkarırsın. İstediğin an buraya dönüp Moderatör'e sorabilirsin.</p>
+              <p class="eyebrow">MESLEK PAKETLERİ</p>
+              <div id="packGrid" class="pack-grid"></div>
+              <p class="eyebrow">TOPLANTI KUR</p>
+              <div id="meetTypes" class="pack-grid meet-types"></div>
+              <input id="meetAgendaInput" type="text" maxlength="400" placeholder="Gündem (isteğe bağlı): ör. Ramazan Reels'leri için ilk fikirler" aria-label="Toplantı gündemi" />
+              <p id="packNote" class="doc-hint" role="status"></p>
+            </details>
+          </div>
+        </section>
+
+        <footer class="composer-wrap">
+          <div id="limitStrip" class="limit-strip" role="status" hidden></div>
+          <div id="runStatus" class="run-status" role="status">
+            <span id="statusDot" class="status-dot"></span>
+            <span id="statusText">Bağlanıyor…</span>
+            <button id="stopButton" class="stop-button" type="button" hidden>Durdur</button>
+          </div>
+          <div id="approvalBox" class="approval-box" role="alertdialog" aria-labelledby="approvalText" hidden>
+            <p id="approvalText"></p>
+            <div class="approval-actions">
+              <button id="approveAll" type="button" class="update-now">Hepsi konuşsun</button>
+              <button id="approveTrim" type="button" class="ghost-button small">Sınıra indir</button>
+              <button id="approveNo" type="button" class="ghost-button small">Vazgeç</button>
+            </div>
+          </div>
+          <div id="docBar" class="doc-bar">
+            <input id="docInput" type="file" accept=".pdf,.txt,.md,.markdown,.fountain" hidden />
+            <button id="docAttach" class="attach-button" type="button">📎 Belge ekle</button>
+            <button id="bringButton" class="attach-button" type="button" title="Başka bir yapay zekâdaki bilgilerini ve brief'ini getirmek için hazır prompt'u kopyalar. Model çağırmaz.">📋 Bilgilerimi getir</button>
+            <span id="dictStatus" class="doc-hint" role="status"></span>
+            <span id="docChip" class="doc-chip" hidden>
+              <span id="docName" class="doc-name"></span>
+              <span id="docMeta" class="doc-meta"></span>
+              <button id="docRemove" class="doc-remove" type="button" aria-label="Eki kaldır" title="Eki kaldır">×</button>
+            </span>
+            <span id="docHint" class="doc-hint"></span>
+          </div>
+          <p id="docWarn" class="doc-warn" role="status" hidden></p>
+          <div id="bringBox" class="bring-box" hidden>
+            <p id="bringHint"></p>
+            <textarea id="bringText" rows="5" maxlength="200000" placeholder="Gelen yanıtı buraya yapıştır…" aria-label="Getirilen bilgiler"></textarea>
+            <div class="approval-actions">
+              <button id="bringAttach" type="button" class="update-now">Belge olarak ekle</button>
+              <button id="bringCopy" type="button" class="ghost-button small">Prompt'u yeniden kopyala</button>
+              <button id="bringClose" type="button" class="ghost-button small">Kapat</button>
+            </div>
+          </div>
+          <section id="voicePanel" class="voice-panel" aria-label="Sesli konuşma" hidden>
+            <div class="vp-top">
+              <div id="voiceWho" class="vp-who" role="radiogroup" aria-label="Kimle konuşmak istersin?"></div>
+              <button id="voiceClose" type="button" class="vp-close" aria-label="Sesli konuşmayı kapat">×</button>
+            </div>
+            <div class="vp-main">
+              <button id="voiceOrb" type="button" class="vp-orb" aria-label="Dinle, duraklat ya da sözü kes"><span></span></button>
+              <div class="vp-text">
+                <b id="voiceState" role="status"></b>
+                <span id="voiceLiveLabel" class="vp-live-label">Duyduğum</span>
+                <span id="voiceLive" class="vp-live" aria-live="polite"></span>
+                <small id="voiceHelp" class="vp-help"></small>
+              </div>
+            </div>
+            <div class="vp-actions">
+              <button id="voicePause" type="button" class="ghost-button small" hidden>Duraklat</button>
+              <button id="voiceKur" type="button" class="ghost-button small" hidden>Yerel ses tanımayı kur</button>
+              <button id="voiceSafari" type="button" class="ghost-button small" hidden>Safari'de aç</button>
+              <button id="voiceChrome" type="button" class="ghost-button small" hidden>Chrome'da aç</button>
+            </div>
+          </section>
+          <form id="composer" class="composer">
+            <textarea id="messageInput" rows="1" maxlength="100000" placeholder="Bir sahne, fikir veya yönlendirme yaz…" aria-label="Mesaj"></textarea>
+            <span class="composer-tools">
+              <button id="dictButton" class="mic-button" type="button" aria-label="Dikte: konuşarak yaz" title="Dikte: konuşarak yaz (Türkçe). Komutlar: nokta, virgül, soru işareti, ünlem, yeni satır. Kredi harcamaz.">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </button>
+              <button id="voiceButton" class="mic-button voice-button" type="button" aria-label="Sesli konuşma" title="Sesli konuşma: kimle konuşacağını seçersin (moderatör, Claude, ChatGPT, Gemini). Konuşursun, susunca gönderir, yanıtı sesli okur, yine dinler. Bir yapay zekâyla her konuşma 1 çağrı.">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              </button>
+              <button id="sendButton" class="send-button" type="submit" aria-label="Gönder">
+                <span>Gönder</span><span aria-hidden="true">↑</span>
+              </button>
+            </span>
+          </form>
+          <p id="costLine" class="cost-line" role="status"></p>
+          <p class="hint" data-dil="html"><kbd>Enter</kbd> gönderir · <kbd>Shift</kbd> + <kbd>Enter</kbd> yeni satır · Geçmiş odanın <strong>sohbet.md</strong> dosyasında tutulur</p>
+        </footer>
+
+      </main>
+    </div>
+
+    <aside id="rightPanel" class="right-panel" aria-label="Odalar, akış ve bağlam">
+      <div class="rp-head">
+        <div class="rp-tabs" role="tablist">
+          <button type="button" class="rp-tab active" data-tab="odalar" role="tab"><span aria-hidden="true">☰</span> Odalar</button>
+          <button type="button" class="rp-tab" data-tab="akis" role="tab" id="flowTab"><span aria-hidden="true">≋</span> Akış</button>
+          <button type="button" class="rp-tab" data-tab="baglam" role="tab"><span aria-hidden="true">📎</span> Bağlam</button>
+        </div>
+        <button id="addChildRoom" type="button" class="rp-icon" title="Bulunduğun odanın altına yeni oda aç" aria-label="Yeni alt oda">＋</button>
+        <button id="rightClose" type="button" class="rp-icon rp-close" aria-label="Paneli kapat">×</button>
+      </div>
+
+      <section id="projectPanel" class="rp-body" data-pane="odalar" aria-label="Odalar">
+        <input id="roomSearch" class="rp-search" type="search" maxlength="60" placeholder="Odalarda ara" aria-label="Odalarda ara" />
+        <div id="roomList" class="room-list"></div>
+        <p id="roomListEmpty" class="field-hint" hidden data-dil="html">Bu konunun başka odası yok. İşi bölmek istersen üstteki <strong>＋</strong> ile alt oda aç; moderatör ona görev verebilir.</p>
+        <button id="convertTopic" type="button" class="room-add busy-lock" hidden title="Üstte bir ana oda açılır: sen moderatörle konuşursun, o işi bu odalara dağıtır. Hiçbir oda silinmez.">⇪ Moderatörlü yapıya geç</button>
+      </section>
+
+      <section class="rp-body" data-pane="akis" aria-label="Genel akış" hidden>
+        <div class="tier-head">
+          <span id="flowLive" class="flow-live" role="status"></span>
+          <button id="replayButton" type="button" class="ghost-button small">⏵ Geri oynat</button>
+        </div>
+        <div id="replayBox" class="replay-box" hidden>
+          <select id="replayPick" aria-label="Toplantı seç"></select>
+          <button id="replayPlay" type="button" class="ghost-button small">⏵ Oynat</button>
+          <select id="replaySpeed" aria-label="Hız">
+            <option value="1">1×</option>
+            <option value="2" selected>2×</option>
+            <option value="4">4×</option>
+          </select>
+          <input id="replaySeek" type="range" min="0" max="0" value="0" aria-label="Zaman" />
+          <span id="replayInfo" class="doc-hint"></span>
+          <button id="replayClose" type="button" class="ghost-button small">Kapat</button>
+        </div>
+        <div id="flowList" class="flow-list" aria-live="polite"></div>
+        <p id="flowEmpty" class="field-hint">Odalarda konuşulanlar burada canlı akar: kim kime görev verdi, kim ne yazdı, hangi rapor geldi.</p>
+      </section>
+
+      <section class="rp-body" data-pane="baglam" aria-label="Bağlam" hidden>
+        <p class="field-hint">Bu konunun bütün odalarına giden bilgiler. Model çağırmaz.</p>
+        <div class="ctx-block">
+          <p class="eyebrow">BELGE</p>
+          <p id="ctxDoc" class="ctx-line">Belge yok.</p>
+          <div class="ctx-actions">
+            <button id="ctxAttach" type="button" class="ghost-button small">📎 Belge ekle</button>
+            <button id="ctxBring" type="button" class="ghost-button small">📋 Bilgilerimi getir</button>
+          </div>
+        </div>
+        <div class="ctx-block">
+          <p class="eyebrow">KARTLAR</p>
+          <p id="ctxCards" class="ctx-line">Karakter, yer ve kural kartları.</p>
+          <div class="ctx-actions"><button id="ctxCardsOpen" type="button" class="ghost-button small">🎭 Kartları aç</button></div>
+        </div>
+        <div class="ctx-block">
+          <p class="eyebrow">TEMİZ METİN (BU ODA)</p>
+          <p id="ctxClean" class="ctx-line">Henüz yok.</p>
+          <div class="ctx-actions"><button id="ctxCleanOpen" type="button" class="ghost-button small">📄 Temiz metni aç</button></div>
+        </div>
+        <div class="ctx-block">
+          <p class="eyebrow">PROJE YOLU</p>
+          <p id="ctxYol" class="ctx-line">Aşamalar ve sıradaki adım.</p>
+          <div class="ctx-actions"><button id="ctxYolOpen" type="button" class="ghost-button small">🧭 Yolu aç</button></div>
+        </div>
+      </section>
+    </aside>
+    <div id="rightBackdrop" class="side-backdrop right-backdrop" hidden></div>
+    </div>
+
+    <div id="yolBackdrop" class="backdrop" hidden></div>
+    <aside id="yolPanel" class="settings-panel yol-panel" aria-label="Proje yolu" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p id="yolEyebrow" class="eyebrow">PROJE YOLU</p>
+          <h2 id="yolTitle">Ne yapıyoruz?</h2>
+        </div>
+        <button id="closeYol" class="close-button" type="button" aria-label="Proje yolunu kapat">×</button>
+      </div>
+
+      <div id="yolTabs" class="yol-tabs" role="tablist">
+        <button type="button" class="kadro-type" data-sekme="film">Senaryo / film</button>
+        <button type="button" class="kadro-type" data-sekme="kampanya">Reels / kampanya</button>
+        <button type="button" class="kadro-type" data-sekme="diger">Ortam kur</button>
+      </div>
+      <p id="yolTabHint" class="field-hint">Senaryo / film: dizi, kısa film, belgesel. Reels / kampanya: sosyal medya, reklam. Ortam kur: uygulama, sosyal medya, kendi işin, inşaat ya da başka bir iş; odalar, ekip, harita ve araç uzmanları seçimlerine göre kurulur. Seçince aşamalar ve hazır ekipler gelir.</p>
+
+      <div id="ekipForm" hidden>
+        <p class="field-hint">Birkaç seçim yap; moderatör sana en uygun ortamı önersin: odalar, her odanın ekibi ve haritası, kullandığın araçlar için uzmanlar. Önerilen ortamı görür, istemediğini çıkarır, kurarsın; odalar ana odanın altına kurulur.</p>
+        <div class="field">
+          <span>1. Alanın ne?</span>
+          <div id="ortamAlan" class="kadro-types"></div>
+        </div>
+        <div class="field">
+          <span>2. Ne yapmak istiyorsun?</span>
+          <textarea id="ekipAciklama" rows="3" maxlength="600" placeholder="Örn. Mahallemizde bir kitap kafe açacağız; iş planı, menü ve açılış etkinliği lazım."></textarea>
+        </div>
+        <div class="field">
+          <span data-dil="html">3. Hangi araçları kullanıyorsun? <small>(birden çok seçebilirsin; her araca bir uzman gelir)</small></span>
+          <div id="ortamArac" class="kadro-types"></div>
+          <input id="ortamAracEk" type="text" maxlength="160" placeholder="Başka araç varsa virgülle yaz: ör. Logo, Primavera" aria-label="Başka araçlar" />
+        </div>
+        <div class="kadro-pair">
+          <div class="field">
+            <span>4. Nasıl bir iş?</span>
+            <div id="ortamRitim" class="kadro-types"></div>
+          </div>
+          <div class="field">
+            <span>5. Kredi</span>
+            <div id="ortamKredi" class="kadro-types"></div>
+          </div>
+        </div>
+        <div class="approval-actions">
+          <button id="ekipAi" type="button" class="update-now">Bana en uygun ortamı öner · 1 çağrı</button>
+          <button id="ekipHazir" type="button" class="ghost-button small">Hazır başlangıç · ücretsiz</button>
+          <button id="ekipBring" type="button" class="ghost-button small">📋 Bilgilerimi getir</button>
+        </div>
+        <div id="ortamNasil" class="ortam-nasil" hidden></div>
+        <div id="ekipList" class="ekip-list"></div>
+        <p id="ekipSummary" class="field-hint"></p>
+        <div class="kadro-footer">
+          <button id="ekipBuild" type="button" class="primary-button" disabled>Ortamı kur</button>
+          <button id="ekipSelf" type="button" class="ghost-button">Kendim kurarım</button>
+        </div>
+      </div>
+
+      <div id="yolForm">
+        <p class="field-hint">Üç kısa soru. Cevaplarına göre iş aşamalara bölünür, her aşamaya hazır bir ekip kurulur ve her aşama ayrı bir oda olur. Bir aşamanın temiz metni sonrakine geçer; geçmeyi sen onaylarsın. Bu ekran model çağırmaz, ücretsizdir.</p>
+
+        <div class="field">
+          <span>1. Ne üreteceksin?</span>
+          <div id="yolNe" class="kadro-types"></div>
+          <textarea id="yolAciklama" rows="3" maxlength="600" placeholder="Kısaca anlat: kimin için, konu, kaç parça, süre. Örn. Belediyenin Ramazan etkinlikleri için 10 Reels."></textarea>
+        </div>
+
+        <div class="field">
+          <span data-dil="html">2. Elinde ne var? <small>(birden çok seçebilirsin)</small></span>
+          <div id="yolElde" class="kadro-types"></div>
+        </div>
+        <div id="yolBring" class="bring-box" hidden>
+          <p>Önceki çalışmanı getir: prompt'u kopyala, bilgilerin olduğu yapay zekâ sohbetine (ChatGPT, Claude…) yapıştır, gelen yanıtı aşağıya yapıştır. Ekip onun üstüne çalışır, fikrini sürdürür. Model çağırmaz.</p>
+          <div class="approval-actions">
+            <button id="yolBringCopy" type="button" class="ghost-button small">📋 Prompt'u kopyala</button>
+          </div>
+          <textarea id="yolBringText" rows="4" maxlength="200000" placeholder="Gelen yanıtı buraya yapıştır…" aria-label="Getirilen bilgiler"></textarea>
+          <div class="approval-actions">
+            <button id="yolBringAttach" type="button" class="ghost-button small">Belge olarak ekle</button>
+            <span id="yolBringNote" class="doc-hint" role="status"></span>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>3. Nerede yayınlanacak?</span>
+          <div id="yolNerede" class="kadro-types"></div>
+        </div>
+
+        <div class="kadro-block">
+          <p class="eyebrow">AŞAMALAR</p>
+          <div id="yolStages" class="yol-stages"></div>
+          <p id="yolSummary" class="field-hint"></p>
+        </div>
+
+        <div class="kadro-footer">
+          <button id="yolBuild" type="button" class="primary-button">Yolu kur</button>
+          <button id="yolSelf" type="button" class="ghost-button">Kendim kurarım</button>
+        </div>
+      </div>
+
+      <div id="yolDone" hidden>
+        <p id="yolDoneText" class="field-hint"></p>
+        <div id="yolDoneList" class="yol-stages"></div>
+        <p class="field-hint" data-dil="html">Yeni bir iş için soldan <strong>+ Yeni konu</strong> aç; yeni konuda bu ekran kendiliğinden gelir.</p>
+      </div>
+      <p id="yolStatus" class="settings-message" role="status"></p>
+    </aside>
+
+    <div id="kadroBackdrop" class="backdrop" hidden></div>
+    <aside id="kadroPanel" class="settings-panel kadro-panel" aria-label="Toplantı kadrosu" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p id="kadroEyebrow" class="eyebrow">TOPLANTI ODASI</p>
+          <h2 id="kadroTitle">Kadro</h2>
+        </div>
+        <button id="closeKadro" class="close-button" type="button" aria-label="Kadroyu kapat">×</button>
+      </div>
+      <p id="kadroIntro" class="field-hint">Bu oda ne için toplandı? Amacı yaz; kimlerin odada olması gerektiğini önerelim, sen seç ve düzenle. Amaç ve odadakiler her yapay zekâya söylenir, herkes neden orada olduğunu bilir.</p>
+
+      <label class="field">
+        <span>Toplantının amacı</span>
+        <textarea id="kadroAmac" rows="3" maxlength="600" placeholder="Örn. Kısa film için ikinci sahneyi yazıyoruz: iki kardeşin kavgası, gerilim yüksek, diyalog doğal olsun."></textarea>
+        <small id="kadroAmacCount" class="card-counter"></small>
+      </label>
+
+      <div class="kadro-pair">
+        <label class="field compact-field">
+          <span>Tür / stil</span>
+          <select id="kadroGenre"></select>
+        </label>
+        <label class="field compact-field">
+          <span>Çalışma şekli</span>
+          <select id="kadroMode"></select>
+        </label>
+      </div>
+      <p id="kadroModeNote" class="field-hint"></p>
+      <div class="kadro-pair">
+        <label class="field check-field">
+          <span class="check-line"><input id="kadroMod" type="checkbox" /> Yönetici seçsin</span>
+          <small>Her mesajda kimin konuşacağını ve modelini seçer. +1 çağrı.</small>
+        </label>
+        <label class="field compact-field">
+          <span>Mesaj başına çağrı sınırı</span>
+          <input id="kadroCap" type="number" min="0" max="50" />
+          <small>0 = sınır yok. Aşılacaksa önce sorar.</small>
+        </label>
+      </div>
+
+      <div class="field">
+        <span data-dil="html">Toplantı türü <small>(tıklayınca o tür için hazır kadro gelir, ücretsiz)</small></span>
+        <div id="kadroTypes" class="kadro-types"></div>
+      </div>
+
+      <div class="kadro-actions">
+        <button id="kadroFree" type="button" class="ghost-button">Amacıma uygun kadroyu öner · ücretsiz</button>
+        <button id="kadroAi" type="button" class="ghost-button">Yapay zekâ önersin · 1 çağrı</button>
+      </div>
+      <p id="kadroNote" class="field-hint" role="status"></p>
+
+      <div class="kadro-block">
+        <p class="eyebrow">ODADAKİLER</p>
+        <div id="kadroHumans" class="kadro-humans"></div>
+        <div id="kadroList" class="kadro-list"></div>
+        <div class="clean-actions">
+          <select id="kadroLibrary" class="kadro-library" aria-label="Rol kütüphanesinden kişi ekle"></select>
+          <button id="kadroAdd" type="button" class="ghost-button small">+ Boş kişi ekle</button>
+          <button id="kadroRestore" type="button" class="ghost-button small" hidden>Mevcut kadroya dön</button>
+        </div>
+        <p id="kadroSummary" class="field-hint"></p>
+      </div>
+
+      <div class="kadro-footer">
+        <button id="kadroEnter" type="button" class="primary-button">Odaya gir</button>
+        <button id="kadroLater" type="button" class="ghost-button">Şimdi değil</button>
+      </div>
+      <p id="kadroStatus" class="settings-message" role="status"></p>
+    </aside>
+
+    <div id="cardsBackdrop" class="backdrop" hidden></div>
+    <aside id="cardsPanel" class="settings-panel cards-panel" aria-label="Kartlar" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">KARAKTER VE DÜNYA</p>
+          <h2>Kartlar</h2>
+        </div>
+        <button id="closeCards" class="close-button" type="button" aria-label="Kartları kapat">×</button>
+      </div>
+      <p class="field-hint" data-dil="html">Karakterleri, yerleri ve yazı kurallarını bir kez yaz. Kartlar bu konuya aittir (konunun bütün odalarında geçerli). <strong>Adı geçince</strong> seçili kartlar yalnız o mesajda modellere gider, <strong>Hep gönder</strong> seçilenler her çağrıya girer. Kısa yaz: her kart krediden yer.</p>
+      <div id="cardList" class="card-list"></div>
+      <div class="clean-actions">
+        <button type="button" class="ghost-button small" data-add-card="karakter">+ Karakter</button>
+        <button type="button" class="ghost-button small" data-add-card="yer">+ Yer</button>
+        <button type="button" class="ghost-button small" data-add-card="kural">+ Kural / ton</button>
+      </div>
+      <p id="cardsSummary" class="field-hint"></p>
+      <p id="cardsStatus" class="settings-message" role="status"></p>
+    </aside>
+
+    <div id="cleanBackdrop" class="backdrop" hidden></div>
+    <aside id="cleanPanel" class="settings-panel clean-panel" aria-label="Temiz metin" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">KABUL EDİLEN METİN</p>
+          <h2>Temiz metin</h2>
+        </div>
+        <button id="closeClean" class="close-button" type="button" aria-label="Temiz metni kapat">×</button>
+      </div>
+      <p class="field-hint">Bu odanın güncel, temiz metni. Her cevabın altındaki "Temiz metne al" ile buraya alırsın; burada elle düzeltebilirsin. Kendiliğinden kaydolur, kredi harcamaz.</p>
+      <textarea id="cleanText" class="clean-text" rows="16" spellcheck="false" placeholder="Henüz bir şey yok. Bir cevabın altındaki &quot;Temiz metne al&quot; düğmesine bas ya da buraya yaz."></textarea>
+      <div class="clean-actions">
+        <button type="button" id="cleanLast" class="ghost-button small">Son cevabı al</button>
+        <button type="button" id="cleanUndo" class="ghost-button small" hidden>Geri al</button>
+        <button type="button" id="cleanCopy" class="ghost-button small">Kopyala</button>
+        <button type="button" id="cleanTxt" class="ghost-button small">TXT indir</button>
+        <button type="button" id="cleanFountain" class="ghost-button small">Fountain indir</button>
+        <button type="button" id="cleanWord" class="ghost-button small">Word indir</button>
+      </div>
+      <p id="cleanStatus" class="settings-message" role="status"></p>
+    </aside>
+
+    <div id="snBackdrop" class="backdrop" hidden></div>
+    <aside id="snPanel" class="settings-panel sn-panel" aria-label="Senaryo ve çekim listesi" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">SENARYO · ÇEKİM LİSTESİ · AĞAÇ · MEKÂN 3B</p>
+          <h2>Senaryo</h2>
+        </div>
+        <button id="snClose" class="close-button" type="button" aria-label="Senaryo ekranını kapat">×</button>
+      </div>
+      <div class="sn-tabs" role="tablist">
+        <button type="button" class="kadro-type active" data-sn-tab="metin" role="tab">Senaryo</button>
+        <button type="button" class="kadro-type" data-sn-tab="cekim" role="tab">Çekim listesi</button>
+        <button type="button" class="kadro-type" data-sn-tab="agac" role="tab">Ağaç</button>
+        <button type="button" class="kadro-type" data-sn-tab="mekan" role="tab">Mekân 3B</button>
+        <span id="snSummary" class="doc-hint"></span>
+      </div>
+
+      <section class="sn-pane" data-sn-pane="metin" aria-label="Senaryo">
+        <p class="field-hint" data-dil="html">Bu projenin senaryosu burada durur. Yaz, yapıştır ya da aşağıdan getir. Sahne başlıkları <b>İÇ.</b> / <b>DIŞ.</b> / <b>INT.</b> / <b>EXT.</b> ile başlarsa kendiliğinden sahnelere bölünür. Kendiliğinden kaydolur, kredi harcamaz.</p>
+        <div class="clean-actions">
+          <button id="snFromClean" type="button" class="ghost-button small">Temiz metinden al</button>
+          <button id="snFromDoc" type="button" class="ghost-button small">Yüklü belgeden al</button>
+          <button id="snFromFile" type="button" class="ghost-button small">Dosyadan yükle</button>
+          <input id="snFile" type="file" accept=".txt,.md,.markdown,.fountain" hidden />
+        </div>
+        <textarea id="snText" class="clean-text sn-text" rows="18" spellcheck="false" placeholder="Senaryoyu buraya yaz ya da yapıştır…" aria-label="Senaryo metni"></textarea>
+        <p class="eyebrow">SAHNELER</p>
+        <div id="snScenes" class="sn-scenes"></div>
+      </section>
+
+      <section class="sn-pane" data-sn-pane="cekim" aria-label="Çekim listesi" hidden>
+        <p class="field-hint" data-dil="html">Not defteri gibi bir çekim listesi. Her çekim bir sahneye bağlıdır; altında <b>sonraki çekime nasıl geçildiğini</b> yazarsın (kesme, solma, ses köprüsü…). Geçiş boşsa kesme sayılır.</p>
+        <div class="sn-bar">
+          <select id="snFilter" aria-label="Sahneye göre süz"></select>
+          <button id="snAdd" type="button" class="update-now">＋ Çekim ekle</button>
+          <button id="snSuggest" type="button" class="ghost-button small" title="Seçili sahne için taslak çekim listesi yazdırır. 1 çağrı harcar; kaydetmeden önce sen seçersin.">Çekim öner · 1 çağrı</button>
+          <button id="snCopy" type="button" class="ghost-button small">Listeyi kopyala</button>
+        </div>
+        <div id="snSuggestBox" class="sn-suggest" hidden></div>
+        <div id="snShots" class="sn-shots"></div>
+        <p id="snShotsEmpty" class="field-hint" hidden data-dil="html">Henüz çekim yok. <b>＋ Çekim ekle</b> ile başla ya da bir sahne seçip <b>Çekim öner</b> de.</p>
+        <datalist id="snPlans"></datalist>
+        <datalist id="snTrans"></datalist>
+      </section>
+
+      <section class="sn-pane" data-sn-pane="agac" aria-label="Ağaç" hidden>
+        <p class="field-hint">Senaryonun not ağacı: senaryo, altında sahneler, altında çekimler ve notları. Sağda sahnelerin birbirine nasıl geçtiği görünür. Notları buradan yazarsın; çekim notlarını Çekim listesinde düzenlersin.</p>
+        <div class="sn-tree-wrap">
+          <div id="snTree" class="sn-tree"></div>
+          <div class="sn-flow-col">
+            <p class="eyebrow">GEÇİŞ AKIŞI</p>
+            <div id="snFlow" class="sn-flow"></div>
+            <p class="field-hint sn-flow-legend" data-dil="html"><b>Düz ok</b> = sıradaki sahne · <b>Kesik ok</b> = geçiş yazılmadı · <b>Yan ok</b> = başka sahneye atlayan geçiş</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sn-pane" data-sn-pane="mekan" aria-label="Mekân 3B" hidden>
+        <p class="field-hint">Çekim öncesi mekân maketi. Yapay zekâ yalnız metin (Sculta betiği) yazar; çizimi bu uygulama senin bilgisayarında yapar: ücretsiz, internetsiz. Gerçekçi görüntü değil, ölçülü kalıptır; mekânı ve kamera açılarını önceden görmek içindir.</p>
+        <div id="mkKurBox" class="sn-suggest" hidden>
+          <p class="eyebrow">SCULTA KURULU DEĞİL</p>
+          <p id="mkKurMetin" class="field-hint"></p>
+          <div class="sn-bar">
+            <button id="mkKur" type="button" class="update-now">Sculta'yı kur · ücretsiz</button>
+          </div>
+        </div>
+        <div class="sn-bar">
+          <select id="mkSahne" aria-label="Hangi mekân"></select>
+          <select id="mkOran" aria-label="Kadraj oranı">
+            <option value="16:9">Yatay 16:9</option>
+            <option value="9:16">Dikey 9:16 (Reels)</option>
+            <option value="1:1">Kare 1:1</option>
+          </select>
+        </div>
+        <textarea id="mkIstek" class="sn-note" rows="2" maxlength="1200" spellcheck="false" placeholder="İsteğe bağlı: mekânı birkaç cümleyle anlat (ör. Ramazan akşamı meydan, kuru yemiş tezgâhı, sıcak ışık). Genel mekân için gerekli." aria-label="Mekân isteği"></textarea>
+        <div class="sn-bar">
+          <button id="mkUzman" type="button" class="update-now" title="Mekân Modelcisi betiği ve kameraları yazar. 1 çağrı harcar; kaydetmeden önce sen görürsün.">Tek uzman: betik öner · 1 çağrı</button>
+          <button id="mkEkip" type="button" class="ghost-button small" title="Sahne Tasarımcısı plan yapar, Modelci betiği yazar, Kamera Planlayıcı kameraları koyar. 3 çağrı harcar.">Modelleme ekibi · 3 çağrı</button>
+          <button id="mkCiz" type="button" class="ghost-button small" title="Betiği bu bilgisayarda çizer. Kredi harcamaz.">Çiz · ücretsiz</button>
+          <button id="mkDuzelt" type="button" class="ghost-button small" title="Programın verdiği hatayı Modelci'ye gösterip düzelttirir. 1 çağrı harcar." hidden>Hatayı düzelt · 1 çağrı</button>
+        </div>
+        <p id="mkPlan" class="field-hint mk-plan" hidden></p>
+        <textarea id="mkBetik" class="clean-text sn-text mk-betik" rows="12" spellcheck="false" placeholder="Sculta betiği. Öneri iste, ya da kendin yaz ya da yapıştır." aria-label="Sculta betiği"></textarea>
+        <p class="eyebrow">KAMERALAR</p>
+        <div id="mkKameralar" class="mk-cams"></div>
+        <div class="sn-bar">
+          <button id="mkKameraEkle" type="button" class="ghost-button small">＋ Kamera ekle</button>
+          <span id="mkOlculer" class="doc-hint" role="status"></span>
+        </div>
+        <div id="mkGorunumler" class="mk-views" aria-live="polite"></div>
+        <textarea id="mkNot" class="sn-note" rows="2" maxlength="1500" placeholder="Bu mekân için not (kendiliğinden kaydolur)" aria-label="Mekân notu"></textarea>
+      </section>
+
+      <p id="snStatus" class="settings-message" role="status"></p>
+    </aside>
+
+    <div id="settingsBackdrop" class="backdrop" hidden></div>
+    <aside id="settingsPanel" class="settings-panel" aria-label="Ayarlar" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">BU ODANIN AYARLARI</p>
+          <h2>Roller ve turlar</h2>
+        </div>
+        <button id="closeSettings" class="close-button" type="button" aria-label="Ayarları kapat">×</button>
+      </div>
+
+      <form id="settingsForm">
+        <label class="field check-field">
+          <span class="check-line"><input id="roomOwn" type="checkbox" /> Bu oda için ayrı ayarlar kullan</span>
+          <small id="scopeNote"></small>
+        </label>
+
+        <label class="field compact-field">
+          <span>Tur sayısı</span>
+          <input id="roundsInput" type="number" min="1" max="10" required />
+          <small>Her turda açık olan yapay zekâlar sırayla çalışır (GPT, Claude, Gemini). Gemini son turun sonunda bir kez hakemlik yapar. Tur arttıkça kredi hızlı biter.</small>
+        </label>
+
+        <label class="field compact-field">
+          <span>Çalışma şekli</span>
+          <select id="modeSelect"></select>
+          <small id="modeNote"></small>
+        </label>
+
+        <label class="field compact-field">
+          <span>Senaryo bilgisi</span>
+          <select id="knowledgeSelect">
+            <option value="kartlar">Açık: çekirdek ilkeler + konuyla ilgili kartlar</option>
+            <option value="cekirdek">Yalnız çekirdek ilkeler</option>
+            <option value="kapali">Kapalı</option>
+          </select>
+          <small>Yapay zekâlar senaryo zanaatının genel ilkelerini (45 kart: yapı, sahne, karakter, diyalog, biçim, süreç) bilerek çalışır. Çekirdek ilkeler kısadır (yaklaşık 850 karakter); kart yalnız mesajın konusu tutarsa eklenir, bir çağrıya en çok 3 kart (toplam yaklaşık 4.500 karakter) girer. Senin talimatın, notların ve kartların her zaman önce gelir. Hangi kartların gideceği mesaj kutusunun altında yazar.</small>
+        </label>
+
+        <div class="settings-group">
+          <h3>Yönetici ve çağrı sınırı</h3>
+          <label class="field check-field">
+            <span class="check-line"><input id="modOn" type="checkbox" /> Yönetici her mesajda kimin konuşacağını seçsin</span>
+            <small>Yönetici içerik yazmaz: mesaja göre gereken kişileri ve model seviyelerini seçer, gerekirse sana soru ya da görev bırakır. Her mesajda 1 çağrı ekler; basit mesajlarda toplamı azaltır. @ ile kişi seçersen yönetici çalışmaz.</small>
+          </label>
+          <div class="kadro-pair">
+            <label class="field compact-field">
+              <span>Yönetici hangi yapay zekâ</span>
+              <select id="modEngine"></select>
+            </label>
+            <label class="field compact-field">
+              <span>Yöneticinin modeli</span>
+              <select id="modLevel"></select>
+            </label>
+          </div>
+          <label class="field compact-field">
+            <span>Mesaj başına çağrı sınırı</span>
+            <input id="capInput" type="number" min="0" max="50" />
+            <small>0 = sınır yok. Bir mesaj bundan çok çağrı isteyecekse çalışmadan önce sorar: hepsi konuşsun, sınıra indir ya da vazgeç. @ ile seçtiğin kişiler sınıra takılmaz.</small>
+          </label>
+        </div>
+
+        <p class="field-hint" data-dil="html">Her yapay zekâyı açıp kapatabilir, ona hazır bir rol verebilir ya da rolü kendin yazabilirsin. Kapalı olan çalışmaz, kredi harcamaz. <strong>Model</strong> kutusu o kişinin hangi güçte modelle çalışacağını seçer: Güçlü en iyisidir ama abonelik sınırını daha hızlı doldurur; Otomatik'te yönetici açıksa o seçer, kapalıysa aracın kendi modeli çalışır.</p>
+
+        <div class="field role-field gpt-field" data-model="gpt">
+          <div class="role-head">
+            <span class="role-title"><i></i> GPT</span>
+            <label class="check-line"><input type="checkbox" class="on-box" /> Katılsın</label>
+          </div>
+          <div class="role-tools">
+            <select class="preset" aria-label="GPT için hazır rol"></select>
+            <select class="level" aria-label="GPT için model"></select>
+          </div>
+          <textarea id="gptRole" rows="5" maxlength="4000" required></textarea>
+        </div>
+        <div class="field role-field claude-field" data-model="claude">
+          <div class="role-head">
+            <span class="role-title"><i></i> Claude</span>
+            <label class="check-line"><input type="checkbox" class="on-box" /> Katılsın</label>
+          </div>
+          <div class="role-tools">
+            <select class="preset" aria-label="Claude için hazır rol"></select>
+            <select class="level" aria-label="Claude için model"></select>
+          </div>
+          <textarea id="claudeRole" rows="5" maxlength="4000" required></textarea>
+        </div>
+        <div class="field role-field gemini-field" data-model="gemini">
+          <div class="role-head">
+            <span class="role-title" data-dil="html"><i></i> Gemini <small>(isteğe bağlı, ücretsiz Google hesabı yeter)</small></span>
+            <label class="check-line"><input type="checkbox" class="on-box" /> Katılsın</label>
+          </div>
+          <div class="role-tools">
+            <select class="preset" aria-label="Gemini için hazır rol"></select>
+            <select class="level" aria-label="Gemini için model"></select>
+          </div>
+          <textarea id="geminiRole" rows="5" maxlength="4000" required></textarea>
+        </div>
+
+        <div class="extras-block">
+          <h3>Ek katılımcılar</h3>
+          <p class="field-hint">Aynı yapay zekâyı farklı bir adla ve farklı bir rolle bir kez daha katabilirsin (ör. "Diyalog ustası" olarak Claude). En fazla 8. Her tur, GPT ve Claude'dan sonra sırayla çalışırlar; her biri ayrı bir çağrıdır. "Sonda konuşsun" işaretli olan yalnız en sonda bir kez konuşur. "Yalnız şu sözcükler geçince" kutusu doluysa o kişi her mesajda değil, konusu geçince ya da @ ile çağrılınca konuşur.</p>
+          <div id="extraList"></div>
+          <button type="button" id="addExtra" class="ghost-button">+ Ek katılımcı ekle</button>
+        </div>
+
+        <p class="field-hint app-settings-link">Bağlantılar, ses, görünüm, bildirim, kullanım ve güncelleme <button type="button" id="openAppSettings" class="link-button">Uygulama ayarları</button>'nda (sol altta adına tıkla).</p>
+
+        <p id="settingsMessage" class="settings-message" role="status"></p>
+        <button class="primary-button" type="submit">Ayarları kaydet</button>
+      </form>
+    </aside>
+
+    <div id="appSettings" class="app-settings" role="dialog" aria-modal="true" aria-labelledby="asTitle" hidden>
+      <div class="as-window">
+        <nav class="as-nav" aria-label="Ayar bölümleri">
+          <input id="asSearch" class="side-search" type="search" maxlength="40" placeholder="Ayarlarda ara" aria-label="Ayarlarda ara" />
+          <button type="button" class="as-tab" data-sec="profil"><span aria-hidden="true">◉</span> Profil</button>
+          <button type="button" class="as-tab" data-sec="kisisel"><span aria-hidden="true">✦</span> Kişiselleştirme</button>
+          <hr />
+          <button type="button" class="as-tab" data-sec="gorunum"><span aria-hidden="true">◧</span> Görünüm</button>
+          <button type="button" class="as-tab" data-sec="ses"><span aria-hidden="true">♪</span> Ses</button>
+          <button type="button" class="as-tab" data-sec="bildirim"><span aria-hidden="true">◎</span> Bildirimler</button>
+          <hr />
+          <button type="button" class="as-tab" data-sec="baglanti"><span aria-hidden="true">⇄</span> Yapay zekâ bağlantıları</button>
+          <button type="button" class="as-tab" data-sec="kullanim"><span aria-hidden="true">▤</span> Kullanım</button>
+          <button type="button" class="as-tab" data-sec="zamanli"><span aria-hidden="true">⏲</span> Zamanlı turlar</button>
+          <button type="button" class="as-tab" data-sec="ogrenilen"><span aria-hidden="true">✚</span> Öğrenilenler</button>
+          <button type="button" class="as-tab" data-sec="gizlilik"><span aria-hidden="true">⌂</span> Gizlilik ve veriler</button>
+          <hr />
+          <button type="button" class="as-tab" data-sec="guncelleme"><span aria-hidden="true">↻</span> Güncelleme ve sürüm</button>
+        </nav>
+        <div class="as-body">
+          <header class="as-head">
+            <h2 id="asTitle">Profil</h2>
+            <button id="asClose" class="close-button" type="button" aria-label="Uygulama ayarlarını kapat">×</button>
+          </header>
+          <div class="as-scroll">
+
+          <section class="as-sec" data-sec="profil" data-title="Profil">
+            <div class="as-row">
+              <div><b>Ad</b><small>Sohbette görünen adın. Kurulumda verildi; geçmiş sohbetler bu adla okunduğu için buradan değişmez.</small></div>
+              <span class="as-value"><span id="asAvatar" class="side-avatar" aria-hidden="true">F</span> <span id="asName"></span></span>
+            </div>
+            <label class="as-row">
+              <div><b>Yapay zekâlar sana nasıl hitap etsin?</b><small>Ör. Fatih abi. Boşsa adınla.</small></div>
+              <input id="pfHitap" class="as-input" type="text" maxlength="60" autocomplete="off" />
+            </label>
+            <label class="as-row">
+              <div><b>Dil / Language</b><small>Arayüz ve yapay zekâ yanıtları bu dilde olur. Eski sohbetler çevrilmez.</small></div>
+              <select id="pfDil" class="as-input" data-dil="yok"><option value="tr">Türkçe</option><option value="en">English</option></select>
+            </label>
+            <label class="as-row">
+              <div><b>İşini en iyi hangisi tanımlıyor?</b><small>Ekip önerileri ve örnekler buna göre olur.</small></div>
+              <select id="pfIs" class="as-input"><option value="">Seçilmedi</option></select>
+            </label>
+            <div class="as-row">
+              <div><b>Profil rengi</b><small>Sol alttaki ve mesajlarındaki baş harfin rengi. Bu tarayıcıda saklanır.</small></div>
+              <div id="asColors" class="as-colors" role="radiogroup" aria-label="Profil rengi"></div>
+            </div>
+          </section>
+
+          <section class="as-sec" data-sec="kisisel" data-title="Kişiselleştirme" hidden>
+            <label class="as-row as-col">
+              <div><b>Yapay zekâlar senin hakkında neyi bilsin?</b><small>İşin, müşterin, ekibin, üslubun… Her konuda geçerli.</small></div>
+              <textarea id="pfHakkimda" class="as-input" rows="4" maxlength="1500" placeholder="Ör. Başakşehir Belediyesi için Ramazan Reels kampanyası hazırlıyorum. Kısa, sıcak, yerel bir dil seviyorum."></textarea>
+            </label>
+            <label class="as-row as-col">
+              <div><b>Yanıtlarda neye dikkat etsinler?</b><small>Moderatöre gitmez; yalnız konuşan ekibe gider.</small></div>
+              <textarea id="pfTercihler" class="as-input" rows="3" maxlength="1500" placeholder="Ör. Örnek ver, resmi dil kullanma, maddelerle yaz."></textarea>
+            </label>
+            <label class="as-row">
+              <div><b>Yanıt uzunluğu</b><small>Bütün yapay zekâlara gider. Tam bir metin istersen (sahne, senaryo, liste, prompt) yine yazarlar ama giriş ve açıklama eklemezler.</small></div>
+              <select id="lengthSelect" class="as-input">
+                <option value="kisa">Kısa: en çok 120 kelime ya da 6 madde</option>
+                <option value="orta">Orta: en çok 250 kelime</option>
+                <option value="serbest">Serbest: sınır yok</option>
+              </select>
+            </label>
+            <label class="as-row">
+              <div><b>Bunları yapay zekâlara gönder</b><small>Her çağrının başına kısa bir not olarak eklenir. Çağrı sayısı değişmez; istem biraz uzar.</small></div>
+              <input id="pfGonder" class="as-switch" type="checkbox" />
+            </label>
+          </section>
+
+          <section class="as-sec" data-sec="gorunum" data-title="Görünüm" hidden>
+            <div class="as-row">
+              <div><b>Yazı boyutu</b><small>Bütün ekran büyür ya da küçülür.</small></div>
+              <div id="apBoyut" class="as-seg" role="radiogroup" aria-label="Yazı boyutu">
+                <button type="button" data-v="kucuk">Küçük</button><button type="button" data-v="normal">Normal</button><button type="button" data-v="buyuk">Büyük</button>
+              </div>
+            </div>
+            <div class="as-row">
+              <div><b>Mesaj aralığı</b><small>Sıkı: ekrana daha çok mesaj sığar.</small></div>
+              <div id="apAralik" class="as-seg" role="radiogroup" aria-label="Mesaj aralığı">
+                <button type="button" data-v="rahat">Rahat</button><button type="button" data-v="sik">Sıkı</button>
+              </div>
+            </div>
+            <div class="as-row">
+              <div><b>Sağ panel açılışta</b><small>Odalar, Akış, Bağlam paneli.</small></div>
+              <div id="apPanel" class="as-seg" role="radiogroup" aria-label="Sağ panel açılışta">
+                <button type="button" data-v="son">Son hâli</button><button type="button" data-v="acik">Açık</button><button type="button" data-v="kapali">Kapalı</button>
+              </div>
+            </div>
+          <div class="settings-group bar-settings">
+            <h3>Üst çubuk</h3>
+            <label class="check-line"><input id="barSticky" type="checkbox" /> Sayfa kayarken üstte sabit kalsın</label>
+            <p class="field-hint">Görünecek düğmeler (Oda ayarları hep görünür):</p>
+            <div id="barButtons" class="bar-buttons"></div>
+            <p class="field-hint">Hemen uygulanır, kaydetmen gerekmez. Bu tarayıcıda saklanır.</p>
+          </div>
+            <p class="field-hint">Görünüm ayarları hemen uygulanır ve bu tarayıcıda saklanır.</p>
+          </section>
+
+          <section class="as-sec" data-sec="ses" data-title="Ses" hidden>
+            <div class="as-row">
+              <div><b>Sesli konuşma kiminle başlasın?</b><small>Dalga düğmesine basınca.</small></div>
+              <select id="vsKim" class="as-input">
+                <option value="sor">Her seferinde sor</option>
+                <option value="oda">Moderatör / odadaki ekip</option>
+                <option value="claude">Claude</option>
+                <option value="gpt">ChatGPT</option>
+                <option value="gemini">Gemini</option>
+              </select>
+            </div>
+            <div class="as-row">
+              <div><b>Susunca gönderme süresi</b><small>Konuşman bittikten bu kadar sonra gönderilir.</small></div>
+              <div id="vsSure" class="as-seg" role="radiogroup" aria-label="Susunca gönderme süresi">
+                <button type="button" data-v="1300">Kısa</button><button type="button" data-v="1800">Normal</button><button type="button" data-v="2800">Uzun</button>
+              </div>
+            </div>
+            <div class="as-row">
+              <div><b>Okuma hızı</b><small>Yanıtların sesli okunma hızı.</small></div>
+              <div id="vsHiz" class="as-seg" role="radiogroup" aria-label="Okuma hızı">
+                <button type="button" data-v="0.9">Yavaş</button><button type="button" data-v="1">Normal</button><button type="button" data-v="1.15">Hızlı</button><button type="button" data-v="1.3">Çok hızlı</button>
+              </div>
+            </div>
+            <div class="as-row">
+              <div><b>Okuma sesi</b><small>Bu Mac'teki Türkçe sesler.</small></div>
+              <span class="as-value"><select id="vsSes" class="as-input"></select> <button type="button" id="vsDene" class="ghost-button small">Dinle</button></span>
+            </div>
+            <div class="as-row">
+              <div><b>Ses tanıma</b><small id="vsTanima"></small><small id="vsKurNot" class="as-note" role="status"></small></div>
+              <span class="as-value"><button type="button" id="vsKur" class="ghost-button small" hidden>Yerel ses tanımayı kur</button> <button type="button" id="vsSafari" class="ghost-button small">Safari'de aç</button></span>
+            </div>
+          </section>
+
+          <section class="as-sec" data-sec="bildirim" data-title="Bildirimler" hidden>
+          <label class="field check-field as-row-check">
+            <span class="check-line"><input id="notifyOn" type="checkbox" /> İş bitince Mac bildirimi göster</span>
+            <small>Sayfaya bakarken gösterilmez. Onay beklerken ve yönetici sana soru bıraktığında da haber verir. Bütün odalarda aynıdır.</small>
+          </label>
+          </section>
+
+          <section class="as-sec" data-sec="baglanti" data-title="Yapay zekâ bağlantıları" hidden>
+          <div id="baglantiBlock" class="cli-status-block">
+            <p class="field-hint" data-dil="html">Her yapay zekâ bu Mac'teki kendi aracıyla ve senin hesabınla çalışır. Burada kurulu mu, giriş yapılmış mı görürsün; bakmak kredi harcamaz. Eksik olanda <strong>Bağla</strong>'ya bas: Terminal açılır, resmi kurulumu ve girişi kendisi başlatır, sen tarayıcıda hesabınla girersin.</p>
+            <div id="cliStatuses" class="cli-statuses"></div>
+            <div class="baglanti-alt">
+              <button type="button" id="baglantiKontrol" class="ghost-button small">Yeniden kontrol et</button>
+              <span id="baglantiMesaj" class="baglanti-mesaj" role="status"></span>
+            </div>
+          </div>
+          <details class="settings-group model-names">
+            <summary>Model adları (ileri düzey)</summary>
+            <p class="field-hint">Güçlü, Dengeli ve Hızlı bu adlarla çağrılır. Boş kutu gri yazan hazır adı kullanır; uygulama güncellenince hazır adlar da güncellenir. Hesabında olmayan bir model seçilirse o kişi kendi varsayılan modeliyle yanıtlar ve bunu söyler (1 çağrı daha sayılır). Bütün odalarda aynıdır.</p>
+            <div id="modelNames" class="model-names-grid"></div>
+          </details>
+          </section>
+
+          <section class="as-sec" data-sec="kullanim" data-title="Kullanım" hidden>
+          <div class="cli-status-block usage-block">
+            <div id="usageEngines" class="usage-engines"></div>
+            <p class="field-hint">Araçlar kalan limiti söylemez; yalnız dolunca hata verir. Bu yüzden çubuklar bu uygulamanın son 5 saatte yaptığı çağrıları sayıp tahmini kotayla kıyaslar: kotayı sen yazarsan ya da bir limit dolunca uygulama kendisi öğrenir. Tahmindir, kesin değildir. Bir yapay zekânın limiti dolarsa rolleri bağlı öbürlerine geçer, limit açılınca eski düzene dönülür; bu çağrı harcamaz.</p>
+            <div id="usageTable" class="usage-table"></div>
+            <p id="usageTotals" class="field-hint"></p>
+            <p class="field-hint">Bu tablo yalnız bu uygulamanın bu Mac'te yaptığı çağrıları sayar. Aboneliğinde ne kadar kaldığını uygulama göremez; onu Claude ve ChatGPT'nin kendi sayfasından bakarsın.</p>
+          </div>
+          </section>
+
+          <section class="as-sec" data-sec="zamanli" data-title="Zamanlı turlar" hidden>
+            <p class="field-hint">Bir konunun ana odasına belirli saatte kendiliğinden mesaj gider ve ekip çalışır; sonunda söz sende olur. Yalnız uygulama açıkken çalışır. Sen yazarken ya da başka iş sürerken başlamaz. Çağrı sınırını aşmaz, onay beklemez: aşacak adım sınıra indirilir ya da atlanır. Her tur kredi harcar; kapatınca durur.</p>
+            <div id="zamanliListe" class="zamanli-liste"></div>
+            <p id="zamanliBos" class="field-hint">Zamanlı tur yok. Yeni tur şimdilik bu ekrandan değil, teknik ekip ya da Claude tarafından kurulur.</p>
+          </section>
+
+          <section class="as-sec" data-sec="ogrenilen" data-title="Öğrenilenler" hidden>
+            <p class="field-hint" data-dil="html">Haftalık takip ya da senin yapıştırdığın kartlar burada önce <b>onay bekler</b>. Onayladığın kart, konuya uyan mesajda ilgili üyelerin bilgisine girer. Çağrı sayısı değişmez. Sosyal medya ve yapay zekâ araçlarıyla ilgili kartlar çabuk eskir: süresi dolunca (45–60 gün) kendiliğinden isteme girmez. Kaynak notu modele gitmez.</p>
+            <div id="ogrenilenListe" class="zamanli-liste"></div>
+            <p id="ogrenilenBos" class="field-hint">Henüz kart yok.</p>
+            <div class="as-row">
+              <div>
+                <b>Haftalık takip</b>
+                <small>Kurunca "Haftalık Takip" konusu açılır. Her akşam 20:00'den sonra (uygulama açıkken) GPT canlı internetle arar: ilk iki gün derin tarama, sonra haftada bir tur. Her tur 2 GPT çağrısı, Claude kullanılmaz. Bulunanlar burada onay bekler; durumu Zamanlı turlar'da görürsün.</small>
+                <small id="takipBilgi" class="as-note"></small>
+              </div>
+              <span class="version-actions"><button type="button" id="takipKur" class="ghost-button small">Haftalık takibi kur</button></span>
+            </div>
+            <textarea id="ogrenilenMetin" rows="6" maxlength="60000" placeholder="Kartları buraya yapıştır…" aria-label="Eklenecek kartlar"></textarea>
+            <div class="version-actions">
+              <button type="button" id="ogrenilenEkle" class="ghost-button small">Kartları ekle (çağrı harcamaz)</button>
+              <button type="button" id="ogrenilenIstem" class="ghost-button small">Kart biçimini kopyala</button>
+            </div>
+          </section>
+
+          <section class="as-sec" data-sec="gizlilik" data-title="Gizlilik ve veriler" hidden>
+            <ul class="as-list">
+              <li><b>Sohbetlerin, belgelerin ve ayarların yalnız bu Mac'te durur.</b> <span id="asFolder"></span></li>
+              <li>Yapay zekâ çağrıları senin hesaplarınla yapılır: Claude'a yazdıkların Anthropic'e, ChatGPT'ye OpenAI'a, Gemini'ye Google'a gider.</li>
+              <li>Ses tanıma: Chrome'da ses Google'a, Safari'de ve Mac diktesinde Apple'a gider. Sesli okuma bu Mac'te yapılır.</li>
+              <li>Kişiselleştirme notu yalnız "gönder" açıksa çağrılara eklenir.</li>
+              <li>Haftalık takip kuruluysa GPT yalnız o turlarda canlı internet araması yapar (başka hiçbir işte yapmaz). O turlara kişiselleştirme notun, sohbetlerin ve belgelerin gitmez; yalnız meslek konularını tarayan istem gider.</li>
+              <li>Hata bildir kayıtları GitHub'da herkese açıktır; sohbet ve belge girmez, gönderilmeden önce sana gösterilir.</li>
+              <li>Uygulama parola, API anahtarı ya da oturum bilgisi saklamaz.</li>
+            </ul>
+            <div class="as-row">
+              <div><b>Veri klasörü</b><small>Yedek almak istersen bu klasörü kopyala.</small></div>
+              <button type="button" id="asOpenFolder" class="ghost-button small">Finder'da aç</button>
+            </div>
+            <p id="asFolderMsg" class="field-hint" role="status"></p>
+          </section>
+
+          <section class="as-sec" data-sec="guncelleme" data-title="Güncelleme ve sürüm" hidden>
+            <label class="as-row">
+              <div><b>Güncellemeleri kendiliğinden kur</b><small>Yeni sürüm, uygulama 5 dakikadır boştayken kurulur ve sayfa kendini yeniler; yarım mesaj kaybolmaz. Yeni sürüm açılmazsa eskisi geri gelir. Kapalıysa sol altta Güncelle düğmesi çıkar.</small><span id="autoUpdateNote" class="doc-hint" role="status"></span></div>
+              <input id="autoUpdate" class="as-switch" type="checkbox" />
+            </label>
+          <div class="version-row">
+            <span id="versionText"></span>
+            <span class="version-actions">
+              <button type="button" id="openChanges" class="ghost-button small">Ne değişti</button>
+              <button type="button" id="checkUpdate" class="ghost-button small">Güncellemeyi kontrol et</button>
+            </span>
+          </div>
+          <div class="version-row">
+            <span id="quitHint">Tarayıcı sekmesini kapatmak uygulamayı kapatmaz.</span>
+            <button type="button" id="quitApp" class="ghost-button small">85 Dialab'ı kapat</button>
+          </div>
+            <div class="as-row">
+              <div><b>Yeni sürüm</b><small>Kendiliğinden kurulum kapalıysa sol altta, adının üstünde Güncelle düğmesi görünür. Sohbetlerine ve ayarlarına dokunmaz.</small></div>
+            </div>
+            <div class="as-row">
+              <div><b>Sorun mu çıktı?</b><small>Hata bildir'de ücretsiz teşhis, tek tıkla düzeltme ve Önceki sürüme dön var.</small></div>
+              <button type="button" id="asOpenReport" class="ghost-button small">Hata bildir</button>
+            </div>
+          </section>
+
+          <p id="asMessage" class="settings-message" role="status"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="mapBackdrop" class="backdrop" hidden></div>
+    <aside id="mapPanel" class="settings-panel map-panel" aria-label="Harita" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">HARİTA · kutular ve oklar</p>
+          <h2 id="mapTitle">Kim kime bağlı</h2>
+        </div>
+        <button id="closeMap" class="close-button" type="button" aria-label="Haritayı kapat">×</button>
+      </div>
+      <div class="map-tabs">
+        <button id="mapTabProject" type="button" class="kadro-type">Proje: odalar</button>
+        <button id="mapTabRoom" type="button" class="kadro-type">Oda: kişiler</button>
+        <select id="mapRoomPick" aria-label="Hangi oda"></select>
+      </div>
+      <p id="mapHint" class="field-hint"></p>
+      <div class="map-body">
+        <div id="mapCanvas" class="map-canvas"></div>
+        <div class="map-side-col">
+          <div id="mapSide" class="map-side"></div>
+          <div id="mapAsk" class="map-side map-ask">
+            <p class="eyebrow">NE İSTİYORSUN?</p>
+            <p class="field-hint" data-dil="html">Bu odanın nasıl çalışmasını istediğini yaz ya da bir prompt yapıştır; sana birkaç seçenek sunayım. Önizlersin, beğenirsen <b>Haritayı kaydet</b>.</p>
+            <textarea id="mapAskText" rows="5" maxlength="8000" placeholder="Ör. Önce herkes birbirini görmeden fikir versin, Karşı Ses hepsine itiraz etsin, bütçe geçince Yapımcı da baksın, en sonda Baş Yazar toparlasın." aria-label="Haritadan ne istiyorsun"></textarea>
+            <div class="approval-actions">
+              <button id="mapAskAi" type="button" class="update-now">Seçenek üret · 1 çağrı</button>
+              <button id="mapAskFree" type="button" class="ghost-button small">Hazır şekiller · ücretsiz</button>
+            </div>
+            <div id="mapOptions" class="map-options"></div>
+          </div>
+        </div>
+      </div>
+      <div class="map-legend">
+        <span data-dil="html"><b>Ok</b> = çıktısı oraya gider</span>
+        <span data-dil="html"><b>Sıra</b> = ok gelen herkes bitince konuşur</span>
+        <span data-dil="html"><b>Yan yana</b> = birbirini görmeden</span>
+        <span data-dil="html"><b>Çok ok alan</b> = toparlar</span>
+        <span data-dil="html"><b>⧩ filtre</b> = sözcük geçince açılır</span>
+        <span data-dil="html"><b>✋</b> = önce sana sorar</span>
+        <span data-dil="html"><b>≡ / ¹</b> = yalnız kararlar / yalnız metni</span>
+        <span data-dil="html"><b>📝 Notlar</b> = kararlar konunun notlarına</span>
+        <span data-dil="html"><b>Döngü yok</b> = her iş biter</span>
+      </div>
+      <div class="kadro-footer">
+        <button id="mapSave" type="button" class="primary-button" disabled>Haritayı kaydet</button>
+        <button id="mapTidy" type="button" class="ghost-button">Düzenle</button>
+        <button id="mapReset" type="button" class="ghost-button">Otomatiğe dön</button>
+      </div>
+      <p id="mapStatus" class="settings-message" role="status"></p>
+    </aside>
+
+    <div id="verimBackdrop" class="backdrop" hidden></div>
+    <aside id="verimPanel" class="settings-panel verim-panel" aria-label="Verimlilik" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">VERİMLİLİK · model çağırmadan</p>
+          <h2>Toplantılar ve katkılar</h2>
+        </div>
+        <button id="closeVerim" class="close-button" type="button" aria-label="Verimliliği kapat">×</button>
+      </div>
+      <p class="field-hint" data-dil="html">Sıralama ve kazanan yok: herkes aynı iş için çalışır. Her kişinin kartı ne kattığını gösterir. <b>Yeni</b>: söylediklerinin ne kadarı daha önce söylenmemişti. <b>Karara</b>: ne kadarı toparlayanın metnine girdi. <b>Temize</b>: ne kadarı kabul ettiğin temiz metinde. Sözcük izinden kabaca ölçülür.</p>
+      <select id="verimPick" aria-label="Toplantı seç"></select>
+      <div id="verimBody" class="verim-body"></div>
+    </aside>
+
+    <div id="destekBackdrop" class="backdrop" hidden></div>
+    <aside id="destekPanel" class="settings-panel destek-panel" aria-label="Hata bildir" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">TEKNİK ELEMAN · model çağırmaz</p>
+          <h2 id="destekTitle">Hata bildir</h2>
+        </div>
+        <button id="closeDestek" class="close-button" type="button" aria-label="Hata bildir panelini kapat">×</button>
+      </div>
+      <div class="map-tabs">
+        <button id="destekTabReport" type="button" class="kadro-type active">Bildir</button>
+        <button id="destekTabChanges" type="button" class="kadro-type">Ne değişti</button>
+      </div>
+
+      <section id="destekReport" class="destek-section">
+        <div class="settings-group">
+          <h3>1 · Teknik eleman bakıyor</h3>
+          <p class="field-hint">Bilinen sorunlara ücretsiz bakar. Düzeltebileceği bir şey bulursa yanında düğmesi çıkar; sohbetine, belgelerine ve konularına dokunmaz.</p>
+          <div id="destekChecks" class="destek-checks" aria-live="polite"></div>
+          <button id="destekRecheck" type="button" class="ghost-button small">Yeniden bak</button>
+        </div>
+
+        <div class="settings-group">
+          <h3>2 · Ne oldu?</h3>
+          <div id="destekKinds" class="kadro-types" role="radiogroup" aria-label="Tür">
+            <button type="button" class="kadro-type active" data-tur="hata">Hata: bir şey bozuk</button>
+            <button type="button" class="kadro-type" data-tur="oneri">Öneri: şöyle olsa güzel olur</button>
+          </div>
+          <p id="destekKindHint" class="field-hint"></p>
+          <textarea id="destekText" rows="5" maxlength="4000" placeholder="Ne yapıyordun, ne oldu, ne bekliyordun? Kısa yazman yeter." aria-label="Ne oldu"></textarea>
+          <label class="field compact-field">
+            <span>Adın (Ne değişti listesinde katkı olarak görünür)</span>
+            <input id="destekName" type="text" maxlength="30" />
+          </label>
+          <button id="destekPrepare" type="button" class="primary-button">Raporu hazırla</button>
+        </div>
+
+        <div id="destekSendBox" class="settings-group" hidden>
+          <h3>3 · Gönder</h3>
+          <p class="field-hint" data-dil="html">Gidecek metnin tamamı bu. İstemediğin satırı silebilirsin. Sohbetin, belgelerin, kartların ve notların içine girmez. Kayıt GitHub'da <strong>herkese açık</strong> görünür.</p>
+          <input id="destekTitleText" type="text" maxlength="120" aria-label="Kaydın başlığı" />
+          <textarea id="destekBody" rows="12" spellcheck="false" aria-label="Gidecek metin"></textarea>
+          <div class="clean-actions">
+            <button id="destekGithub" type="button" class="update-now">GitHub'da aç ve gönder</button>
+            <button id="destekCopy" type="button" class="ghost-button small">Kopyala</button>
+          </div>
+          <p class="field-hint" data-dil="html">GitHub sayfasında yalnız <strong>Create</strong> düğmesine basarsın. GitHub hesabın yoksa <strong>Kopyala</strong> de, uygulamayı sana verene gönder. Kayıtlara günde iki kez bakılır: hata düzeltilip güncelleme olarak gelir, mantıklı bulunan öneri uygulanır. Ne yapıldığı Ne değişti listesinde görünür.</p>
+        </div>
+      </section>
+
+      <section id="destekChanges" class="destek-section" hidden>
+        <p id="changesNow" class="field-hint"></p>
+        <div id="changesList" class="changes-list"></div>
+        <div class="settings-group">
+          <h3>Önceki sürüme dön</h3>
+          <p id="rollbackHint" class="field-hint"></p>
+          <div class="clean-actions">
+            <button id="rollbackButton" type="button" class="ghost-button small" hidden>Önceki sürüme dön</button>
+            <button id="rollbackConfirm" type="button" class="update-now" hidden>Evet, dön</button>
+          </div>
+        </div>
+      </section>
+      <p id="destekStatus" class="settings-message" role="status"></p>
+    </aside>
+
+    <div id="gelBackdrop" class="backdrop" hidden></div>
+    <aside id="gelPanel" class="settings-panel destek-panel" aria-label="Geliştirici" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">GELİŞTİRİCİ · kod yazar, test eder</p>
+          <h2>Geliştirici</h2>
+        </div>
+        <button id="gelClose" class="close-button" type="button" aria-label="Geliştirici panelini kapat">×</button>
+      </div>
+      <section class="destek-section">
+        <div class="settings-group">
+          <h3>Ayar</h3>
+          <p class="field-hint">Geliştirme odasındaki bir öneriyi ayrı bir kopyada kodlar; sohbetlerine ve belgelerine dokunmaz. Testler geçmeden hiçbir şey yayınlanmaz, sorulacak bir şey bulursa durur. Yayın yalnız depoya yazma yetkisi olan GitHub hesabıyla çalışır. Varsayılan kapalıdır.</p>
+          <span class="check-line"><input id="gelOpen" type="checkbox" /> Geliştirici açık</span>
+          <label class="field compact-field">
+            <span>Kodu kim yazsın</span>
+            <select id="gelMotor" aria-label="Kodu yazan yapay zekâ">
+              <option value="gpt">ChatGPT (Codex)</option>
+              <option value="claude">Claude</option>
+            </select>
+          </label>
+          <label class="field compact-field">
+            <span>Hazır olunca</span>
+            <select id="gelYayin" aria-label="Yayın kipi">
+              <option value="elle">Bana sor, ben yayınlayayım</option>
+              <option value="otomatik">Temizse kendiliğinden yayınla</option>
+            </select>
+          </label>
+          <button id="gelCheck" type="button" class="ghost-button small">Kontrol et</button>
+          <div id="gelChecks" class="destek-checks" aria-live="polite"></div>
+        </div>
+
+        <div id="gelJob" class="settings-group" hidden>
+          <h3 id="gelJobTitle">İş</h3>
+          <p id="gelJobState" class="field-hint"></p>
+          <ul id="gelJobSteps" class="field-hint"></ul>
+          <div id="gelJobAsk" hidden>
+            <h3>Sana sormam gerekenler</h3>
+            <ul id="gelJobReasons" class="field-hint"></ul>
+          </div>
+          <p id="gelJobFiles" class="field-hint"></p>
+          <p id="gelJobReport" class="field-hint"></p>
+          <p id="gelJobLink" class="field-hint"></p>
+          <div class="clean-actions">
+            <button id="gelPublish" type="button" class="update-now" hidden>Yayınla</button>
+            <button id="gelForce" type="button" class="ghost-button small" hidden>Yine de yayınla</button>
+            <button id="gelStop" type="button" class="ghost-button small" hidden>Durdur</button>
+            <button id="gelDone" type="button" class="ghost-button small" hidden>Kapat</button>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3>Yeni iş</h3>
+          <textarea id="gelOneri" rows="6" maxlength="4000" placeholder="Geliştirme odasındaki öneriyi buraya koy (odadaki cevabın altındaki Geliştiriciye ver düğmesi kendiliğinden koyar)." aria-label="Yapılacak iş"></textarea>
+          <label class="field compact-field">
+            <span>Model seviyesi</span>
+            <select id="gelSeviye" aria-label="Model seviyesi">
+              <option value="">Otomatik (küçük metin işi hızlı, gerisi dengeli)</option>
+              <option value="hizli">Hızlı</option>
+              <option value="dengeli">Dengeli</option>
+              <option value="guclu">Güçlü (en çok harcar)</option>
+            </select>
+          </label>
+          <p class="field-hint">Maliyet: 1 kodlayıcı çağrısı; testler geçmezse 1 çağrı daha. Testler ve denetim ücretsizdir.</p>
+          <button id="gelStart" type="button" class="primary-button">Geliştiriciye ver</button>
+        </div>
+
+      </section>
+      <p id="gelStatus" class="settings-message" role="status"></p>
+    </aside>
+
+    <template id="messageTemplate">
+      <article class="message">
+        <div class="avatar"></div>
+        <div class="bubble">
+          <div class="message-meta"><strong></strong><span></span></div>
+          <div class="message-text"></div>
+        </div>
+      </article>
+    </template>
+
+    <script src="/dil_en.js"></script>
+    <script src="/dil.js"></script>
+    <script src="/degisiklikler.js" defer></script>
+    <script src="/app.js" defer></script>
+    <script src="/harita.js" defer></script>
+    <script src="/senaryo.js" defer></script>
+    <script src="/mekan.js" defer></script>
+  </body>
+</html>
