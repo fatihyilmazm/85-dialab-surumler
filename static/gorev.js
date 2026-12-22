@@ -287,6 +287,95 @@
     }
   }
 
+  // ---- sohbetin altındaki "Bağla" menüsü: bu projeyi Claude'una ya da Codex'ine bağlar, talimatı kopyalar -------------
+  const bg = {
+    dugme: $("#baglaButton"),
+    kutu: $("#baglaBox"),
+    not: $("#baglaNot"),
+    claude: $("#baglaClaude"),
+    codex: $("#baglaCodex"),
+    kaldir: $("#baglaKaldir"),
+    kapat: $("#baglaKapat"),
+    metin: $("#baglaMetin"),
+  };
+
+  function aktifKonu() {
+    return typeof topicsState === "object" && topicsState && topicsState.aktif ? topicsState.aktif.konu : null;
+  }
+
+  function baglaCiz() {
+    const proje = veri.projeler.find((p) => p.id === aktifKonu());
+    let kapali = false;
+    if (!veri.klasor) {
+      bg.not.textContent = "Önce Ayarlar › Resolve köprüsü'nde köprü klasörünü seç.";
+      kapali = true;
+    } else if (!proje) {
+      bg.not.textContent = "Bu proje bağlanamaz: Moderatör ve Geliştirme odası uygulamayı ve kodu yönettiği için bağlanmaz. Öbür projelerde dene.";
+      kapali = true;
+    } else {
+      bg.not.textContent = proje.bagli ? "Bu proje bağlı. Talimatı başka bir projene de kopyalayabilirsin." : "Bu proje henüz bağlı değil.";
+    }
+    bg.claude.disabled = kapali;
+    bg.codex.disabled = kapali;
+    bg.kaldir.hidden = !(proje && proje.bagli);
+  }
+
+  async function baglaAc() {
+    const acik = bg.kutu.hidden;
+    bg.kutu.hidden = !acik;
+    bg.dugme.setAttribute("aria-expanded", String(acik));
+    if (!acik) return;
+    bg.metin.hidden = true;
+    await yukle();
+    baglaCiz();
+  }
+
+  async function baglaYap(kim) {
+    bg.claude.disabled = true;
+    bg.codex.disabled = true;
+    try {
+      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "bagla", konu: aktifKonu(), kim, ac: true }) });
+      listeCiz();
+      baglarCiz();
+      let kopyalandi = false;
+      try {
+        await navigator.clipboard.writeText(veri.talimat);
+        kopyalandi = true;
+      } catch {
+        kopyalandi = false;
+      }
+      bg.metin.value = veri.talimat;
+      bg.metin.hidden = kopyalandi;
+      baglaCiz();
+      if (kopyalandi) {
+        bg.not.textContent = kim === "codex" ? "Bağlandı. Talimat kopyalandı: bağlamak istediğin Codex projesine yapıştır." : "Bağlandı. Talimat kopyalandı: bağlamak istediğin Claude projesine yapıştır.";
+      } else {
+        bg.not.textContent = "Bağlandı. Talimat kopyalanamadı: aşağıdakini seçip kopyala (⌘C), sonra projene yapıştır.";
+        bg.metin.select();
+      }
+    } catch (error) {
+      bg.not.textContent = error.message;
+      bg.claude.disabled = false;
+      bg.codex.disabled = false;
+    }
+  }
+
+  async function baglaKaldir() {
+    bg.kaldir.disabled = true;
+    try {
+      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "bagla", konu: aktifKonu(), ac: false }) });
+      listeCiz();
+      baglarCiz();
+      bg.metin.hidden = true;
+      baglaCiz();
+      bg.not.textContent = "Bağlantı kaldırıldı.";
+    } catch (error) {
+      bg.not.textContent = error.message;
+    } finally {
+      bg.kaldir.disabled = false;
+    }
+  }
+
   // ---- kenar çubuğu uyarısı: birkaç saniyede bir sayıya bakar (ücretsiz) -------------------------------
   async function yokla() {
     if (document.hidden) return;
@@ -307,6 +396,16 @@
   el.kapat.addEventListener("click", paneliKapat);
   el.arka.addEventListener("click", paneliKapat);
   if (el.yonet) el.yonet.addEventListener("change", baglarKaydet);
+  if (bg.dugme) {
+    bg.dugme.addEventListener("click", baglaAc);
+    bg.claude.addEventListener("click", () => baglaYap("claude"));
+    bg.codex.addEventListener("click", () => baglaYap("codex"));
+    bg.kaldir.addEventListener("click", baglaKaldir);
+    bg.kapat.addEventListener("click", () => {
+      bg.kutu.hidden = true;
+      bg.dugme.setAttribute("aria-expanded", "false");
+    });
+  }
   if (el.gunlukKaydet) el.gunlukKaydet.addEventListener("click", baglarKaydet);
   if (el.uyKaydet) el.uyKaydet.addEventListener("click", uyandirKaydet);
   if (el.uyDene) el.uyDene.addEventListener("click", uyandirDene);

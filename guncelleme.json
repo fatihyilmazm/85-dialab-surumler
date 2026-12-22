@@ -1,27 +1,27 @@
 {
-  "surum": "0.38.3",
-  "notlar": "Örnek metinler genelleştirildi: Kişiselleştirme, Proje yolu, toplantı gündemi ve Moderatör kutularındaki örnekler artık gerçek bir kurum ya da kişi adı taşımaz; herhangi bir meslekten kişiye uyan genel örnekler kondu (mimar, diş kliniği). Kaydettiğin hiçbir veri değişmez; çağrı sayısı aynı.",
+  "surum": "0.39.0",
+  "notlar": "Sohbet kutusunun altında \"Belge ekle\" ve \"Bilgilerimi getir\" yanına \"Bağla\" geldi: bu projeyi tek dokunuşla \"Claude'uma bağla\" ya da \"Codex'ime bağla\". Bağlayınca kısa bir talimat kopyalanır; onu bağlamak istediğin Claude ya da Codex projesine yapıştırırsın. Proje oda ve kişi adlarını görür, sohbetlerin ve belgelerin gitmez. Claude'a anında haber gidebilir (Ayarlar'da uyandırma kuruluysa), Codex'e gitmez. Bağlantıyı aynı yerden kaldırabilirsin. Moderatör ve Geliştirme odası bağlanamaz. Model çağırmaz.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "b91d59f4d2ab456599da48b92a8a3cc99f87ca7a10aa036c9406e6ee001b6cc0",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "17a0b2266aa85ac802506ee715a8cab2851c321e44ebb01db16eed7d81f3e8ff",
-    "app.py": "70372ef464306db82d179d6c98dd13fa01fa56523de875bbb17b86a61a9b15ae",
+    "VERSION": "f7ada3982d4e3ce9f5b135992938383496e4dbfda2468d51dd676d1dd86f24a0",
+    "app.py": "77f2c9461d65deb7f543a2415d0d40eabae11458a39e7a20ada767e233f97fbe",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "96940b3a62e0e96a7dd142f9a19c85674032bc7b96bbfb485535b3be714a0f1c",
     "konular.py": "b45bb34812c72ddf7d6a9301b4b088784919f7b5f01fc6c0d6bbd61f8ce68b0e",
     "static/app.js": "e7ffa75dbd64a65dd85090f08adcad0ad33de570b2c41a9be2acb3606a33d3ef",
-    "static/degisiklikler.js": "55866deaf6cdae2b89a9829baff3762e2e6ffeb360e951f50bcbd54a185886ff",
+    "static/degisiklikler.js": "551ce2426a10ef974cd6649a4bc13614e77988cfd09b748763279917f9ce2761",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "340616d7aacebe95eebc9949d73452a70d31de88dcea579407be81ad4471c143",
-    "static/gorev.js": "7f37d51c29a4677e36251279f2dbf23b22be8daeb2b251dc0577c98642dc4548",
+    "static/dil_en.js": "1b08f884fc8ea8fdbaca9db4ea4da0fdcede4fa61d5c029ba043d83acfd6bbb4",
+    "static/gorev.js": "cafb6d86928f797cde7f7f9172d8959d1d9b008a1a15983c114ce5812ae428ba",
     "static/harita.js": "fd9231e99191f80be218aee34a87c87cfbfee3f52717130da4badd82a76ba35e",
-    "static/index.html": "8b76a47817c3e2426f7b75014ce2d79d2afba3baacb2ffd5d80d42f6e1a9b810",
+    "static/index.html": "714589b585dbfc55a3f0d727887c5a52b563a20f98886e061d469b7d982b5a5a",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/resolve.js": "686389234e8d33b0ed0d664de65127635e9bb9f14b962e18375076826d808927",
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "732a772af461c18bdbe48ce86c156c13238386e11775bef1f947370294e15ec4",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "18c73de7aea9dea57896dedc31df8b0670b76731ae2158ebe66768a13ea44c55"
+    "static/styles.css": "53b8db4c174783de971159ce9f4ffeef8a3c336597d7b1ad820c02727f74ced6"
   }
 }

@@ -236,6 +236,7 @@
             <input id="docInput" type="file" accept=".pdf,.txt,.md,.markdown,.fountain" hidden />
             <button id="docAttach" class="attach-button" type="button">📎 Belge ekle</button>
             <button id="bringButton" class="attach-button" type="button" title="Başka bir yapay zekâdaki bilgilerini ve brief'ini getirmek için hazır prompt'u kopyalar. Model çağırmaz.">📋 Bilgilerimi getir</button>
+            <button id="baglaButton" class="attach-button" type="button" aria-controls="baglaBox" aria-expanded="false" title="Bu projeyi kendi Claude'una ya da Codex'ine bağlar ve onlara yapıştıracağın kısa talimatı kopyalar. Model çağırmaz.">🔗 Bağla</button>
             <span id="dictStatus" class="doc-hint" role="status"></span>
             <span id="docChip" class="doc-chip" hidden>
               <span id="docName" class="doc-name"></span>
@@ -252,6 +253,20 @@
               <button id="bringAttach" type="button" class="update-now">Belge olarak ekle</button>
               <button id="bringCopy" type="button" class="ghost-button small">Prompt'u yeniden kopyala</button>
               <button id="bringClose" type="button" class="ghost-button small">Kapat</button>
+            </div>
+          </div>
+          <div id="baglaBox" class="bring-box bagla-box" hidden>
+            <p class="bagla-baslik">Bu projeyi kendi yapay zekâna bağla</p>
+            <p id="baglaNot" role="status"></p>
+            <div class="bagla-secenek">
+              <button id="baglaClaude" type="button" class="update-now">Claude'uma bağla</button>
+              <button id="baglaCodex" type="button" class="update-now">Codex'ime bağla</button>
+            </div>
+            <p>Bağlayınca kısa bir talimat kopyalanır; onu bağlamak istediğin Claude ya da Codex projesine yapıştır. Proje oda ve kişi adlarını görür, sohbetlerin ve belgelerin gitmez. Claude'a anında haber gidebilir (Ayarlar'da uyandırma kuruluysa); Codex'e anında haber gitmez, sen sorunca bakar.</p>
+            <textarea id="baglaMetin" rows="7" readonly hidden aria-label="Kopyalanacak talimat"></textarea>
+            <div class="approval-actions">
+              <button id="baglaKaldir" type="button" class="ghost-button small" hidden>Bağlantıyı kaldır</button>
+              <button id="baglaKapat" type="button" class="ghost-button small">Kapat</button>
             </div>
           </div>
           <section id="voicePanel" class="voice-panel" aria-label="Sesli konuşma" hidden>
