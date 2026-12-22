@@ -250,6 +250,8 @@ def _validate_extras(raw_extras: Any) -> list[dict[str, Any]]:
             raise ValueError(f"'{name}' rolü boş olamaz.")
         if len(role) > 4000:
             raise ValueError(f"'{name}' rolü en fazla 4000 karakter olabilir.")
+        if role.strip() == konular.SIRADISI_ROL_ESKI:  # hiç değiştirilmemiş eski Sıradışı metni yenisine geçer
+            role = konular.SIRADISI_ROL
         active = item.get("acik", True)
         if not isinstance(active, bool):
             raise ValueError(f"'{name}' için açık/kapalı seçimi geçersiz.")
@@ -6344,6 +6346,12 @@ AYAR_ANAHTARLARI = {
 VARSAYILAN_UYE_ROLU = "Odanın bir üyesisin. İstenen işe kendi uzmanlığından kısa, somut katkı ver; başkasının yazdığını tekrarlama."
 
 
+def _kutuphane_rolu(name: str) -> dict[str, Any] | None:
+    """Rol kütüphanesinde bu adla bir rol varsa onu verir (ad @ yazımıyla aynı kuralla karşılaştırılır)."""
+    token = mention_token(name)
+    return next((r for r in konular.ROLLER.values() if mention_token(r["ad"]) == token), None)
+
+
 def _config_calls(config: dict[str, Any]) -> int:
     """Bir mesajın en çok çağrısı (kadro ekranındaki tahminle aynı mantık): açık herkes + yönetici."""
     people = [p for p in participants(config) if p["acik"]]
@@ -6425,7 +6433,11 @@ def front_room_change(config: dict[str, Any], action: dict[str, Any]) -> tuple[d
                     raise ValueError(f"{shown} zaten odada.")
                 new["katilim"][main] = True
             else:
-                if not action.get("motor"):
+                # Görev metni yazılmadıysa ve ad rol kütüphanesindeki biriyse (ör. Sıradışı) kütüphanenin rolü ve
+                # "gerekince" ayarı kullanılır: model rolü kendi sözleriyle yeniden yazmasın.
+                library = None if action.get("rol") else _kutuphane_rolu(name)
+                engine = action.get("motor") or (library["motor"] if library else "")
+                if not engine:
                     raise ValueError(f"'{name}' için Claude, GPT ya da Gemini'den hangisi olacağını yaz.")
                 if extra:
                     raise ValueError(f"{shown} zaten odada.")
@@ -6433,11 +6445,13 @@ def front_room_change(config: dict[str, Any], action: dict[str, Any]) -> tuple[d
                     raise ValueError(f"Odada en çok {MAX_EXTRAS} adlı kişi olabilir; önce birini çıkar.")
                 new["ekstra"].append(
                     {
-                        "ad": name, "motor": action["motor"], "rol": action.get("rol") or VARSAYILAN_UYE_ROLU,
-                        "acik": True, "son": action["motor"] == "gemini", "tetik": "", "seviye": "",
+                        "ad": name, "motor": engine,
+                        "rol": action.get("rol") or (library["rol"] if library else VARSAYILAN_UYE_ROLU),
+                        "acik": True, "son": engine == "gemini", "tetik": library["tetik"] if library else "",
+                        "seviye": "",
                     }
                 )
-            text = f"{shown} odaya eklensin ({DISPLAY_NAMES[main or action['motor']]})"
+            text = f"{shown} odaya eklensin ({DISPLAY_NAMES[main or engine]})"
         elif how in ("rol", "seviye", "tetik", "sonda") and (main or extra):
             value = action.get("rol", "").strip()
             member = next((e for e in new["ekstra"] if mention_token(e["ad"]) == token), None)

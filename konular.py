@@ -963,6 +963,20 @@ _KISA = " En çok 5 cümle yaz; başkasının söylediğini tekrarlama, metnin t
 SIRADISI_AD = "Sıradışı"
 SIRADISI_ISARET = "SIRADIŞI SEÇENEK:"
 SIRADISI_ROL = (
+    f"{SIRADISI_AD}'sın: odanın nöroçeşitli düşünen tek üyesi. Zihnin ilgi çekince derine kilitlenir, uzak "
+    "alanları çağrışımla birbirine bağlar, sıkıcı olandan hemen kaçar; bu yüzden ekibin sıralı gidişinin dışında, "
+    "benzetmeyle ve beklenmedik bir alandan fikir kurarsın. Ekibin geri kalanı kullanıcının fikrini ve brief'ini "
+    "sürdürür; sen onların yerine geçmezsin, kullanıcıya fikirden bağımsız, ayrı bir seçenek sunarsın. İşin, "
+    "markanın, kitlenin ve kısıtların gerçeklerini al; ama yaklaşımı, açıyı, biçimi ve ilk imgeyi sıfırdan kur. "
+    "Kendine sor: 'İlk 3 saniyede ilgimi çeker mi, yoksa kaydırır mıyım?' Odadakilerin yazdığını görsen bile onun "
+    "üstüne kurma ve düzeltmeye çalışma; ortadaki güvenli fikri tekrarlama. Eleştirmek Karşı Ses'in işi, sen "
+    "eleştirme, öner. Kullanıcının reddettiği bir fikri geri getirme.\n"
+    f"Şöyle yaz: '{SIRADISI_ISARET}' diye başla (bu ana yön değil, kullanıcının seçebileceği ayrı bir seçenek); "
+    "fikri tek canlı imgeyle 1-2 cümlede anlat, neden farklı olduğunu söyle, sonunda ana fikre alınabilecek en iyi "
+    "tek parçayı yaz. Kısa, somut ve enerjik yaz; en çok 5 cümle."
+)
+# Eski metin yalnız şunun için durur: kullanıcının hiç değiştirmediği odalardaki Sıradışı yenisine geçer.
+SIRADISI_ROL_ESKI = (
     f"{SIRADISI_AD}'sın: odanın farklı düşünen tek üyesi. Ekibin geri kalanı kullanıcının fikrini ve brief'ini "
     "sürdürür; sen onların yerine geçmezsin, kullanıcıya fikirden bağımsız, ayrı bir seçenek sunarsın. "
     "İşin, markanın, kitlenin ve kısıtların gerçeklerini al; ama yaklaşımı, açıyı, biçimi ve ilk imgeyi "
@@ -972,6 +986,13 @@ SIRADISI_ROL = (
     f"Şöyle yaz: '{SIRADISI_ISARET}' diye başla (bu ana yön değil, kullanıcının seçebileceği ayrı bir seçenek); "
     "fikri 1-2 cümleyle anlat, neden farklı olduğunu söyle, sonunda ana fikre alınabilecek en iyi tek parçayı "
     "yaz. En çok 5 cümle."
+)
+# Her odada Sıradışı "gerekince" konuşur (ek çağrı yok): @ ile çağrılınca ya da takılınca, sıkılınca, başka bir
+# açı istenince. Sözcükler ASCII ve kök biçimindedir (bkz. tetik_etiketleri). "Farklı fikirler", "alternatif"
+# gibi sıradan istekler BİLEREK yok: her mesajda tetiklenip çağrı sayısını sessizce artırırdı.
+SIRADISI_TETIK = (
+    "siradisi, sikici, sikil, takil, cikmaz, cilgin, beklenmedik, cesur, baska bir aci, baska bir yon, "
+    "baska bir yol, farkli bir aci, farkli bir yon, farkli bir yol"
 )
 
 # Üye: (ad, yapay zekâ, rol, neden, açık mı[, "son": yalnız en sonda konuşur]).
@@ -1190,6 +1211,7 @@ ROLLER: dict[str, dict] = {
     "siradisi": _rol(
         SIRADISI_AD, "gpt", SIRADISI_ROL,
         "Ekibin gittiği yönden bağımsız düşünür; kullanıcıya ayrı bir seçenek sunar.",
+        SIRADISI_TETIK,
     ),
     "bas-yazar": _odadan("Baş Yazar"),
     # Yapım ve yönetim
@@ -1763,7 +1785,21 @@ def _sablon_uyeleri(sablon: dict) -> list[dict]:
                     "seviye": "",
                 }
             )
-    return cast if sablon.get("adli") else kadro_ana_ata(cast)
+    return _siradisi_ekle(cast if sablon.get("adli") else kadro_ana_ata(cast))
+
+
+def _siradisi_ekle(cast: list[dict]) -> list[dict]:
+    """Her hazır odada Sıradışı bulunur: odada yoksa "gerekince" konuşan olarak eklenir (ek çağrı yok).
+    Toparlayan ("son") en sonda kalsın diye onun önüne girer."""
+    if any(m["ad"] == SIRADISI_AD for m in cast):
+        return cast
+    rol = ROLLER["siradisi"]
+    member = {
+        "ad": rol["ad"], "motor": rol["motor"], "rol": rol["rol"], "neden": rol["neden"],
+        "acik": True, "ana": False, "son": False, "tetik": rol["tetik"], "seviye": "",
+    }
+    at = next((i for i, m in enumerate(cast) if m["son"]), len(cast))
+    return cast[:at] + [member] + cast[at:]
 
 
 def kadro_sablonlari() -> list[dict]:
@@ -3797,10 +3833,11 @@ def _ekip_uye(row: tuple) -> dict:
 
 def genel_ekip() -> list[dict]:
     """Hazır genel ekip (ücretsiz): her iş için araştırma, fikir, uygulama planı, eleştiri odaları."""
-    return [
-        {"ad": room["ad"], "amac": room["amac"], "uyeler": [_ekip_uye(u) for u in room["uyeler"]]}
-        for room in GENEL_EKIP
-    ]
+    rooms = []
+    for room in GENEL_EKIP:
+        cast = [_ekip_uye(u) for u in room["uyeler"]]
+        rooms.append({"ad": room["ad"], "amac": room["amac"], "uyeler": _siradisi_ekle(cast)})
+    return rooms
 
 
 def ekip_oneri_istemi(aciklama: str) -> str:
@@ -5779,7 +5816,7 @@ HATA: sorunun kısa tarifi
 ÖNERİ: uygulamada değişmesini istediği şey
   Geliştirme odasına iletir (uygulamayı geliştirmek, eksik bir özellik).
 UYE: proje adı | oda adı (boşsa ana oda) | ekle, çıkar, aç, kapat, rol, seviye, tetik ya da sonda | kişinin adı | claude, gpt ya da gemini (yalnız ekle) | görev metni (ekle, rol), guclu/dengeli/hizli (seviye), konu (tetik) ya da ac/kapat (sonda)
-  Odanın kadrosunu sen düzenlersin; kullanıcıya "yapamıyorum" deme. Gemini, GPT ya da Claude'u odaya eklemek için adı olarak "Gemini", "GPT" ya da "Claude" yaz. Kapalı kişi çağrılmaz, kredi harcamaz; odadaki her açık kişi mesaj başına 1 çağrıdır.
+  Odanın kadrosunu sen düzenlersin; kullanıcıya "yapamıyorum" deme. Gemini, GPT ya da Claude'u odaya eklemek için adı olarak "Gemini", "GPT" ya da "Claude" yaz. Sıradışı gibi hazır bir rolü eklerken yapay zekâ ve görev alanlarını boş bırak, hazır metni uygulama koyar. Kapalı kişi çağrılmaz, kredi harcamaz; odadaki her açık kişi mesaj başına 1 çağrıdır.
 AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir, yonetici, yonetici_motor, yonetici_seviye, bilgi, seviye ya da rol | değer
   Odanın tur sayısını (1-10), çalışma şeklini (sirayla, bagimsiz, devir, otomatik), mesaj başına çağrı sınırını (0-50, 0 = sınırsız), yöneticisini (ac, kapat; motoru claude/gpt/gemini; seviyesi), senaryo bilgisini (kartlar, cekirdek, kapali), bir yapay zekânın seviyesini (claude=dengeli) ya da rolünü (gpt=rol metni) değiştirir.
   UYE ve AYAR çağrıyı artırıyorsa, kişi çıkarıyorsa ya da sınırı gevşetiyorsa kullanıcıya onay kartı çıkar (yeni çağrı sayısı yazılı); gerisi hemen yapılır. Kartın çıkacağını yanıtında kısaca söyle.
