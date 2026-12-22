@@ -5,7 +5,7 @@
 // Renk (0.2.0): Lumetri Color ayarı YALNIZ sıranın kopyasında yazılır; asıl sıranın klibine dokunulmaz.
 "use strict";
 
-const EKLENTI_SURUM = "0.2.0";
+const EKLENTI_SURUM = "0.2.1";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100};
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
 // Renk verilecek klibin dosyası bunlardan biri olmalı (resim, yazı, grafik ve ayar katmanı atlanır).
@@ -362,6 +362,13 @@ function degerMetni(v) {
   return String(Math.round(v * 1000) / 1000);
 }
 
+// Gerçek Premiere'de getStartValue bir Keyframe verir ve Keyframe.value de {value: sayı} sarmalayıcısıdır (gerçekte denendi, 0.52.0 bunu atlayıp "NaN" gösterdi).
+function sayiAc(v) {
+  let o = v;
+  for (let i = 0; i < 3 && o && typeof o === "object" && "value" in o; i++) o = o.value;
+  return typeof o === "number" && Number.isFinite(o) ? o : null;
+}
+
 // Sırayı kopyalar (createCloneAction): yeni sıra, işlemden önceki listede olmayandır. Kopya kimliği kalıcı kaydedilir.
 async function siraKopyala(proje, kaynak) {
   const once = new Set(((await proje.getSequences()) || []).map(siraAnahtari));
@@ -493,10 +500,10 @@ async function renkUygula(proje, adim, no, baglam) {
     for (const [alan, deger] of degerler) {
       let okunan = null;
       try {
-        const v = await lumetri.getParam(RENK_ALANLAR[alan][0]).getStartValue();
-        okunan = v && typeof v === "object" ? v.value : v;
+        okunan = sayiAc(await lumetri.getParam(RENK_ALANLAR[alan][0]).getStartValue());
       } catch (e) { okunan = null; }
-      if (typeof okunan !== "number" || Math.abs(okunan - deger) > 0.02) uyarilar.push(alan + " yazıldı ama okunan değer " + (okunan === null ? "?" : degerMetni(okunan)));
+      if (okunan === null) uyarilar.push(alan + " yazıldı ama geri okunamadı");
+      else if (Math.abs(okunan - deger) > 0.02) uyarilar.push(alan + " yazıldı ama okunan değer " + degerMetni(okunan));
     }
   }
   if (adim.olc) kareler.sonra = await kareAl(hedef, orta, "kare_" + no + ".png", baglam.cikti);
