@@ -7781,10 +7781,26 @@ Sınır: yalnız düz kesme ve tek video izi; geçiş, efekt, renk, yazı, hız 
 
 ARAC_MEDYA_UZANTI = (".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg")  # panel JS'indeki MEDYA_UZANTI ile aynı
 ARAC_PREMIERE_ADIM_MAX = 50
-ARAC_PREMIERE_DIL = """ARAÇ: premiere (şu an AÇIK olan Premiere Pro projesine canlı bağlantı; Dialab eklentisi Premiere'in içinde çalışır). Premiere'i sen açmazsın: DURUM'da projeyi, sıraları, aktif sıranın kliplerini ve işaretleri görürsün. Kullanıcı planı onaylarsa uygulama eklentiye bırakır, eklenti Premiere'de uygular. Var olan sıraya, klibe ya da dosyaya dokunmaz: yalnız işaret ekler ve dosya içe aktarır; hiçbir şey silinmez ya da kaydedilmez (kullanıcı Cmd+Z ile geri alır).
+# Lumetri Color ayarları (0.52.0): alan adı -> [Lumetri parametre indeksi, Premiere'deki ad, en az, en çok]. Panel JS'indeki RENK_ALANLAR ile
+# AYNI olmalı (test denetler). Indeks ve ad birlikte denetlenir: aynı ad Lumetri'de birkaç yerde geçer (ör. ikinci Temperature HSL bölümündedir).
+ARAC_PREMIERE_RENK = {
+    "pozlama": (19, "Exposure", -5, 5),
+    "kontrast": (20, "Contrast", -100, 100),
+    "parlak": (21, "Highlights", -100, 100),
+    "golge": (22, "Shadows", -100, 100),
+    "beyazlar": (23, "Whites", -100, 100),
+    "siyahlar": (24, "Blacks", -100, 100),
+    "sicaklik": (14, "Temperature", -100, 100),
+    "tint": (15, "Tint", -100, 100),
+    "doygunluk": (16, "Saturation", 0, 200),
+    "canlilik": (42, "Vibrance", -100, 100),
+    "soluk": (40, "Faded Film", 0, 100),
+}
+ARAC_PREMIERE_DIL = """ARAÇ: premiere (şu an AÇIK olan Premiere Pro projesine canlı bağlantı; Dialab eklentisi Premiere'in içinde çalışır). Premiere'i sen açmazsın: DURUM'da projeyi, sıraları, aktif sıranın kliplerini ve işaretleri görürsün. Kullanıcı planı onaylarsa uygulama eklentiye bırakır, eklenti Premiere'de uygular. Var olan sıraya, klibe ya da dosyaya dokunmaz: işaret ekler, dosya içe aktarır ve renk verir; renk HER ZAMAN sıranın KOPYASINDA yapılır, asıl sıra değişmez; hiçbir şey silinmez ya da kaydedilmez (kullanıcı Cmd+Z ile geri alır).
 {"islem":"isaret","sira":"aktif","zaman":12.5,"ad":"kesim","sure":0,"renk":2,"not":"Burada kes"} (zaman saniye; sira "aktif" ya da DURUM'daki bir sıra adı; sure, renk 0-7 ve not isteğe bağlı)
 {"islem":"ice_aktar","dosya":"cekim/a.mp4"} (klasöre göre göreli yol; .mp4 .mov .m4v .mp3 .wav .aif .aiff .m4a .png .jpg .jpeg; Project panelinde "Dialab" klasörüne gelir)
-Sınır: kesme, silme, klip yerleştirme, efekt ve renk yok; sıra kurmak için kurgu aracı (XML) var. En çok 50 adım. Premiere'de olanı kendin görmedin: DURUM'a ve sonuca güven, görmediğini 'denenmedi' de."""
+{"islem":"renk","sira":"aktif","iz":1,"bas":12.5,"pozlama":0.3,"kontrast":10,"sicaklik":-4,"doygunluk":96,"olc":true} (BİR klibe Lumetri Color ayarı; klip DURUM'daki V<iz> ve başlangıç saniyesidir (bas). Yalnız yazdığın alanlar değişir. Aralıklar: pozlama -5..5; kontrast, parlak (highlights), golge, beyazlar, siyahlar, sicaklik, tint, canlilik -100..100; doygunluk 0..200; soluk (faded film) 0..100. Asıl sırayı yazarsan plan başına TEK kopya ("… Copy") yapılır ve renk adımlarının hepsi onda çalışır; sonraki planda o kopyanın adını yazarsan yeni kopya yapılmaz, aynı kopyada ayarlamaya devam edersin (DURUM'da "renk kopyası" yazar). olc true: klibin ortasındaki kare önce ve sonra ölçülür, sonuçta sayılar gelir (Y yüzdelikleri, RGB, doygunluk, gölge teal; 0-1023 ölçeği, yalnız görünen pikseller); ölçüm için araç klasörü seçili olmalı. Renk yazmayıp yalnız olc yazarsan hiçbir şey değişmez, sadece ölçer. Videoyu sen görmezsin: yalnız bu sayılara güven. Yazı, grafik, ayar katmanı, iç içe sıra ve resim klipleri "atlandı" olur.)
+Sınır: kesme, silme, klip yerleştirme yok; sıra kurmak için kurgu aracı (XML) var. LUT yükleme ve ayar katmanı (adjustment layer) açma YOK: gerekirse kullanıcıya elle yapmasını söyle. En çok 50 adım. Premiere'de olanı kendin görmedin: DURUM'a ve sonuca güven, görmediğini 'denenmedi' de."""
 
 
 def _arac_kurgu_kontrol(adim: dict) -> None:
@@ -7909,13 +7925,15 @@ ARAC_KATALOG: dict[str, dict] = {
     # Premiere eklentisi (0.47.0): açık projeye canlı bağlantı. Dialab ile eklenti arasında yalnız bir klasör vardır (DATA_DIR/premiere), ağ yok.
     "premiere": {
         "ad": "Premiere (canlı)",
-        "meslek": "Açık Premiere Pro projesini görür, işaret koyar ve dosya içe aktarır",
+        "meslek": "Açık Premiere Pro projesini görür, işaret koyar, dosya içe aktarır ve sıranın kopyasında renk verir",
         "uc": "eklenti",
         "dil": ARAC_PREMIERE_DIL,
         "adim_max": ARAC_PREMIERE_ADIM_MAX,
-        "ozet_satiri": "Bu plan açık Premiere projesine işaret koyar ve dosya içe aktarır; hiçbir şey silinmez ya da kaydedilmez. Geri almak için Premiere'de Cmd+Z.",
+        "durum_max": 4200,  # renk için her klibin görünmesi gerekir
+        "sonuc_max": 6000,  # renk sonucunda klip başına ölçüm satırı var
+        "ozet_satiri": "Bu plan açık Premiere projesine işaret koyar, dosya içe aktarır ve renk verir; renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez. Geri almak için Premiere'de Cmd+Z.",
         "durum_dosya": "Klasördeki medya dosyaları (dosya alanına yazılır): ",
-        "durum_bos": "Klasörde medya dosyası yok; içe aktarma yazma, yalnız işaret koyabilirsin.",
+        "durum_bos": "Klasörde medya dosyası yok; içe aktarma yazma, işaret ve renk yazabilirsin.",
         "islemler": {
             "isaret": {
                 "etiket": "İşaret", "degistirir": False, "uretir": False,
@@ -7926,6 +7944,16 @@ ARAC_KATALOG: dict[str, dict] = {
                 "etiket": "İçe aktar", "degistirir": False, "uretir": False,
                 "alanlar": {"dosya": ("yol", ARAC_MEDYA_UZANTI)},
                 "zorunlu": ("dosya",),
+            },
+            "renk": {
+                "etiket": "Renk", "degistirir": False, "uretir": False,  # asıl sıra değişmez: renk yalnız kopyaya yazılır
+                "alanlar": {
+                    "sira": ("metin", 60), "iz": ("tam", 1, 50), "bas": ("sayi", 0, 86400),
+                    **{ad: ("sayi", alt, ust) for ad, (_, _, alt, ust) in ARAC_PREMIERE_RENK.items()},
+                    "olc": ("evet",),
+                },
+                "zorunlu": ("iz", "bas"),
+                "en_az_biri": (*ARAC_PREMIERE_RENK, "olc"),
             },
         },
     },
@@ -8153,6 +8181,12 @@ def arac_plan_ozet(plan: dict) -> list[str]:
             lines.append("Bu plan yalnız okur: hiçbir dosya yazılmaz.")
         else:
             lines.append("Değişiklikler yeni bir kopyaya, çıktılar çıktı klasöründe yeni bir alt klasöre yazılır.")
+    if katalog["uc"] == "eklenti":
+        renkler = [a for a in plan["adimlar"] if a["islem"] == "renk"]
+        if any(k in a for a in renkler for k in ARAC_PREMIERE_RENK):
+            lines.append("Renk, sıranın KOPYASINA yazılır; asıl sıraya dokunulmaz. Yazı, grafik, ayar katmanı ve resim klipleri atlanır.")
+        elif renkler:
+            lines.append("Renk adımları yalnız ölçer (kare dışa aktarılır); hiçbir şey değişmez.")
     for sira, adim in enumerate(plan["adimlar"], 1):
         etiket = katalog["islemler"][adim["islem"]]["etiket"]
         alanlar = ", ".join(f"{k} {_arac_deger_metni(v)}" for k, v in adim.items() if k != "islem")
@@ -8164,6 +8198,11 @@ def arac_dil(arac_ids: list[str]) -> str:
     """Modele giden tarif: ortak giriş + her açık aracın kısa tarifi."""
     parcalar = [ARAC_KATALOG[a]["dil"] for a in arac_ids if a in ARAC_KATALOG]
     return (ARAC_GIRIS + "\n\n" + "\n\n".join(parcalar)) if parcalar else ""
+
+
+def arac_durum_siniri(arac_id: str) -> int:
+    """Modele giden durum metninin en çok karakteri (araca göre; varsayılan ARAC_DURUM_MAX)."""
+    return int((ARAC_KATALOG.get(arac_id) or {}).get("durum_max", ARAC_DURUM_MAX))
 
 
 def arac_durum_metni(arac_id: str, durum: Any) -> str:
@@ -8199,7 +8238,7 @@ def arac_durum_metni(arac_id: str, durum: Any) -> str:
     cikti = durum.get("cikti") or []
     if cikti:
         lines.append("Son çıktı klasörleri (çıktı klasörü içinde): " + ", ".join(str(d) for d in cikti[:6]))
-    return "\n".join(lines)[:ARAC_DURUM_MAX]
+    return "\n".join(lines)[:arac_durum_siniri(arac_id)]
 
 
 # ---- Kurgu listesi (0.45.0): FCP7 xmeml (Premiere Pro, DaVinci Resolve) ----
@@ -8400,7 +8439,7 @@ def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
 # Eklenti dosyaları static/ altında düz durur (güncelleyici yalnız orayı bilir); .ccx paketi çalışma anında kurulur.
 
 PREMIERE_EKLENTI_ID = "com.dialab.premiere"
-PREMIERE_EKLENTI_SURUM = "0.1.1"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
+PREMIERE_EKLENTI_SURUM = "0.2.0"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
 PREMIERE_EKLENTI_DOSYALAR = {"index.html": "premiere_panel.html", "index.js": "premiere_panel.js"}
 
 
@@ -8457,6 +8496,161 @@ def premiere_ccx(static_dir: Path) -> bytes:
             bilgi.external_attr = 0o644 << 16
             z.writestr(bilgi, dosyalar[ad])
     return tampon.getvalue()
+
+
+# ---- Premiere renk ölçümü (0.52.0): dışa aktarılan kare PNG'sini sayıya çevirir (yalnız standart kütüphane) -------------
+# Eklenti kareyi klibin ortasından, çıktı klasörüne yazar; Dialab burada okur. Kare kullanıcının kendi klasöründe kalır, modele YALNIZ sayılar gider.
+RENK_PNG_MAX_PIKSEL = 4_000_000
+RENK_PNG_ORNEK_ESIK = 40_000  # bundan büyük karelerde istatistik her ikinci satır ve sütundan alınır (hız)
+RENK_OLC_ANAHTARLAR = ("y_p0_1", "y_p1", "y_p50", "y_p99", "y_p99_9", "r", "g", "b", "doygunluk", "golge_teal")
+
+
+def _png_satirlar(veri: bytes) -> tuple[int, int, int, int, list]:
+    """(genişlik, yükseklik, bit, kanal, satırlar). Bozuk, devasa, sıralamalı (interlaced) ve paletli PNG ValueError verir."""
+    if not isinstance(veri, (bytes, bytearray)) or veri[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("PNG değil.")
+    i, idat, ust = 8, [], None
+    while i + 8 <= len(veri):
+        n, tur = struct.unpack(">I4s", veri[i:i + 8])
+        if i + 12 + n > len(veri):
+            raise ValueError("PNG yarım kalmış.")
+        parca = veri[i + 8:i + 8 + n]
+        i += 12 + n
+        if tur == b"IHDR":
+            if n != 13:
+                raise ValueError("PNG başlığı bozuk.")
+            ust = struct.unpack(">IIBBBBB", parca)
+        elif tur == b"IDAT":
+            idat.append(parca)
+        elif tur == b"IEND":
+            break
+    else:
+        raise ValueError("PNG sonu yok.")
+    if ust is None or not idat:
+        raise ValueError("PNG verisi yok.")
+    w, h, bit, tur, _, _, serit = ust
+    if w <= 0 or h <= 0 or w * h > RENK_PNG_MAX_PIKSEL:
+        raise ValueError("PNG boyutu desteklenmiyor.")
+    if bit not in (8, 16) or tur not in (0, 2, 4, 6) or serit != 0:
+        raise ValueError("PNG türü desteklenmiyor (8 ya da 16 bit, paletsiz, sıralamasız olmalı).")
+    kanal = {0: 1, 2: 3, 4: 2, 6: 4}[tur]
+    bpp = kanal * (bit // 8)
+    st = w * bpp
+    beklenen = h * (1 + st)
+    try:
+        d = zlib.decompressobj()
+        ham = d.decompress(b"".join(idat), beklenen + 1)
+    except zlib.error as exc:
+        raise ValueError("PNG verisi bozuk.") from exc
+    if len(ham) != beklenen:
+        raise ValueError("PNG verisi beklenen boyutta değil.")
+    onceki = bytearray(st)
+    satirlar = []
+    p = 0
+    for _ in range(h):
+        f = ham[p]
+        satir = bytearray(ham[p + 1:p + 1 + st])
+        p += 1 + st
+        if f == 1:
+            for k in range(bpp, st):
+                satir[k] = (satir[k] + satir[k - bpp]) & 255
+        elif f == 2:
+            for k in range(st):
+                satir[k] = (satir[k] + onceki[k]) & 255
+        elif f == 3:
+            for k in range(st):
+                a = satir[k - bpp] if k >= bpp else 0
+                satir[k] = (satir[k] + ((a + onceki[k]) >> 1)) & 255
+        elif f == 4:
+            for k in range(st):
+                a = satir[k - bpp] if k >= bpp else 0
+                b = onceki[k]
+                c = onceki[k - bpp] if k >= bpp else 0
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                satir[k] = (satir[k] + pr) & 255
+        elif f != 0:
+            raise ValueError("PNG süzgeci bilinmiyor.")
+        onceki = satir
+        satirlar.append(satir)
+    return w, h, bit, kanal, satirlar
+
+
+def renk_png_olc(veri: bytes) -> dict:
+    """Karenin GÖRÜNEN piksellerini ölçer (alfa 0 olan saydam alan sayılmaz). Değerler 0-1023 ölçeğinde (8 bitlik PNG * 1023/255):
+    Y (Rec.709 ağırlıklı) yüzdelikleri, ortalama R/G/B, ortalama doygunluk (en büyük kanal - en küçük) ve gölge teal
+    (en koyu %20 pikselde (G+B)/2 - R; artı = mavi-yeşile, eksi = sıcağa kayar)."""
+    w, h, bit, kanal, satirlar = _png_satirlar(veri)
+    adim = 2 if w * h > RENK_PNG_ORNEK_ESIK else 1
+    kadem = bit // 8
+    bpp = kanal * kadem
+    olcek = 1023.0 / 255.0
+    gorunur = 0
+    luma: list[tuple[float, float]] = []
+    R = G = B = S = 0.0
+    for y, satir in enumerate(satirlar):
+        ornek_satir = y % adim == 0
+        for x in range(w):
+            o = x * bpp
+            if kanal == 4:
+                if not (satir[o + 3 * kadem] or (kadem == 2 and satir[o + 3 * kadem + 1])):
+                    continue
+            elif kanal == 2:
+                if not (satir[o + kadem] or (kadem == 2 and satir[o + kadem + 1])):
+                    continue
+            gorunur += 1
+            if not ornek_satir or x % adim:
+                continue
+            if kanal >= 3:
+                r, g, b = satir[o], satir[o + kadem], satir[o + 2 * kadem]
+            else:
+                r = g = b = satir[o]
+            R += r
+            G += g
+            B += b
+            S += max(r, g, b) - min(r, g, b)
+            luma.append((0.2126 * r + 0.7152 * g + 0.0722 * b, (g + b) / 2.0 - r))
+    sonuc: dict[str, Any] = {"gorunur": gorunur, "toplam": w * h, **{a: None for a in RENK_OLC_ANAHTARLAR}}
+    n = len(luma)
+    if n == 0:
+        return sonuc
+    luma.sort()
+
+    def yuzde(q: float) -> float:
+        return round(luma[min(n - 1, int(q * n))][0] * olcek, 1)
+
+    koyu = luma[:max(1, n // 5)]
+    sonuc.update(
+        y_p0_1=yuzde(0.001), y_p1=yuzde(0.01), y_p50=yuzde(0.5), y_p99=yuzde(0.99), y_p99_9=yuzde(0.999),
+        r=round(R / n * olcek, 1), g=round(G / n * olcek, 1), b=round(B / n * olcek, 1),
+        doygunluk=round(S / n * olcek, 1), golge_teal=round(sum(t for _, t in koyu) / len(koyu) * olcek, 1),
+    )
+    return sonuc
+
+
+def renk_olcum_satiri(once: dict | None, sonra: dict | None) -> str:
+    """Önce → sonra tek satır (modele ve kullanıcıya giden metin; yalnız sayı)."""
+    if not sonra or not sonra.get("gorunur") or sonra.get("y_p50") is None:
+        return "kare boş: görünen piksel yok"
+    once = once if once and once.get("y_p50") is not None else None
+
+    def sayi(d: dict | None, anahtar: str) -> str:
+        return "?" if d is None or d.get(anahtar) is None else f"{round(d[anahtar]):d}"
+
+    def cift(anahtar: str) -> str:
+        return f"{sayi(once, anahtar)}→{sayi(sonra, anahtar)}" if once else sayi(sonra, anahtar)
+
+    def rgb(d: dict | None) -> str:
+        return "/".join(sayi(d, k) for k in ("r", "g", "b"))
+
+    orta = f"{sonra['y_p50'] / 1023:.2f}"
+    if once:
+        orta = f"{once['y_p50'] / 1023:.2f}→{orta}"
+    return (
+        f"Y p50 {cift('y_p50')} ({orta}), p0.1 {cift('y_p0_1')}, p99.9 {cift('y_p99_9')}; RGB "
+        + (f"{rgb(once)}→{rgb(sonra)}" if once else rgb(sonra))
+        + f"; doygunluk {cift('doygunluk')}; gölge teal {cift('golge_teal')}"
+    )
 
 
 ARAC_BLENDER_BETIK = r'''

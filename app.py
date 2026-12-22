@@ -9579,6 +9579,9 @@ PREMIERE_KLASOR = "premiere"
 PREMIERE_TAZE = 20  # eklentinin son yazışı bundan eskiyse "bağlı değil"
 PREMIERE_BEKLE = 90  # bir planın sonucunu en çok bu kadar bekle (sn)
 PREMIERE_DURUM_MAX = 400_000
+PREMIERE_KLIP_GOSTER = 40  # modele gösterilen klip sayısı (sıra başına)
+PREMIERE_KARE_AD = re.compile(r"^kare_\d{1,3}(_once)?\.png$")
+PREMIERE_KARE_MAX = 20_000_000  # bir kare dosyasının okunacak en büyük boyutu
 PREMIERE_PAKET = "Dialab_Premiere.ccx"
 PREMIERE_BAGLI_DEGIL = (
     "Premiere eklentisi bağlı değil. Premiere'i aç, Window > UXP Plugins > Dialab panelini aç ve açık bırak. "
@@ -9642,13 +9645,20 @@ def premiere_satirlari(durum: dict[str, Any]) -> list[str]:
             ek.append(f"{premiere_sn(s.get('sure'))} sn")
         if s.get("video_iz") is not None:
             ek.append(f"{s.get('video_iz')} video izi, {s.get('ses_iz')} ses izi")
+        if s.get("kopya"):
+            ek.append("renk kopyası: renk burada doğrudan çalışır")
         satirlar.append(f"Sıra “{premiere_temiz(s.get('ad'))}” ({', '.join(ek)})" if ek else f"Sıra “{premiere_temiz(s.get('ad'))}”")
         isaretler = [i for i in (s.get("isaretler") or []) if isinstance(i, dict)]
         if isaretler:
             satirlar.append("  İşaretler: " + "; ".join(f"{premiere_temiz(i.get('ad'), 40)} @{premiere_sn(i.get('sn'))}" for i in isaretler[:15]) + (f" (+{len(isaretler) - 15})" if len(isaretler) > 15 else ""))
         klipler = [k for k in (s.get("klipler") or []) if isinstance(k, dict)]
         if klipler:
-            satirlar.append("  Klipler (video): " + "; ".join(f"V{k.get('iz')} {premiere_temiz(k.get('ad'), 40)} {premiere_sn(k.get('bas'))}-{premiere_sn(k.get('son'))}" for k in klipler[:30]) + (f" (+{len(klipler) - 30})" if len(klipler) > 30 else ""))
+            gorunen = klipler[:PREMIERE_KLIP_GOSTER]
+            satirlar.append("  Klipler (video; renk için V<iz> ve başlangıç sn gerekir):")
+            for i in range(0, len(gorunen), 4):  # satır başına 4 klip: her satır 300 karakterin altında kalır, hiçbiri kesilmez
+                satirlar.append("    " + "; ".join(f"V{k.get('iz')} {premiere_temiz(k.get('ad'), 40)} {premiere_sn(k.get('bas'))}-{premiere_sn(k.get('son'))}" for k in gorunen[i:i + 4]))
+            if len(klipler) > len(gorunen):
+                satirlar.append(f"    (+{len(klipler) - len(gorunen)} klip daha)")
     if len(siralar) > 10:
         satirlar.append(f"(+{len(siralar) - 10} sıra daha)")
     return satirlar
@@ -9675,39 +9685,84 @@ def premiere_siralari_denetle(plan: dict[str, Any]) -> None:
         return
     adlar = {premiere_temiz(s.get("ad")) for s in (durum.get("siralar") or []) if isinstance(s, dict)}
     for sira, adim in enumerate(plan["adimlar"], 1):
-        if adim["islem"] == "isaret":
+        if adim["islem"] in ("isaret", "renk"):
             hedef = adim.get("sira", "aktif")
             if hedef != "aktif" and premiere_temiz(hedef) not in adlar:
                 raise ValueError(f"{sira}. adım: “{hedef}” adında sıra yok. Var olanlar: {', '.join(sorted(adlar)) or 'yok'}.")
 
 
-def premiere_plani_yaz(plan: dict[str, Any], klasor: str) -> tuple[str, Path]:
+def premiere_yeni_kimlik() -> str:
+    return f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+
+
+def premiere_cikti_hazirla(klasor: str, kimlik: str) -> Path:
+    """Ölçüm karelerinin yazılacağı yeni alt klasör: araç klasörünün Dialab_Cikti bölümünde (başka yere yazılmaz)."""
+    if not klasor or not Path(klasor).is_dir():
+        raise ValueError("Ölçüm için araç klasörü gerekli. Ayarlar, Araçlar bölümünden seç.")
+    yol = Path(klasor).resolve() / ARAC_CIKTI_KLASOR / f"premiere_{kimlik}"
+    yol.mkdir(parents=True, mode=0o755, exist_ok=True)
+    return yol
+
+
+def premiere_bekle(plan: dict[str, Any]) -> float:
+    """Planın sonucunu en çok ne kadar bekler: işaret ve içe aktarma kısa sürer; renk ve kare ölçümü klip başına birkaç saniye alır."""
+    renkler = [a for a in plan["adimlar"] if a["islem"] == "renk"]
+    if not renkler:
+        return PREMIERE_BEKLE
+    return max(PREMIERE_BEKLE, min(900, 40 + 5 * len(renkler) + 10 * sum(1 for a in renkler if a.get("olc"))))
+
+
+def premiere_plani_yaz(plan: dict[str, Any], klasor: str, kimlik: str | None = None, cikti: Path | None = None) -> tuple[str, Path]:
     """Eklentiye bırakılacak planı kurar: yollar burada, klasörün içinde olduğu denetlenerek mutlak yola çevrilir."""
-    kimlik = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    kimlik = kimlik or premiere_yeni_kimlik()
     adimlar: list[dict[str, Any]] = []
     for adim in plan["adimlar"]:
         if adim["islem"] == "isaret":
             adimlar.append({**{k: v for k, v in adim.items() if k != "islem"}, "islem": "isaret", "sira": adim.get("sira", "aktif")})
+        elif adim["islem"] == "renk":
+            adimlar.append({**{k: v for k, v in adim.items() if k != "islem"}, "islem": "renk", "sira": adim.get("sira", "aktif")})
         else:
             adimlar.append({"islem": "ice_aktar", "dosyalar": [str(arac_icinde(klasor, adim["dosya"]))]})
+    govde: dict[str, Any] = {"surum": 1, "id": kimlik, "adimlar": adimlar}
+    if any(a["islem"] == "renk" and a.get("olc") for a in adimlar):
+        if cikti is None:
+            raise ValueError("Ölçüm için çıktı klasörü gerekli.")
+        govde["cikti"] = str(cikti)
     kok = premiere_hazirla()
     yol = kok / "gelen" / f"{kimlik}.json"
     gecici = yol.with_suffix(".json.tmp")
-    gecici.write_text(json.dumps({"surum": 1, "id": kimlik, "adimlar": adimlar}, ensure_ascii=False), encoding="utf-8")
+    gecici.write_text(json.dumps(govde, ensure_ascii=False), encoding="utf-8")
     os.chmod(gecici, 0o600)
     gecici.replace(yol)
     return kimlik, yol
 
 
+def premiere_kare_olc(cikti: Path | None, ad: Any) -> dict[str, Any] | None:
+    """Eklentinin yazdığı karenin sayıları; ad yalnız kare_<n>[_once].png olabilir ve dosya çıktı klasörünün içinde olmalı (yoksa None)."""
+    if cikti is None or not isinstance(ad, str) or not PREMIERE_KARE_AD.match(ad):
+        return None
+    yol = cikti / ad
+    try:
+        if yol.is_symlink() or yol.resolve().parent != cikti.resolve() or not yol.is_file() or yol.stat().st_size > PREMIERE_KARE_MAX:
+            return None
+        return konular.renk_png_olc(yol.read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
 def arac_premiere_calistir(plan: dict[str, Any], a: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
     if premiere_durum_oku() is None:
         return {"tamam": False, "hata": PREMIERE_BAGLI_DEGIL}
+    kimlik = premiere_yeni_kimlik()
+    cikti: Path | None = None
     try:
-        kimlik, plan_yolu = premiere_plani_yaz(plan, a.get("klasor") or "")
+        if any(adim["islem"] == "renk" and adim.get("olc") for adim in plan["adimlar"]):
+            cikti = premiere_cikti_hazirla(a.get("klasor") or "", kimlik)
+        kimlik, plan_yolu = premiere_plani_yaz(plan, a.get("klasor") or "", kimlik, cikti)
     except (OSError, ValueError) as exc:
         return {"tamam": False, "hata": f"Plan eklentiye bırakılamadı: {exc}"}
     sonuc_yolu = premiere_klasor() / "giden" / f"{kimlik}.json"
-    bitis = time.time() + PREMIERE_BEKLE
+    bitis = time.time() + premiere_bekle(plan)
     while time.time() < bitis:
         if sonuc_yolu.exists():
             break
@@ -9733,16 +9788,35 @@ def arac_premiere_calistir(plan: dict[str, Any], a: dict[str, Any], job: dict[st
         return {"tamam": False, "hata": "Eklentinin sonucu okunamadı."}
     etiketler = konular.ARAC_KATALOG["premiere"]["islemler"]
     satirlar = []
-    for sira, kayit in enumerate([x for x in (ham.get("adimlar") or []) if isinstance(x, dict)], 1):
+    kopyalar: list[str] = []
+    kayitlar = [x for x in (ham.get("adimlar") or []) if isinstance(x, dict)]
+    for sira, kayit in enumerate(kayitlar, 1):
         etiket = etiketler.get(kayit.get("islem"), {}).get("etiket", "Adım")
-        satirlar.append(f"{sira}. {etiket}: " + ("tamam" if kayit.get("tamam") else "yapılamadı") + (f" ({premiere_temiz(kayit.get('not'), 160)})" if kayit.get("not") else ""))
+        not_ = premiere_temiz(kayit.get("not"), 240)
+        if kayit.get("atlandi") is True and kayit.get("tamam"):
+            satirlar.append(f"{sira}. {etiket}: atlandı" + (f" ({not_.removeprefix('Atlandı: ')})" if not_ else ""))
+        else:
+            satirlar.append(f"{sira}. {etiket}: " + ("tamam" if kayit.get("tamam") else "yapılamadı") + (f" ({not_})" if not_ else ""))
+        kopya = premiere_temiz(kayit.get("kopya"), 100)
+        if kopya and kopya not in kopyalar:
+            kopyalar.append(kopya)
+        kare = kayit.get("kare")
+        if isinstance(kare, dict) and kayit.get("tamam"):
+            sonra = premiere_kare_olc(cikti, kare.get("sonra"))
+            once = premiere_kare_olc(cikti, kare.get("once")) if kare.get("once") else None
+            satirlar.append("   Ölçüm: " + (konular.renk_olcum_satiri(once, sonra) if sonra else "ölçülemedi (kare okunamadı)"))
     out: dict[str, Any] = {"tamam": ham.get("tamam") is True, "adimlar": [], "satirlar": satirlar}
+    if cikti is not None:
+        out["cikti"] = f"{ARAC_CIKTI_KLASOR}/{cikti.name}"
+        out["dosyalar"] = [f"{p.name}" for p in sorted(cikti.iterdir())][:12]
+    if kopyalar:
+        out["kopya"] = ", ".join(kopyalar)
     if ham.get("hata"):
         out["hata"] = premiere_temiz(ham["hata"], 200)
-    elif not out["tamam"] and len(satirlar) < len(plan["adimlar"]):
-        out["uyarilar"] = [f"{len(plan['adimlar']) - len(satirlar)} adım çalıştırılmadı (önceki adım yapılamadı)."]
+    elif not out["tamam"] and len(kayitlar) < len(plan["adimlar"]):
+        out["uyarilar"] = [f"{len(plan['adimlar']) - len(kayitlar)} adım çalıştırılmadı (önceki adım yapılamadı)."]
     if out["tamam"]:
-        out["satirlar"].append("Premiere'de geri almak için Cmd+Z.")
+        out["satirlar"].append("Premiere'de geri almak için Cmd+Z." + (" Renk kopya sıradadır; beğenmezsen kopyayı Project panelinden sil, asıl sıra aynen duruyor." if kopyalar else ""))
     return out
 
 
@@ -9798,7 +9872,7 @@ def arac_is_calis(is_id: str, plan: dict[str, Any], a: dict[str, Any], room: Oda
         hata_kaydet("arac", f"{plan['arac']}: {type(exc).__name__}: {exc}")
         sonuc = {"tamam": False, "hata": f"Beklenmedik hata: {type(exc).__name__}"}
     lines = arac_sonuc_satirlari(plan, sonuc)
-    metin = "\n".join(lines)[:ARAC_SONUC_MAX]
+    metin = "\n".join(lines)[:konular.ARAC_KATALOG[plan["arac"]].get("sonuc_max", ARAC_SONUC_MAX)]
     job["surec"] = None
     job["ozet"] = lines
     job["tamam"] = sonuc.get("tamam") is True
@@ -9830,8 +9904,8 @@ def arac_is_baslat(plan: dict[str, Any], a: dict[str, Any]) -> dict[str, Any]:
 
 def arac_plan_denetle(plan: dict[str, Any], a: dict[str, Any]) -> list[str]:
     """Çalıştırmadan önce dosyaların klasörde olduğunu doğrular (ValueError). Önizlemeye eklenecek satırları verir."""
-    # Premiere (canlı): yalnız işaret koyan plan klasör istemez; içe aktarılacak dosya varsa klasör şart.
-    klasorsuz = konular.ARAC_KATALOG[plan["arac"]]["uc"] == "eklenti" and all(adim["islem"] == "isaret" for adim in plan["adimlar"])
+    # Premiere (canlı): işaret ve ölçümsüz renk klasör istemez; içe aktarılacak dosya ya da ölçüm karesi (çıktı klasörü) varsa klasör şart.
+    klasorsuz = konular.ARAC_KATALOG[plan["arac"]]["uc"] == "eklenti" and not any(adim["islem"] == "ice_aktar" or (adim["islem"] == "renk" and adim.get("olc")) for adim in plan["adimlar"])
     if not a["klasor"] and not klasorsuz:
         raise ValueError("Araç klasörü seçilmemiş. Ayarlar, Araçlar bölümünden seç.")
     if plan["dosya"]:

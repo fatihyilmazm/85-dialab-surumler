@@ -2,11 +2,30 @@
 // Görevi iki şey: (1) açık projenin kısa durumunu klasöre yazmak, (2) Dialab'ın kullanıcı onayıyla bıraktığı
 // planı sabit işlemlerle uygulamak. Plan metni kod olarak ÇALIŞTIRILMAZ; yalnız aşağıdaki işlemler vardır.
 // Hiçbir şeyi silmez, kaydetmez, kapatmaz; var olan bir sırayı bozmaz (işaret ve içe aktarma geri alınır: Cmd+Z).
+// Renk (0.2.0): Lumetri Color ayarı YALNIZ sıranın kopyasında yazılır; asıl sıranın klibine dokunulmaz.
 "use strict";
 
-const EKLENTI_SURUM = "0.1.1";
-const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50};
+const EKLENTI_SURUM = "0.2.0";
+const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100};
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
+// Renk verilecek klibin dosyası bunlardan biri olmalı (resim, yazı, grafik ve ayar katmanı atlanır).
+const VIDEO_UZANTI = [".mp4", ".mov", ".m4v", ".mxf", ".avi", ".mkv", ".mts", ".m2ts", ".mpg", ".mpeg", ".r3d", ".braw", ".ari"];
+// Lumetri Color: alan -> [parametre indeksi, Premiere'deki ad, en az, en çok]. Python'daki konular.ARAC_PREMIERE_RENK ile AYNI (test denetler).
+const RENK_ALANLAR = {
+  pozlama: [19, "Exposure", -5, 5],
+  kontrast: [20, "Contrast", -100, 100],
+  parlak: [21, "Highlights", -100, 100],
+  golge: [22, "Shadows", -100, 100],
+  beyazlar: [23, "Whites", -100, 100],
+  siyahlar: [24, "Blacks", -100, 100],
+  sicaklik: [14, "Temperature", -100, 100],
+  tint: [15, "Tint", -100, 100],
+  doygunluk: [16, "Saturation", 0, 200],
+  canlilik: [42, "Vibrance", -100, 100],
+  soluk: [40, "Faded Film", 0, 100],
+};
+const RENK_SIRA = Object.keys(RENK_ALANLAR);
+const KARE_UZUN_KENAR = 480;
 const DURUM_ARALIK_MS = 5000;
 const PLAN_ARALIK_MS = 1500;
 
@@ -120,6 +139,24 @@ async function klipleriOku(sira) {
   return {video_iz: videoIz, ses_iz: sesIz, ses_klip: sesKlip, klipler: klipler, kesildi: kesildi};
 }
 
+// Dialab'ın yaptığı renk kopyaları (proje yeniden açılsa da kimlikleri durur): renk bu sıralarda doğrudan çalışır.
+function siraAnahtari(s) {
+  return s && s.guid ? String(s.guid) : "ad:" + (s ? s.name : "");
+}
+
+async function kopyalariOku() {
+  try {
+    const liste = JSON.parse(await fs.readFile(klasorYolu() + "/kopyalar.json", {encoding: "utf-8"}));
+    return Array.isArray(liste) ? liste.filter((k) => k && typeof k.guid === "string").slice(-SINIR.kopya) : [];
+  } catch (e) { return []; }
+}
+
+async function kopyayiKaydet(sira) {
+  const liste = await kopyalariOku();
+  liste.push({guid: siraAnahtari(sira), ad: kisalt(sira.name, SINIR.metin)});
+  await jsonYaz(klasorYolu() + "/kopyalar.json", liste.slice(-SINIR.kopya));
+}
+
 async function durumOku() {
   const t0 = Date.now();
   const proje = await ppro.Project.getActiveProject();
@@ -129,11 +166,17 @@ async function durumOku() {
   let aktif = null;
   try { aktif = await proje.getActiveSequence(); } catch (e) { aktif = null; }
   const siralar = (await proje.getSequences()) || [];
+  const kopyaKimlikleri = new Set((await kopyalariOku()).map((k) => k.guid));
+  let kopyaKlip = 0;
   for (const s of siralar.slice(0, 40)) {
     const bu = {ad: kisalt(s.name, SINIR.metin), aktif: !!(aktif && aktif.guid && s.guid && String(aktif.guid) === String(s.guid))};
+    if (kopyaKimlikleri.has(siraAnahtari(s))) bu.kopya = true;
     try { bu.sure = sn(await s.getEndTime()); } catch (e) { bu.sure = null; }
     bu.isaretler = await isaretleriOku(s);
-    if (bu.aktif) Object.assign(bu, await klipleriOku(s));
+    if (bu.aktif || (bu.kopya && kopyaKlip < 3)) {  // renk kopyalarının klipleri de görünür (en çok üçü)
+      if (!bu.aktif) kopyaKlip++;
+      Object.assign(bu, await klipleriOku(s));
+    }
     durum.siralar.push(bu);
   }
   SON_DURUM_SURESI = Date.now() - t0;
@@ -181,7 +224,35 @@ function adimDogrula(adim) {
     for (const y of adim.dosyalar) if (!guvenliYol(y)) return "ice_aktar: güvenli olmayan yol";
     return null;
   }
+  if (adim.islem === "renk") return renkAdimiDogrula(adim);
   return "bilinmeyen işlem";
+}
+
+function renkAdimiDogrula(adim) {
+  if (typeof adim.sira !== "string" || adim.sira.length === 0 || adim.sira.length > SINIR.metin) return "renk: sira yok";
+  if (!Number.isInteger(adim.iz) || adim.iz < 1 || adim.iz > 50) return "renk: iz 1-50 olmalı";
+  if (!sayi(adim.bas, 0, 86400)) return "renk: bas geçersiz";
+  const izinli = ["islem", "sira", "iz", "bas", "olc"].concat(RENK_SIRA);
+  for (const k of Object.keys(adim)) if (izinli.indexOf(k) < 0) return "renk: bilinmeyen alan " + k;
+  let ayar = 0;
+  for (const ad of RENK_SIRA) {
+    if (adim[ad] === undefined) continue;
+    if (!sayi(adim[ad], RENK_ALANLAR[ad][2], RENK_ALANLAR[ad][3])) return "renk: " + ad + " geçersiz";
+    ayar++;
+  }
+  if (adim.olc !== undefined && typeof adim.olc !== "boolean") return "renk: olc true ya da false olmalı";
+  if (ayar === 0 && adim.olc !== true) return "renk: ne ayar ne ölçüm var";
+  return null;
+}
+
+// Kare çıktısı yalnız Dialab'ın çıktı klasörünün (Dialab_Cikti) içinde bir alt klasöre yazılır.
+function guvenliKlasor(yol) {
+  if (typeof yol !== "string" || yol.length === 0 || yol.length > 1000) return false;
+  if (yol.charAt(0) !== "/" || yol.indexOf("\0") >= 0 || yol.indexOf("\\") >= 0) return false;
+  const parcalar = yol.split("/");
+  if (parcalar.indexOf("..") >= 0 || parcalar.indexOf(".") >= 0) return false;
+  const i = parcalar.indexOf("Dialab_Cikti");
+  return i >= 0 && i < parcalar.length - 1 && parcalar[parcalar.length - 1].length > 0;
 }
 
 function planDogrula(plan) {
@@ -192,6 +263,8 @@ function planDogrula(plan) {
     const h = adimDogrula(plan.adimlar[i]);
     if (h) return (i + 1) + ". adım: " + h;
   }
+  if (plan.cikti !== undefined && !guvenliKlasor(plan.cikti)) return "çıktı klasörü güvenli değil";
+  if (plan.cikti === undefined && plan.adimlar.some((a) => a.islem === "renk" && a.olc === true)) return "ölçüm için çıktı klasörü yok";
   return null;
 }
 
@@ -282,6 +355,159 @@ async function iceAktar(proje, adim) {
   return {tamam: !!ok, not: ok ? adim.dosyalar.length + " dosya içe aktarıldı (Project panelinde Dialab klasörü)." : "Premiere içe aktarmayı kabul etmedi."};
 }
 
+
+// ---- renk (0.2.0): Lumetri Color, YALNIZ sıranın kopyasında -----------------------------------------------
+
+function degerMetni(v) {
+  return String(Math.round(v * 1000) / 1000);
+}
+
+// Sırayı kopyalar (createCloneAction): yeni sıra, işlemden önceki listede olmayandır. Kopya kimliği kalıcı kaydedilir.
+async function siraKopyala(proje, kaynak) {
+  const once = new Set(((await proje.getSequences()) || []).map(siraAnahtari));
+  await islemYap(proje, "Dialab: sıra kopyası", (ca) => { ca.addAction(kaynak.createCloneAction()); });
+  const yeniler = ((await proje.getSequences()) || []).filter((x) => !once.has(siraAnahtari(x)));
+  if (yeniler.length === 0) return null;
+  const kopya = yeniler[yeniler.length - 1];
+  await kopyayiKaydet(kopya);
+  return kopya;
+}
+
+async function klipBul(sira, iz, bas) {
+  const izSayisi = await sira.getVideoTrackCount();
+  if (iz > izSayisi) return {hata: "V" + iz + " izi yok (sırada " + izSayisi + " video izi var)."};
+  const izNesnesi = await sira.getVideoTrack(iz - 1);
+  const ogeler = (await izNesnesi.getTrackItems(ppro.Constants.TrackItemType.CLIP, false)) || [];
+  for (const o of ogeler) {
+    const b = sn(await o.getStartTime());
+    if (b !== null && Math.abs(b - bas) < 0.06) return {klip: o, bas: b, son: sn(await o.getEndTime())};
+  }
+  return {hata: "V" + iz + " izinde " + bas + " sn'de başlayan klip yok."};
+}
+
+// Renk yalnız medya dosyası olan video kliplere verilir: yazı, grafik, ayar katmanı, iç içe sıra ve resim atlanır.
+async function atlamaNedeni(klip) {
+  try {
+    if (await klip.isAdjustmentLayer()) return "ayar katmanı";
+    const pi = await klip.getProjectItem();
+    const cp = ppro.ClipProjectItem.cast(pi);
+    if ((await cp.getContentType()) !== ppro.Constants.ContentType.MEDIA) return "medya değil (iç içe sıra ya da grafik)";
+    const yol = String((await cp.getMediaFilePath()) || "");
+    if (!yol) return "medya dosyası yok (yazı ya da grafik olabilir)";
+    const kucuk = yol.toLowerCase();
+    if (!VIDEO_UZANTI.some((u) => kucuk.endsWith(u))) return "video dosyası değil (" + kisalt(kucuk.slice(kucuk.lastIndexOf(".")), 12) + ")";
+    return null;
+  } catch (e) {
+    return "klip türü okunamadı";
+  }
+}
+
+async function lumetriBul(proje, klip) {
+  const zincir = await klip.getComponentChain();
+  const ara = async () => {
+    const n = zincir.getComponentCount();
+    for (let i = 0; i < n; i++) {
+      const c = zincir.getComponentAtIndex(i);
+      if ((await c.getMatchName()) === "AE.ADBE Lumetri") return c;
+    }
+    return null;
+  };
+  const var_ = await ara();
+  if (var_) return var_;
+  const yeni = await asama("Lumetri oluşturma", () => ppro.VideoFilterFactory.createComponent("AE.ADBE Lumetri"));
+  await asama("Lumetri ekleme", () => islemYap(proje, "Dialab: Lumetri", (ca) => { ca.addAction(zincir.createAppendComponentAction(yeni)); }));
+  return await ara();
+}
+
+async function kareAl(sira, saniye, ad, cikti) {
+  let w = KARE_UZUN_KENAR;
+  let h = Math.round(KARE_UZUN_KENAR * 9 / 16);
+  try {
+    const r = await sira.getFrameSize();
+    if (r && r.width > 0 && r.height > 0) {
+      const oran = KARE_UZUN_KENAR / Math.max(r.width, r.height);
+      w = Math.max(16, Math.round(r.width * oran));
+      h = Math.max(16, Math.round(r.height * oran));
+    }
+  } catch (e) { /* varsayılan boyut */ }
+  const ok = await asama("kare dışa aktarma", () => ppro.Exporter.exportSequenceFrame(sira, ppro.TickTime.createWithSeconds(saniye), ad, cikti, w, h));
+  if (!ok) throw new Error("kare dışa aktarma: Premiere kareyi vermedi.");
+  let boyut = 0;
+  try { boyut = (await fs.lstat(cikti + "/" + ad)).size; } catch (e) { boyut = 0; }
+  if (!(boyut > 0)) throw new Error("kare dışa aktarma: dosya oluşmadı.");
+  return ad;
+}
+
+async function renkUygula(proje, adim, no, baglam) {
+  const degerler = RENK_SIRA.filter((a) => adim[a] !== undefined).map((a) => [a, adim[a]]);
+  const kaynak = await asama("sıra", () => siraBul(proje, adim.sira));
+  if (!kaynak) return {tamam: false, not: "Sıra bulunamadı: " + adim.sira};
+  if (adim.olc && !baglam.cikti) return {tamam: false, not: "Ölçüm için çıktı klasörü yok."};
+  const ilk = await asama("klip", () => klipBul(kaynak, adim.iz, adim.bas));
+  if (ilk.hata) return {tamam: false, not: ilk.hata};
+  const ad = kisalt(await ilk.klip.getName(), 60);
+  const etiket = "V" + adim.iz + " " + ad + " @" + ilk.bas + " sn";
+  if (degerler.length > 0) {
+    const neden = await atlamaNedeni(ilk.klip);
+    if (neden) return {tamam: true, atlandi: true, not: "Atlandı: " + etiket + ": " + neden};
+  }
+  // Hedef sıra: renk verilecekse HER ZAMAN bir kopya (Dialab'ın kendi kopyası ya da bu planda yapılan); yalnız ölçüyorsak kaynağın kendisi.
+  let hedef = kaynak;
+  let yeniKopya = false;
+  if (degerler.length > 0) {
+    const anahtar = siraAnahtari(kaynak);
+    const kopyalar = await kopyalariOku();
+    if (kopyalar.some((k) => k.guid === anahtar)) {
+      hedef = kaynak;
+    } else if (baglam.kopyalar.has(anahtar)) {
+      hedef = baglam.kopyalar.get(anahtar);
+    } else {
+      hedef = await asama("sıra kopyası", () => siraKopyala(proje, kaynak));
+      if (!hedef) return {tamam: false, not: "Premiere sıra kopyasını vermedi."};
+      baglam.kopyalar.set(anahtar, hedef);
+      yeniKopya = true;
+    }
+  }
+  const bulunan = hedef === kaynak ? ilk : await asama("kopyada klip", () => klipBul(hedef, adim.iz, adim.bas));
+  if (bulunan.hata) return {tamam: false, not: "Kopyada: " + bulunan.hata};
+  const kayit = {tamam: true, kare: undefined, kopya: degerler.length > 0 ? kisalt(hedef.name, 100) : undefined};
+  const kareler = {};
+  const orta = Math.round(((bulunan.bas + bulunan.son) / 2) * 1000) / 1000;
+  if (adim.olc && degerler.length > 0) kareler.once = await kareAl(hedef, orta, "kare_" + no + "_once.png", baglam.cikti);
+  const uyarilar = [];
+  if (degerler.length > 0) {
+    const lumetri = await asama("Lumetri", () => lumetriBul(proje, bulunan.klip));
+    if (!lumetri) return {tamam: false, not: "Lumetri Color bulunamadı."};
+    for (const [alan] of degerler) {
+      const p = lumetri.getParam(RENK_ALANLAR[alan][0]);
+      if (!p || p.displayName !== RENK_ALANLAR[alan][1]) {
+        return {tamam: false, not: "Lumetri parametresi beklenen yerde değil (" + alan + ": " + RENK_ALANLAR[alan][1] + "). Premiere sürümü farklı olabilir; hiçbir şey yazılmadı."};
+      }
+    }
+    await asama("değer yazma", () => islemYap(proje, "Dialab: renk", (ca) => {
+      for (const [alan, deger] of degerler) {
+        const p = lumetri.getParam(RENK_ALANLAR[alan][0]);
+        ca.addAction(p.createSetValueAction(p.createKeyframe(deger)));
+      }
+    }));
+    for (const [alan, deger] of degerler) {
+      let okunan = null;
+      try {
+        const v = await lumetri.getParam(RENK_ALANLAR[alan][0]).getStartValue();
+        okunan = v && typeof v === "object" ? v.value : v;
+      } catch (e) { okunan = null; }
+      if (typeof okunan !== "number" || Math.abs(okunan - deger) > 0.02) uyarilar.push(alan + " yazıldı ama okunan değer " + (okunan === null ? "?" : degerMetni(okunan)));
+    }
+  }
+  if (adim.olc) kareler.sonra = await kareAl(hedef, orta, "kare_" + no + ".png", baglam.cikti);
+  if (adim.olc) kayit.kare = kareler;
+  const yazilan = degerler.map(([a, d]) => a + " " + degerMetni(d)).join(", ");
+  kayit.not = etiket + (yazilan ? ": " + yazilan : ": ölçüldü")
+    + (kayit.kopya ? " (kopya: " + kayit.kopya + (yeniKopya ? ", yeni" : "") + ")" : "")
+    + (uyarilar.length ? " [" + uyarilar.join("; ") + "]" : "");
+  return kayit;
+}
+
 async function planiUygula(plan) {
   const sonuc = {surum: 1, id: plan.id, tamam: true, adimlar: [], zaman: Date.now()};
   const proje = await ppro.Project.getActiveProject();
@@ -290,16 +516,23 @@ async function planiUygula(plan) {
     sonuc.hata = "Premiere'de açık proje yok.";
     return sonuc;
   }
-  for (const adim of plan.adimlar) {
+  const baglam = {kopyalar: new Map(), cikti: plan.cikti || null};
+  for (let sira = 0; sira < plan.adimlar.length; sira++) {
+    const adim = plan.adimlar[sira];
     let kayit;
     try {
       if (adim.islem === "isaret") kayit = await isaretKoy(proje, adim);
       else if (adim.islem === "ice_aktar") kayit = await iceAktar(proje, adim);
+      else if (adim.islem === "renk") kayit = await renkUygula(proje, adim, sira + 1, baglam);
       else kayit = {tamam: false, not: "bilinmeyen işlem"};
     } catch (e) {
       kayit = {tamam: false, not: kisalt(e && e.message ? e.message : e, 300)};
     }
-    sonuc.adimlar.push({islem: adim.islem, tamam: kayit.tamam, not: kayit.not});
+    const girdi = {islem: adim.islem, tamam: kayit.tamam, not: kayit.not};
+    if (kayit.atlandi) girdi.atlandi = true;
+    if (kayit.kare) girdi.kare = kayit.kare;
+    if (kayit.kopya) girdi.kopya = kayit.kopya;
+    sonuc.adimlar.push(girdi);
     if (!kayit.tamam) {
       sonuc.tamam = false;
       break;
@@ -375,7 +608,7 @@ async function basla() {
 
 if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
   // Deneme ortamı (Node): sahte modüllerle çağrılabilir.
-  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
+  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
 } else {
   basla();
 }
