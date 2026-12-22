@@ -1,18 +1,18 @@
 {
-  "surum": "0.41.0",
-  "notlar": "\"Bağla\" menüsü genişledi: önce Claude mu Codex mi seçilir, sonra bağlamak istediğin projeler listelenir (birden çok proje birlikte bağlanabilir) ve \"Bağla ve talimatı kopyala\" denir. Her projenin yanında küçük bir durum ışığı var: bağlı mı, son çalışma ne zaman; \"Bağlantıyı kes\" ikinci tıkta keser. Düğmenin yanındaki ışık o an açık projenin bağlı olup olmadığını gösterir. Ayarlar › Resolve köprüsü'nde genel \"Dialab'ı kendi yapay zekâna bağla\" satırı geldi: hiçbir projeyi bağlamadan Claude'a ya da Codex'e yapıştıracağın talimatı kopyalar. Durum ışığı yalnız son kaydın zamanını ve türünü okur, sohbet ya da belge okunmaz. Model çağırmaz.",
+  "surum": "0.41.1",
+  "notlar": "Ayarlar, Araçlar bölümünde Blender'ın altındaki iki küçük satır (meslek ve program durumu) birbirine yapışık görünüyordu; ayrı satırlara alındı. Başka bir şey değişmedi.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "b91d59f4d2ab456599da48b92a8a3cc99f87ca7a10aa036c9406e6ee001b6cc0",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "b9e1ffbf82a85d39b478e2687066db201e7cf26be2629a20db4f11cc534a67d3",
+    "VERSION": "afc21992ae05c8db56bc53b1097ff7a879bf62bf164a38249cc9f32d4a1f7b3e",
     "app.py": "fb6de1b2e0e3b5d75dab1d2741b0c6bfc6197587e7a8f015ace86434bb5f3460",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "96940b3a62e0e96a7dd142f9a19c85674032bc7b96bbfb485535b3be714a0f1c",
     "konular.py": "f84a205c333bafbe496ce324f906e10be9bcf12f487681c86f9cb0d3a64d9666",
     "static/app.js": "31e9c331a641c32e7bcbb61e445d3cab13048e253b92e610af2fe5d216d70d11",
     "static/arac.js": "bfb2556b328b12130c98e0bea6fc7680829b9022b40867cfb246169f4da55622",
-    "static/degisiklikler.js": "7f7d61070e5917c7a3932c0e00500595e974fa1c5c4430bd2cb055dd835d9fe9",
+    "static/degisiklikler.js": "f31bd6acd8c78e587b1d5c63dcaf7ef1115f741246bd75cf3a2fe123e6f5b1ee",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
     "static/dil_en.js": "49ec3909aa6cf16223c243a30b7494577fc5d8cd3bcdabc7ade7b63f474b1474",
     "static/gorev.js": "c4839de0bf6c9535cd36939d397a2e43715c8f061351fa49cdb76e70028fb102",
@@ -23,6 +23,6 @@
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "732a772af461c18bdbe48ce86c156c13238386e11775bef1f947370294e15ec4",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "3a3186ad7600f35347cdfd76feae82809b1c2c9d6c053ddf2541dc0d4f405840"
+    "static/styles.css": "532fd29a54b9722b0c3e67c5f8b924dbd0055bda19585738d3e1547bd7c532f5"
   }
 }

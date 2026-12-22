@@ -1330,3 +1330,4 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 
 .arac-blok + .arac-blok { margin-top: 22px; }
 .arac-blok h3 { margin: 0 0 2px; }
+.arac-blok > small { display: block; margin-bottom: 2px; }
