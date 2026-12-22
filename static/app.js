@@ -97,6 +97,12 @@ const ui = {
   kadroAdd: document.querySelector("#kadroAdd"),
   kadroRestore: document.querySelector("#kadroRestore"),
   kadroSummary: document.querySelector("#kadroSummary"),
+  kadroPreviewList: document.querySelector("#kadroPreviewList"),
+  kadroWarnings: document.querySelector("#kadroWarnings"),
+  kadroOne: document.querySelector("#kadroOne"),
+  kadroFit: document.querySelector("#kadroFit"),
+  kadroDemo: document.querySelector("#kadroDemo"),
+  kadroDemoBox: document.querySelector("#kadroDemoBox"),
   kadroEnter: document.querySelector("#kadroEnter"),
   kadroLater: document.querySelector("#kadroLater"),
   kadroStatus: document.querySelector("#kadroStatus"),
@@ -3448,7 +3454,161 @@ function updateKadroSummary() {
   ui.kadroSummary.textContent = present.length
     ? `${present.length} yapay zekâ odada · ${cost}${capNote} Kapalı olanlar çağrılmaz, kredi harcamaz.`
     : "En az bir yapay zekâ odada olmalı.";
+  queueKadroPreview();
 }
+
+// ---- Önizleme: onaydan önce kim ne yapar, kaç çağrı, hangi uyarı. Kadro ekranı ve Ortam taslağı ortak kullanır.
+// Hiçbiri model çağırmaz; sunucudaki ekip_onizleme hesaplar (erişilemeyen model, onay bekleyen dal dahil).
+function fillPreviewList(list, view) {
+  list.replaceChildren();
+  const roles = view.roller.filter((role) => role.acik);
+  for (const role of roles) {
+    const item = document.createElement("li");
+    item.className = `preview-role${role.erisilemez ? " bad" : ""}${role.bekler ? " wait" : ""}`;
+    const name = document.createElement("b");
+    name.textContent = `${role.ad} · ${ENGINE_NAMES[role.motor] || role.motor}`;
+    const task = document.createElement("span");
+    task.textContent = role.gorev;
+    const calls = document.createElement("small");
+    if (role.cagri) calls.textContent = `${role.cagri} çağrı`;
+    else if (role.onay.length) calls.textContent = `onay verirsen +${role.en_cok} çağrı`;
+    else if (role.bekler) calls.textContent = `konusu geçince +${role.en_cok} çağrı`;
+    else calls.textContent = "çağrılmaz";
+    item.append(name, task, calls);
+    if (role.erisilemez) {
+      const bad = document.createElement("em");
+      bad.textContent = `⚠ ${role.erisilemez}`;
+      item.append(bad);
+    }
+    if (role.onay.length) {
+      const ask = document.createElement("em");
+      ask.textContent = `${role.onay.join(", ")} sonrası senden onay ister`;
+      item.append(ask);
+    }
+    list.append(item);
+  }
+  const total = document.createElement("li");
+  total.className = "preview-total";
+  total.textContent = view.en_cok > view.cagri ? `Toplam ${view.cagri} çağrı, en çok ${view.en_cok} çağrı.` : `Toplam ${view.cagri} çağrı.`;
+  list.append(total);
+}
+
+function fillPreviewWarnings(box, warnings) {
+  box.replaceChildren();
+  for (const warning of warnings) {
+    const line = document.createElement("p");
+    line.className = warning.tur;
+    line.textContent = warning.metin;
+    box.append(line);
+  }
+}
+
+function fillPreviewDemo(box, example) {
+  box.replaceChildren();
+  const ask = document.createElement("p");
+  const quote = document.createElement("q");
+  quote.textContent = example.mesaj;
+  const label = document.createElement("span");
+  label.textContent = "Örnek mesaj:";
+  ask.append(label, " ", quote);
+  const steps = document.createElement("ol");
+  for (const step of example.adimlar) {
+    const item = document.createElement("li");
+    const who = document.createElement("b");
+    who.textContent = `${step.ad} · ${ENGINE_NAMES[step.motor] || step.motor}`;
+    item.append(who, document.createElement("br"), step.satir);
+    steps.append(item);
+  }
+  const note = document.createElement("p");
+  note.className = "preview-note";
+  note.textContent = example.not;
+  box.append(ask, steps, note);
+}
+
+let kadroPreviewSeq = 0;
+let kadroPreviewTimer = 0;
+let kadroPreviewData = null;
+
+function queueKadroPreview() {
+  window.clearTimeout(kadroPreviewTimer);
+  kadroPreviewTimer = window.setTimeout(refreshKadroPreview, 200);
+}
+
+async function refreshKadroPreview() {
+  if (!ui.kadroPanel.classList.contains("open")) return;
+  const seq = ++kadroPreviewSeq;
+  try {
+    const data = await api("/api/kadro", {
+      method: "POST",
+      body: JSON.stringify({ islem: "onizle", uyeler: kadroDraft.map(kadroCleanMember) }),
+    });
+    if (seq !== kadroPreviewSeq) return;
+    kadroPreviewData = data.onizleme;
+    renderKadroPreview(data.onizleme);
+  } catch (error) {
+    if (seq !== kadroPreviewSeq) return;
+    kadroPreviewData = null;
+    ui.kadroPreviewList.replaceChildren();
+    ui.kadroWarnings.replaceChildren();
+    const line = document.createElement("p");
+    line.textContent = error.message;
+    ui.kadroWarnings.append(line);
+    ui.kadroFit.hidden = true;
+  }
+}
+
+function renderKadroPreview(view) {
+  fillPreviewList(ui.kadroPreviewList, view);
+  fillPreviewWarnings(ui.kadroWarnings, view.uyarilar);
+  const mixed = view.uyarilar.some((w) => w.tur === "model");
+  ui.kadroFit.hidden = !(mixed && view.hazir_motorlar.length);
+  const many = view.roller.filter((role) => role.acik).length > 1;
+  ui.kadroOne.hidden = !many;
+  ui.kadroOne.textContent = `Tek rolle başla · ${view.tur} çağrı`;
+  if (!ui.kadroDemoBox.hidden) fillPreviewDemo(ui.kadroDemoBox, view.ornek);
+}
+
+async function kadroTransform(action) {
+  setKadroBusy(true);
+  try {
+    const data = await api("/api/kadro", {
+      method: "POST",
+      body: JSON.stringify({ islem: action, uyeler: kadroDraft.map(kadroCleanMember) }),
+    });
+    if (action === "uydur" && !data.degisiklik.length) {
+      ui.kadroNote.textContent = "Bağlı hesaplara uyan bir değişiklik bulamadım. Ayarlar › Yapay zekâ bağlantıları'ndan bir hesap bağla.";
+      return;
+    }
+    if (!kadroBackup) kadroBackup = kadroDraft;
+    kadroDraft = data.uyeler.map((m) => ({ ...m }));
+    ui.kadroRestore.hidden = false;
+    renderKadroList();
+    if (action === "uydur") {
+      ui.kadroNote.textContent = `Bağlı hesaplarına uydurdum: ${data.degisiklik.join("; ")}. Çağrı sayısı artmadı.`;
+    } else {
+      const lead = data.uyeler.find((m) => m.acik);
+      ui.kadroNote.textContent = lead
+        ? `${lead.ad} tek başına çalışır; diğerleri listede kapalı duruyor (çağrılmaz). İstediğini "Odada" kutusundan açarsın.`
+        : "";
+    }
+  } catch (error) {
+    ui.kadroNote.textContent = error.message;
+  } finally {
+    setKadroBusy(false);
+  }
+}
+
+ui.kadroOne.addEventListener("click", () => kadroTransform("tek_rol"));
+ui.kadroFit.addEventListener("click", () => kadroTransform("uydur"));
+ui.kadroDemo.addEventListener("click", () => {
+  if (!ui.kadroDemoBox.hidden) {
+    ui.kadroDemoBox.hidden = true;
+    return;
+  }
+  if (!kadroPreviewData) return;
+  fillPreviewDemo(ui.kadroDemoBox, kadroPreviewData.ornek);
+  ui.kadroDemoBox.hidden = false;
+});
 
 function makeKadroCard(member) {
   const card = document.createElement("div");
@@ -3688,7 +3848,7 @@ function markKadroType(id) {
 
 function setKadroBusy(busy) {
   kadroBusy = busy;
-  for (const button of [ui.kadroFree, ui.kadroAi, ui.kadroEnter, ui.kadroLater, ui.kadroAdd, ui.kadroRestore]) {
+  for (const button of [ui.kadroFree, ui.kadroAi, ui.kadroEnter, ui.kadroLater, ui.kadroAdd, ui.kadroRestore, ui.kadroOne, ui.kadroFit, ui.kadroDemo]) {
     button.disabled = busy;
   }
   for (const button of ui.kadroTypes.children) button.disabled = busy;
@@ -3719,6 +3879,9 @@ async function kadroSuggest({ sablon = null, ai = false } = {}) {
     } else {
       const match = data.eslesti ? "" : " Amacından tür çıkaramadım; genel bir kadro koydum, istersen yukarıdan tür seç.";
       ui.kadroNote.textContent = `Hazır tür: ${data.sablon_ad}.${match} ${data.not || ""} Ücretsiz; istediğini düzenleyebilirsin.`.replace(/\s+/g, " ").trim();
+    }
+    if (data.uyduruldu && data.uyduruldu.length) {
+      ui.kadroNote.textContent += ` Bağlı hesaplarına uydurdum: ${data.uyduruldu.join("; ")}. Çağrı sayısı artmadı.`;
     }
     refreshCost();
   } catch (error) {
@@ -3758,6 +3921,8 @@ async function openKadro(auto = false) {
   kadroDraft = kadroVisible(kadroState.uyeler);
   kadroBackup = null;
   ui.kadroRestore.hidden = true;
+  ui.kadroDemoBox.hidden = true;
+  kadroPreviewData = null;
   markKadroType(null);
   ui.kadroLater.textContent = kadroAuto ? "Şimdi değil" : "Kapat";
   ui.kadroHumans.replaceChildren(makeHumanChip(kadroState.kullanici || "Sen"));
@@ -4413,6 +4578,8 @@ const ekipUi = {
   ritim: document.querySelector("#ortamRitim"),
   kredi: document.querySelector("#ortamKredi"),
   nasil: document.querySelector("#ortamNasil"),
+  reuse: document.querySelector("#ekipReuse"),
+  reuseAdd: document.querySelector("#ekipReuseAdd"),
 };
 let ekipRooms = [];
 let yolTab = "";
@@ -4455,6 +4622,101 @@ async function loadOrtam() {
     }
   }
   renderOrtamChoices();
+  buildEkipReuse();
+}
+
+// "Ekibi yeniden kullan": kurulu bir odanın rollerini ve ok ayarlarını yeni taslağa kopyalar (ücretsiz, eski onaylar taşınmaz).
+function buildEkipReuse() {
+  const select = ekipUi.reuse;
+  select.replaceChildren(new Option(DIL.t("Bir oda seç…"), ""));
+  for (const topic of topicsState.konular) {
+    if (topic.kapi || topic.gelistirme) continue;
+    const rooms = topic.rooms.filter((room) => room.id !== topic.ana_oda);
+    if (!rooms.length) continue;
+    const group = document.createElement("optgroup");
+    group.label = topic.name;
+    for (const room of rooms) group.append(new Option(room.name, JSON.stringify([topic.id, room.id])));
+    select.append(group);
+  }
+  ekipUi.reuseAdd.disabled = select.options.length < 2;
+}
+
+async function ekipReuse() {
+  if (!ekipUi.reuse.value) {
+    yolStatusText("Önce yeniden kullanacağın odayı seç.", true);
+    return;
+  }
+  const [konu, oda] = JSON.parse(ekipUi.reuse.value);
+  ekipUi.reuseAdd.disabled = true;
+  try {
+    const data = await api("/api/ortam", { method: "POST", body: JSON.stringify({ islem: "yeniden", konu, oda }) });
+    const room = { ...data.oda, secili: true };
+    let number = 2;
+    const base = room.ad;
+    while (ekipRooms.some((r) => r.ad === room.ad)) room.ad = `${base.slice(0, 55)} ${number++}`;
+    ekipRooms.push(room);
+    renderEkip();
+    yolStatusText("Ekip taslağa kopyalandı: roller ve oklar aynen duruyor, geçişi sana sorar. Kurmak ücretsiz.");
+  } catch (error) {
+    yolStatusText(error.message, true);
+  } finally {
+    ekipUi.reuseAdd.disabled = false;
+  }
+}
+
+function ekipServerRoom(room) {
+  const out = {
+    ad: room.ad,
+    amac: room.amac,
+    calisma: room.calisma,
+    gecis: room.gecis,
+    uyeler: room.uyeler.map((m) => ({ ...m, acik: m.acik !== false })),
+  };
+  if (room.harita) out.harita = room.harita;
+  return out;
+}
+
+// Taslağın her odası için önizleme (görev, çağrı, erişilemeyen model, onay bekleyen dal). Model çağırmaz.
+const ekipPreviews = new WeakMap();
+let ekipPreviewSeq = 0;
+let ekipPreviewTimer = 0;
+
+function paintEkipPreviews() {
+  for (const box of ekipUi.list.querySelectorAll(".ekip-preview")) {
+    const room = ekipRooms[Number(box.dataset.index)];
+    const view = room && ekipPreviews.get(room);
+    box.replaceChildren();
+    if (!view) continue;
+    const list = document.createElement("ul");
+    list.className = "preview-list";
+    fillPreviewList(list, view);
+    const warnings = document.createElement("div");
+    warnings.className = "preview-warnings";
+    fillPreviewWarnings(warnings, view.uyarilar);
+    box.append(list, warnings);
+  }
+}
+
+function queueEkipPreview() {
+  window.clearTimeout(ekipPreviewTimer);
+  ekipPreviewTimer = window.setTimeout(refreshEkipPreview, 150);
+}
+
+async function refreshEkipPreview() {
+  const chosen = ekipRooms.filter((room) => room.secili !== false);
+  if (!chosen.length) return;
+  const seq = ++ekipPreviewSeq;
+  try {
+    const data = await api("/api/ortam", {
+      method: "POST",
+      body: JSON.stringify({ islem: "onizle", kredi: ortamSecim.kredi, odalar: chosen.map(ekipServerRoom) }),
+    });
+    if (seq !== ekipPreviewSeq) return;
+    chosen.forEach((room, index) => ekipPreviews.set(room, data.odalar[index].onizleme));
+    paintEkipPreviews();
+  } catch {
+    /* önizleme gelmezse taslak yine çalışır; kurma sırasında sunucu doğrular */
+  }
 }
 
 function ortamChip(label, active, onClick, title = "") {
@@ -4501,7 +4763,31 @@ function renderOrtamChoices() {
   ekipUi.kredi.replaceChildren(...catalog.kredi.map((c) => ortamChip(c.ad, c.id === ortamSecim.kredi, () => { ortamSecim.kredi = c.id; renderOrtamChoices(); }, c.ipucu)));
 }
 
+// Yeniden kullanılan odanın akışı üyelerden değil gerçek oklardan çizilir (paralel dallar yan yana, "∥").
+function edgeFlow(edges) {
+  const depth = new Map();
+  const people = [];
+  for (const edge of edges) {
+    for (const node of [edge.a, edge.b]) {
+      if (!node.startsWith("@") && !depth.has(node)) {
+        depth.set(node, 0);
+        people.push(node);
+      }
+    }
+  }
+  for (let pass = 0; pass < people.length; pass++) {
+    for (const edge of edges) {
+      if (edge.a.startsWith("@") || edge.b.startsWith("@")) continue;
+      depth.set(edge.b, Math.max(depth.get(edge.b), depth.get(edge.a) + 1));
+    }
+  }
+  const layers = [];
+  for (const node of people) (layers[depth.get(node)] = layers[depth.get(node)] || []).push(node);
+  return `${layers.filter(Boolean).map((layer) => layer.join(" ∥ ")).join(" → ")} → ↑ rapor`;
+}
+
 function ortamFlow(room) {
+  if (room.harita) return edgeFlow(room.harita);
   const on = room.uyeler.filter((m) => m.acik !== false);
   const team = on.filter((m) => !m.arac);
   const tools = on.filter((m) => m.arac);
@@ -4533,6 +4819,10 @@ function renderEkip() {
     head.append(check, name);
     const goal = document.createElement("small");
     goal.textContent = room.amac;
+    const source = document.createElement("small");
+    source.className = "ekip-reuse-note";
+    source.hidden = !room.kaynak;
+    source.textContent = room.kaynak ? `Kaynak: ${room.kaynak}. Oklar ve ayarları aynen kopyalanır; onay isteyen oklar yine sorar.` : "";
     const people = document.createElement("div");
     people.className = "ekip-people";
     for (const member of room.uyeler) {
@@ -4552,7 +4842,8 @@ function renderEkip() {
         if (!room.uyeler.some((m) => m.acik !== false && !m.arac)) member.acik = true; // odada en az bir kişi
         renderEkip();
       });
-      chip.append(label, remove);
+      if (room.harita) chip.append(label); // yeniden kullanılan ekip aynen kalır: kişi çıkarılırsa oklar bozulur
+      else chip.append(label, remove);
       people.append(chip);
     }
     const flow = document.createElement("div");
@@ -4568,8 +4859,12 @@ function renderEkip() {
       room.calisma = room.calisma === "bagimsiz" ? "sirayla" : "bagimsiz";
       renderEkip();
     });
-    flow.append(flowText, mode);
-    box.append(head, goal, people, flow);
+    if (room.harita) flow.append(flowText);
+    else flow.append(flowText, mode);
+    const preview = document.createElement("div");
+    preview.className = "ekip-preview";
+    preview.dataset.index = String(index);
+    box.append(head, goal, source, people, flow, preview);
     if (index < ekipRooms.length - 1) {
       const pass = document.createElement("button");
       pass.type = "button";
@@ -4584,6 +4879,8 @@ function renderEkip() {
     }
     ekipUi.list.append(box);
   });
+  paintEkipPreviews();
+  queueEkipPreview();
   const chosen = ekipRooms.filter((r) => r.secili !== false);
   ekipUi.build.disabled = !chosen.length;
   if (!ekipRooms.length) {
@@ -4633,7 +4930,7 @@ async function ekipSuggest(ai) {
 async function ekipBuild() {
   const rooms = ekipRooms
     .filter((r) => r.secili !== false)
-    .map((r) => ({ ad: r.ad, amac: r.amac, calisma: r.calisma, gecis: r.gecis, uyeler: r.uyeler.map((m) => ({ ...m, acik: m.acik !== false })) }));
+    .map(ekipServerRoom);
   if (!rooms.length) return;
   ekipUi.build.disabled = true;
   yolStatusText("Ortam kuruluyor…");
@@ -4665,6 +4962,7 @@ ekipUi.ai.addEventListener("click", () => {
   ekipSuggest(true);
 });
 ekipUi.ready.addEventListener("click", () => ekipSuggest(false));
+ekipUi.reuseAdd.addEventListener("click", ekipReuse);
 ekipUi.build.addEventListener("click", ekipBuild);
 ekipUi.self.addEventListener("click", () => {
   closeYol();

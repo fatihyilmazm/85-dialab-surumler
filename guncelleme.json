@@ -1,27 +1,27 @@
 {
-  "surum": "0.36.0",
-  "notlar": "Claude köprüsü: Claude projesi köprü klasörünün gelen/ bölümüne dosya bırakınca 2 saniyede odanda bir kart çıkar; sen onaylarsan iş seçilen projenin odasına gider, kartta en çok kaç çağrı harcayacağı yazar, Gönder demeden hiçbir çağrı yapılmaz. Yalnız Ayarlar'da Claude'a bağladığın projelere iş verilir; Claude istersen yeni oda ve proje de açabilir (varsayılan kapalı, ücretsiz). Ekibin yanıtı onayınla köprüye döner. İstersen Claude'u anında uyandıran bir tetikleyici bağlanır (varsayılan kapalı; yalnız kayıt türü ve dosya adı gider). Köprünün kendisi çağrı harcamaz; onayladığın görev normal bir oda mesajı kadar çağrı harcar.",
+  "surum": "0.37.0",
+  "notlar": "Onaydan önce önizleme: Kadro ekranında ve Ortam taslağında her rolün görevi ve çağrı sayısı görünür; bağlı olmayan hesabın kişileri (giriş gerekli, kurulu değil) ve onay bekleyen dallar işaretlenir. Hazır ekip bağlı hesaplarına uydurulur (çağrı artmaz), \"Tek rolle başla\" ekibi ilk günden tek çağrıya indirir, \"Örnek akışı gör\" hesap bağlamadan ekibin nasıl çalışacağını gösterir, \"Önceki bir ekibi yeniden kullan\" kurulu bir odanın rollerini ve ok ayarlarını yeni taslağa aynen kopyalar (paralel dallar korunur, eski onay kararları taşınmaz). Ek model çağrısı yok.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "71929e5e0444cdca4bb006e235f46186a150c770c34050694d123ae1f9159f1f",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "867a70774294546ebe3cac14fa311d8d27922466625e3fd9a42e9a26682a86e7",
-    "app.py": "94d4ffbdb2c22be41760198c1efd375536287316ebd33e7967ec5b357dfd8578",
+    "VERSION": "f1a49cdeb0cce1d8c2d7cde8b8ae660a88ddd2fe44f9e8c2aac95b5d4dad6105",
+    "app.py": "af36b0486f4531c4b3dc5805fc04ce58a4332d405e765deb87ebc35c249a8ca7",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "96940b3a62e0e96a7dd142f9a19c85674032bc7b96bbfb485535b3be714a0f1c",
-    "konular.py": "86b501b683676e4e1ba821291d0369a937aa95d5b0f2a95cda3da329bf3b7365",
-    "static/app.js": "c0400816f66e24840a0907351bdf5ef1de8c4de4763266e2adccae2e3579676d",
-    "static/degisiklikler.js": "7cdf9c872ee9a8bd4112a60bae3d7e7709282c56a3d547f1bc1c7681359dd611",
+    "konular.py": "fb0fe52608e0a4a9f69f23b1fb39b1abdfa5e27bb38f65c6968eb03548698bee",
+    "static/app.js": "ea92fe01398490f9cb42a493e6b14ccb6d78169522c177c2a97f2ccc5b873e1c",
+    "static/degisiklikler.js": "5d96eef2ed77e0abd914cb179ae62f1c9e9161e53bfaf2513f36823005f3479e",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "d6d9ff64d77003b9ab3f50a587e4f6431caf60ded9127b58e47e23c749d208c7",
+    "static/dil_en.js": "a581595d3074c0b7ee5e90664ff9ae1ad45e9fd8939aebf9e2b47444ae4e758a",
     "static/gorev.js": "c79877fe015e86c960b0a355d797289b41caa1cbdc99845737602a4faaaa2d08",
     "static/harita.js": "fd9231e99191f80be218aee34a87c87cfbfee3f52717130da4badd82a76ba35e",
-    "static/index.html": "7115fa82ab259bd7247c46d040e4d852de6b3bc5ed8b2224d7bdb3a4b2e29a0d",
+    "static/index.html": "8dd9175cb5f1329341bd9fba24aba0491156ce99a4a9c532d36570d90b0df41a",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/resolve.js": "686389234e8d33b0ed0d664de65127635e9bb9f14b962e18375076826d808927",
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "732a772af461c18bdbe48ce86c156c13238386e11775bef1f947370294e15ec4",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "4779a6ded7bb7a2f17317a36dcbf262c7088334e65ac09b170d378ef22d53a0f"
+    "static/styles.css": "fe1845e9ea99d836f76ffa6859c1ac80b19d2eda571d1f0e7c9415db33b02a92"
   }
 }

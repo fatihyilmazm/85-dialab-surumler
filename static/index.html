@@ -413,6 +413,13 @@
           <button id="ekipBring" type="button" class="ghost-button small">📋 Bilgilerimi getir</button>
         </div>
         <div id="ortamNasil" class="ortam-nasil" hidden></div>
+        <div class="field">
+          <span data-dil="html">Önceki bir ekibi yeniden kullan <small>(roller ve ok ayarları taslağa kopyalanır; eski onaylar taşınmaz · ücretsiz)</small></span>
+          <div class="clean-actions">
+            <select id="ekipReuse" class="kadro-library" aria-label="Yeniden kullanılacak oda"></select>
+            <button id="ekipReuseAdd" type="button" class="ghost-button small">Taslağa ekle</button>
+          </div>
+        </div>
         <div id="ekipList" class="ekip-list"></div>
         <p id="ekipSummary" class="field-hint"></p>
         <div class="kadro-footer">
@@ -533,6 +540,18 @@
           <button id="kadroRestore" type="button" class="ghost-button small" hidden>Mevcut kadroya dön</button>
         </div>
         <p id="kadroSummary" class="field-hint"></p>
+      </div>
+
+      <div id="kadroPreview" class="kadro-block kadro-preview">
+        <p class="eyebrow">ONAYDAN ÖNCE: KİM NE YAPAR</p>
+        <ul id="kadroPreviewList" class="preview-list"></ul>
+        <div id="kadroWarnings" class="preview-warnings" role="status"></div>
+        <div class="clean-actions">
+          <button id="kadroOne" type="button" class="ghost-button small" title="Yalnız ilk rol çalışır; diğerleri listede durur ama kapalıdır, çağrılmaz. İstediğini sonra açarsın.">Tek rolle başla · 1 çağrı</button>
+          <button id="kadroFit" type="button" class="ghost-button small" title="Bağlı olmayan hesabın kişilerini bağlı bir hesaba taşır. Çağrı sayısı artmaz." hidden>Bağlı hesaplarıma uydur · ücretsiz</button>
+          <button id="kadroDemo" type="button" class="ghost-button small" title="Ekibin örnek bir mesajda sırayla nasıl çalışacağını gösterir. Model çağırmaz, hesap gerekmez.">Örnek akışı gör · 0 çağrı, hesap gerekmez</button>
+        </div>
+        <div id="kadroDemoBox" class="preview-demo" hidden></div>
       </div>
 
       <div class="kadro-footer">

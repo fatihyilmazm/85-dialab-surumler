@@ -2717,6 +2717,67 @@ def kadro_suggest(amac: str, sablon: str | None, ai: bool) -> dict[str, Any]:
     }
 
 
+def cast_hand_map(cast: list[dict[str, Any]]) -> list[dict] | None:
+    """Seçili odanın elle çizilmiş haritası, ekrandaki kadronun adlarıyla (ana üyeler haritada GPT/Claude/Gemini
+    adıyla durur). Harita yoksa ya da bu kadroya uymuyorsa None: çalışma şekli geçerli."""
+    topic, room = ACTIVE["konu"], ACTIVE["oda"]
+    if not (topic and room):
+        return None
+    try:
+        raw = konular.get_room_map(KONULAR_DIR, topic, room)
+    except konular.TopicError:
+        return None
+    to_map = {m["ad"]: DISPLAY_NAMES[m["motor"]] if m.get("ana") else m["ad"] for m in cast}
+    edges = konular.harita_yukle(raw, list(to_map.values()))
+    if edges is None:
+        return None
+    back = {v: k for k, v in to_map.items()}
+    return [{**e, "a": back.get(e["a"], e["a"]), "b": back.get(e["b"], e["b"])} for e in edges]
+
+
+def kadro_onizle(action: str, cast: list[dict[str, Any]]) -> dict[str, Any]:
+    """Kadro ekranı: onaydan önce önizleme; ayrıca bağlı hesaba uydurma ve tek rolle başlama. Model çağırmaz."""
+    access = konular.ekip_erisimleri(command_availability())
+    changes: list[str] = []
+    if action == "uydur":
+        cast, changes = konular.ekip_hesaba_uydur(cast, access)
+    elif action == "tek_rol":
+        cast = konular.ekip_tek_rolle(cast)
+    view = konular.ekip_onizleme(cast, load_effective_config()["rounds"], access, cast_hand_map(cast))
+    return {"onizleme": view, "uyeler": cast, "degisiklik": changes}
+
+
+def ortam_onizle(ortam: dict[str, Any], kredi: str) -> dict[str, Any]:
+    """Ortam taslağı: her odanın önizlemesi (görev, çağrı, erişilemeyen model, onay bekleyen dal). Model çağırmaz."""
+    access = konular.ekip_erisimleri(command_availability())
+    rooms = []
+    for room in ortam["odalar"]:
+        edges = room.get("harita") or konular.harita_dogrula(
+            konular.ortam_harita(room["uyeler"], room["calisma"], kredi), [m["ad"] for m in room["uyeler"]]
+        )
+        rooms.append({"ad": room["ad"], "onizleme": konular.ekip_onizleme(room["uyeler"], 1, access, edges)})
+    return {"odalar": rooms}
+
+
+def ekip_yeniden_kullan(topic: str, room: str) -> dict[str, Any]:
+    """Var olan bir odanın ekibini (roller + ok ayarları) yeni bir Ortam taslağına kopyalar. Hiçbir şeyi
+    değiştirmez, model çağırmaz; eski onaylar taşınmaz (taslak her zaman "sorarak" geçer)."""
+    konular.room_dir(KONULAR_DIR, topic, room)  # yoksa TopicError (ValueError)
+    entry = topic_entry(topic)
+    name = next((r["name"] for r in (entry or {}).get("rooms", []) if r["id"] == room), "Oda")
+    rc = room_ctx(topic, room)
+    config = room_config_for(rc)
+    with odada(rc):
+        state = kadro_state()
+    cast = config_to_cast(config, state["unvan"])
+    edges = room_map_info(topic, room)["baglar"]
+    draft = konular.ekip_taslagi(
+        name, state["amac"] or name, cast, edges, {motor: DISPLAY_NAMES[motor] for motor in MODEL_ORDER}
+    )
+    topic_name = next((t["name"] for t in konular.list_all(KONULAR_DIR) if t["id"] == topic), topic)
+    return {**draft, "kaynak": f"{topic_name} › {name}"}
+
+
 # ---- proje yolu (karşılama): iş aşamalara bölünür, her aşama hazır ekipli bir oda -----------
 
 
@@ -4468,10 +4529,11 @@ def ortam_build(
     made: list[tuple[str, str]] = []
     rooms = ortam["odalar"]
     for index, room in enumerate(rooms):
-        raw_edges = konular.ortam_harita(
+        reused = room.get("harita")  # "ekibi yeniden kullan": harita ve kişi ayarları aynen gelir
+        raw_edges = reused or konular.ortam_harita(
             room["uyeler"], room["calisma"], kredi, notlara=ritim == "surekli" and index == len(rooms) - 1
         )
-        gated = {e["b"] for e in raw_edges if e.get("bakar") == "cikti"}
+        gated = set() if reused else {e["b"] for e in raw_edges if e.get("bakar") == "cikti"}
         members = [
             {k: ("" if k == "tetik" and m["ad"] in gated else v) for k, v in m.items() if k != "arac"}
             for m in room["uyeler"]
@@ -9225,7 +9287,17 @@ class AppHandler(BaseHTTPRequestHandler):
             if result is None:
                 self.send_json({"error": error}, HTTPStatus.BAD_GATEWAY)
             else:
-                self.send_json(result)
+                # Ücretsiz: bağlı hesaba uydur (bağlı hesap yoksa dokunma; kullanıcı örnek akışı görür).
+                members, changes = konular.ekip_hesaba_uydur(
+                    result["uyeler"], konular.ekip_erisimleri(command_availability())
+                )
+                self.send_json({**result, "uyeler": members, "uyduruldu": changes})
+            return
+        if action in ("onizle", "uydur", "tek_rol"):
+            try:
+                self.send_json(kadro_onizle(action, konular.kadro_uyeler_dogrula(body.get("uyeler"))))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
         if action == "kaydet":
             if not (ACTIVE["konu"] and ACTIVE["oda"]):
@@ -9382,6 +9454,22 @@ class AppHandler(BaseHTTPRequestHandler):
             finally:
                 run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
             self.send_json(result)
+            return
+        if action == "onizle":
+            try:
+                kredi = body.get("kredi") if body.get("kredi") in ("az", "dengeli", "genis") else "dengeli"
+                self.send_json(ortam_onizle(konular.ortam_dogrula({"odalar": body.get("odalar")}), kredi))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if action == "yeniden":
+            try:
+                topic, room = body.get("konu"), body.get("oda")
+                if not isinstance(topic, str) or not isinstance(room, str):
+                    raise ValueError("Hangi odanın ekibini kullanacağını seç.")
+                self.send_json({"oda": ekip_yeniden_kullan(topic, room)})
+            except (ValueError, RuntimeError) as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
         if action != "kur":
             self.send_json({"error": "Bilinmeyen ortam işlemi."}, HTTPStatus.BAD_REQUEST)

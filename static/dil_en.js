@@ -2302,7 +2302,28 @@ window.DIL_EN = {
 "Dene": "Try",
 "Kayıtlı (güvenlik için gösterilmez)": "Saved (hidden for safety)",
 "Uyandırma kapatıldı.": "Wake-up turned off.",
-"sk-ant-oat01-…": "sk-ant-oat01-…"
+"sk-ant-oat01-…": "sk-ant-oat01-…",
+"ONAYDAN ÖNCE: KİM NE YAPAR": "BEFORE YOU APPROVE: WHO DOES WHAT",
+"Yalnız ilk rol çalışır; diğerleri listede durur ama kapalıdır, çağrılmaz. İstediğini sonra açarsın.": "Only the first role works; the others stay in the list but are off and are not called. You can turn any of them on later.",
+"Tek rolle başla · 1 çağrı": "Start with one role · 1 call",
+"Bağlı olmayan hesabın kişilerini bağlı bir hesaba taşır. Çağrı sayısı artmaz.": "Moves the people of an account that is not connected to a connected account. The call count does not go up.",
+"Bağlı hesaplarıma uydur · ücretsiz": "Fit to my connected accounts · free",
+"Ekibin örnek bir mesajda sırayla nasıl çalışacağını gösterir. Model çağırmaz, hesap gerekmez.": "Shows how the team would work in turn on an example message. Calls no model, needs no account.",
+"Örnek akışı gör · 0 çağrı, hesap gerekmez": "See the example run · 0 calls, no account needed",
+"Yeniden kullanılacak oda": "Room to reuse",
+"Taslağa ekle": "Add to draft",
+"Örnek mesaj:": "Example message:",
+"Bir oda seç…": "Choose a room…",
+"çağrılmaz": "not called",
+"giriş bekleniyor": "waiting for sign-in",
+"Önce yeniden kullanacağın odayı seç.": "First choose the room you want to reuse.",
+"Ekip taslağa kopyalandı: roller ve oklar aynen duruyor, geçişi sana sorar. Kurmak ücretsiz.": "The team was copied into the draft: roles and arrows are kept as they are, and the hand-off still asks you. Setting up is free.",
+"Bağlı hesaplara uyan bir değişiklik bulamadım. Ayarlar › Yapay zekâ bağlantıları'ndan bir hesap bağla.": "I could not find a change that fits your connected accounts. Connect an account in Settings › AI connections.",
+"Hiçbir yapay zekâ hesabı bağlı değil. Örnek akışı hesapsız görebilirsin; gerçek cevap için Ayarlar › Yapay zekâ bağlantıları'ndan bir hesap bağla.": "No AI account is connected. You can see the example run without an account; to get real answers, connect an account in Settings › AI connections.",
+"Mahallemizde yeni açılan kitap kafe için tanıtım fikirleri istiyorum.": "I want promotion ideas for the new book café opening in our neighbourhood.",
+"Bu bir örnek akış: model çağrılmadı, hesap gerekmez. Gerçek cevaplar senin işine göre gelir; kimin hangi sırayla konuşacağı ve çağrı sayısı ise gerçek hesaptır.": "This is an example run: no model was called and no account is needed. Real answers depend on your work; who speaks in which order and the call count are the real figures.",
+"Hangi odanın ekibini kullanacağını seç.": "Choose which room's team to use.",
+"Önizleme için her kişinin adı ve görevi dolu olmalı.": "For the preview, every person needs a name and a task."
 },
 "k": {
 "\"{0}\" belgesi getirildi.": "Document \"{0}\" brought in.",
@@ -2870,7 +2891,21 @@ window.DIL_EN = {
 "Kime: {0}": "To: {0}",
 "“{0}” bu odada yok; görev odadaki ekibe gider.": "“{0}” is not in this room; the task goes to the team in the room.",
 "En çok {0} çağrı harcar.": "Uses at most {0} calls.",
-"Gönder · en çok {0} çağrı": "Send · at most {0} calls"
+"Gönder · en çok {0} çağrı": "Send · at most {0} calls",
+"Tek rolle başla · {0} çağrı": "Start with one role · {0} calls",
+"onay verirsen +{0} çağrı": "+{0} call if you approve",
+"konusu geçince +{0} çağrı": "+{0} call if its topic comes up",
+"⚠ {0}": "⚠ {0}",
+"{0} sonrası senden onay ister": "asks for your approval after {0}",
+"Toplam {0} çağrı, en çok {1} çağrı.": "Total {0} calls, at most {1} calls.",
+"Toplam {0} çağrı.": "Total {0} calls.",
+"Bağlı hesaplarına uydurdum: {0}. Çağrı sayısı artmadı.": "I fitted the team to your connected accounts: {0}. The call count did not go up.",
+"{0} şu an kullanılamıyor ({1}): {2} konuşamaz, çağrısı hata verir.": "{0} is not available right now ({1}): {2} cannot speak and its call would fail.",
+"{0} → {1} dalı onay bekler: {1} konuşmadan önce sana sorulur; sen cevaplayana kadar durur.": "{0} → {1} branch waits for approval: {1} asks you before speaking and stays paused until you answer.",
+"Örnek mesaja şu görevle bakar: {0}": "Looks at the example message with this task: {0}",
+"{0}: {1} yerine {2}": "{0}: {2} instead of {1}",
+"{0}: {1} bağlı değil, odadan çıkarıldı": "{0}: {1} is not connected, taken out of the room",
+"Kaynak: {0}. Oklar ve ayarları aynen kopyalanır; onay isteyen oklar yine sorar.": "Source: {0}. Arrows and their settings are copied as they are; arrows that ask for approval still ask."
 },
 "h": {
 "2. Elinde ne var? <small>(birden çok seçebilirsin)</small>": "2. What do you have? <small>(you can pick several)</small>",
@@ -2901,6 +2936,7 @@ window.DIL_EN = {
 "Not defteri gibi bir çekim listesi. Her çekim bir sahneye bağlıdır; altında <b>sonraki çekime nasıl geçildiğini</b> yazarsın (kesme, solma, ses köprüsü…). Geçiş boşsa kesme sayılır.": "A shot list, like a notebook. Each shot belongs to a scene; under it you write <b>how to move to the next shot</b> (cut, fade, sound bridge…). If the transition is empty, it counts as a cut.",
 "Sıralama ve kazanan yok: herkes aynı iş için çalışır. Her kişinin kartı ne kattığını gösterir. <b>Yeni</b>: söylediklerinin ne kadarı daha önce söylenmemişti. <b>Karara</b>: ne kadarı toparlayanın metnine girdi. <b>Temize</b>: ne kadarı kabul ettiğin temiz metinde. Sözcük izinden kabaca ölçülür.": "No ranking and no winner: everyone works on the same job. Each person's card shows what they added. <b>New</b>: how much of what they said had not been said before. <b>To decisions</b>: how much went into the wrap-up writer's text. <b>To clean text</b>: how much is in the clean text you accepted. Roughly measured by tracing words.",
 "Toplantı türü <small>(tıklayınca o tür için hazır kadro gelir, ücretsiz)</small>": "Meeting type <small>(click one to get its ready-made Roster, free)</small>",
-"Yeni bir iş için soldan <strong>+ Yeni konu</strong> aç; yeni konuda bu ekran kendiliğinden gelir.": "For a new job, open <strong>+ New topic</strong> on the left; this screen appears by itself in the new topic."
+"Yeni bir iş için soldan <strong>+ Yeni konu</strong> aç; yeni konuda bu ekran kendiliğinden gelir.": "For a new job, open <strong>+ New topic</strong> on the left; this screen appears by itself in the new topic.",
+"Önceki bir ekibi yeniden kullan <small>(roller ve ok ayarları taslağa kopyalanır; eski onaylar taşınmaz · ücretsiz)</small>": "Reuse an earlier team <small>(roles and arrow settings are copied into the draft; old approvals are not carried over · free)</small>"
 }
 };

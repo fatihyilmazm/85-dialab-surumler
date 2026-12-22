@@ -4743,6 +4743,8 @@ def ortam_dogrula(raw: Any) -> dict:
                 member["arac"] = _clean_name(tool)
         if not any(m["acik"] and not m.get("arac") for m in room["uyeler"]):
             raise ValueError(f"'{room['ad']}' odasında araç uzmanı dışında en az bir kişi açık olmalı.")
+        if item.get("harita") is not None:  # "ekibi yeniden kullan": roller ve ok ayarları aynen gelir
+            room["harita"] = harita_dogrula(item["harita"], [m["ad"] for m in room["uyeler"]])
     nasil = raw.get("nasil", "")
     if not isinstance(nasil, str) or len(nasil) > ORTAM_NASIL_MAX:
         raise ValueError(f"Kullanım notu en çok {ORTAM_NASIL_MAX} karakter olabilir.")
@@ -4750,6 +4752,236 @@ def ortam_dogrula(raw: Any) -> dict:
     if not isinstance(sinir, int) or isinstance(sinir, bool) or not 0 <= sinir <= 99:
         raise ValueError("Çağrı sınırı geçersiz.")
     return {"nasil": nasil.strip(), "odalar": rooms, "sinir": sinir}
+
+
+# ---- ekip önizlemesi ve yeniden kullanma: onaydan önce kim ne yapar, kaç çağrı, hangi uyarı --------------
+# Hiçbiri model çağırmaz. Kadro ekranı ve Ortam taslağı aynı işlevleri kullanır.
+EKIP_MOTOR_AD = {"gpt": "GPT", "claude": "Claude", "gemini": "Gemini"}
+EKIP_TERCIH = ("claude", "gpt", "gemini")  # bağlı hesaplar arasında bu sırayla seçilir
+EKIP_UYDURMA = {"gpt": ("claude", "gemini"), "claude": ("gpt", "gemini"), "gemini": ("claude", "gpt")}
+EKIP_GOREV_MAX = 110
+EKIP_ORNEK_MESAJ = "Mahallemizde yeni açılan kitap kafe için tanıtım fikirleri istiyorum."
+EKIP_ORNEK_NOT = (
+    "Bu bir örnek akış: model çağrılmadı, hesap gerekmez. Gerçek cevaplar senin işine göre gelir; "
+    "kimin hangi sırayla konuşacağı ve çağrı sayısı ise gerçek hesaptır."
+)
+
+
+def ekip_erisim(info: Any) -> dict:
+    """Bir yapay zekâ hesabı kullanılabilir mi: {"ok", "neden"}. Ekrandaki bağlantı durumuyla aynı kural;
+    giriş durumu henüz okunmadıysa (bakılıyor, bilinmiyor) yanlış alarm vermemek için kullanılabilir sayılır."""
+    if not isinstance(info, dict):
+        return {"ok": False, "neden": "kurulu değil"}
+    if info.get("eski"):
+        return {"ok": False, "neden": "eski araç"}
+    if not info.get("available"):
+        return {"ok": False, "neden": "kurulu değil"}
+    if info.get("giris") == "girisli":
+        return {"ok": True, "neden": ""}
+    if info.get("izliyor"):
+        return {"ok": False, "neden": "giriş bekleniyor"}
+    if info.get("giris") == "girissiz":
+        return {"ok": False, "neden": "giriş gerekli"}
+    return {"ok": True, "neden": ""}
+
+
+def ekip_erisimleri(durum: Any) -> dict:
+    """Her yapay zekâ için ekip_erisim (durum: app.command_availability())."""
+    durum = durum if isinstance(durum, dict) else {}
+    return {motor: ekip_erisim(durum.get(motor)) for motor in ENGINES}
+
+
+def _ekip_gorev(member: dict) -> str:
+    text = re.sub(r"\s+", " ", str(member.get("rol") or "")).strip()
+    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0] if text else ""
+    return (first or str(member.get("neden") or ""))[:EKIP_GOREV_MAX]
+
+
+def _ekip_bekler(member: dict) -> bool:
+    return not member.get("ana") and bool(str(member.get("tetik") or "").strip())
+
+
+def _ekip_yargic(member: dict) -> bool:
+    """Yalnız son turda konuşan (toparlayan ya da Gemini hakem): tur sayısıyla çoğalmaz."""
+    return bool(member.get("son")) or (member.get("motor") == "gemini" and bool(member.get("ana")))
+
+
+def ekip_onizleme(uyeler: list[dict], rounds: Any = 1, erisim: dict | None = None, baglar: list[dict] | None = None) -> dict:
+    """Onaydan önce: her rolün görevi ve çağrısı, toplam, uyarılar (erişilemeyen model, onay bekleyen dal)
+    ve hesapsız örnek akış. erisim: motor -> ekip_erisim (yoksa model denetlenmez). baglar: odanın haritası
+    (yoksa çalışma şeklinden: herkes tur sayısı kadar, toparlayan bir kez)."""
+    rounds = rounds if isinstance(rounds, int) and not isinstance(rounds, bool) and rounds >= 1 else 1
+    members = [m for m in uyeler if isinstance(m, dict) and m.get("ad")]
+    active = [m for m in members if m.get("acik", True)]
+    names = {m["ad"] for m in active}
+    waiting = {m["ad"] for m in active if _ekip_bekler(m)}
+    certain: dict[str, int] = {}
+    most: dict[str, int] = {}
+    order: list[str] = []
+    if baglar is None:
+        for m in active:
+            if m["ad"] in waiting:
+                certain[m["ad"]], most[m["ad"]] = 0, 1
+            else:
+                certain[m["ad"]] = most[m["ad"]] = 1 if _ekip_yargic(m) else rounds
+        order = [m["ad"] for m in active if m["ad"] not in waiting and not _ekip_yargic(m)]
+        order += [m["ad"] for m in active if m["ad"] not in waiting and _ekip_yargic(m)]
+    else:
+        people = [{"ad": m["ad"], "tetik": "x" if m["ad"] in waiting else ""} for m in active]
+        low, high = harita_konusanlar(baglar, people)
+        for m in active:
+            certain[m["ad"]] = 1 if m["ad"] in low else 0
+            most[m["ad"]] = 1 if (m["ad"] in high or m["ad"] in waiting) else 0
+        order = high
+    approvals: dict[str, list[str]] = {}
+    for edge in baglar or []:
+        if edge.get("onay") and edge.get("b") in names:
+            source = "Moderatör" if edge["a"] == HARITA_MOD else edge["a"]
+            approvals.setdefault(edge["b"], []).append(source)
+    access = erisim if isinstance(erisim, dict) else None
+    ready = [m for m in EKIP_TERCIH if access and access.get(m, {}).get("ok")]
+    warnings: list[dict] = []
+    roles = []
+    broken: dict[str, list[str]] = {}
+    for m in members:
+        is_active = m.get("acik", True)
+        reason = ""
+        if access is not None and is_active and not access.get(m["motor"], {}).get("ok"):
+            reason = access.get(m["motor"], {}).get("neden") or "kullanılamıyor"
+            broken.setdefault(m["motor"], []).append(m["ad"])
+        roles.append(
+            {
+                "ad": m["ad"],
+                "motor": m["motor"],
+                "gorev": _ekip_gorev(m),
+                "acik": bool(is_active),
+                "cagri": certain.get(m["ad"], 0),
+                "en_cok": most.get(m["ad"], 0),
+                "bekler": most.get(m["ad"], 0) > certain.get(m["ad"], 0),
+                "erisilemez": reason,
+                "onay": approvals.get(m["ad"], []) if is_active else [],
+            }
+        )
+    if access is not None and active and not ready:
+        warnings.append(
+            {
+                "tur": "hesap",
+                "metin": "Hiçbir yapay zekâ hesabı bağlı değil. Örnek akışı hesapsız görebilirsin; gerçek cevap için "
+                "Ayarlar › Yapay zekâ bağlantıları'ndan bir hesap bağla.",
+            }
+        )
+    for motor in ENGINES:
+        if motor in broken and ready:  # hiçbir hesap bağlı değilse tek "hesap" uyarısı yeter
+            warnings.append(
+                {
+                    "tur": "model",
+                    "metin": f"{EKIP_MOTOR_AD[motor]} şu an kullanılamıyor ({access[motor]['neden']}): "
+                    f"{', '.join(broken[motor])} konuşamaz, çağrısı hata verir.",
+                }
+            )
+    for edge in baglar or []:
+        if edge.get("onay") and edge.get("b") in names:
+            source = "Moderatör" if edge["a"] == HARITA_MOD else edge["a"]
+            warnings.append(
+                {
+                    "tur": "onay",
+                    "metin": f"{source} → {edge['b']} dalı onay bekler: {edge['b']} konuşmadan önce sana sorulur; "
+                    "sen cevaplayana kadar durur.",
+                }
+            )
+    by_name = {m["ad"]: m for m in active}
+    steps = [
+        {"ad": name, "motor": by_name[name]["motor"], "satir": f"Örnek mesaja şu görevle bakar: {_ekip_gorev(by_name[name])}"}
+        for name in order
+        if name in by_name
+    ]
+    return {
+        "roller": roles,
+        "cagri": sum(certain.values()),
+        "en_cok": sum(most.values()),
+        "tur": rounds,
+        "uyarilar": warnings,
+        "hazir_motorlar": ready,
+        "ornek": {"mesaj": EKIP_ORNEK_MESAJ, "adimlar": steps, "not": EKIP_ORNEK_NOT},
+    }
+
+
+def ekip_hesaba_uydur(uyeler: list[dict], erisim: dict) -> tuple[list[dict], list[str]]:
+    """Bağlı olmayan hesabın kişilerini bağlı bir hesaba taşır (ana üye taşınamaz: kapatılır). Çağrı sayısı
+    değişmez. Hiçbir hesap bağlı değilse ya da kadroda kimse kalmayacaksa hiçbir şey değiştirmez."""
+    original = [dict(m) for m in uyeler]
+    ready = [motor for motor in EKIP_TERCIH if erisim.get(motor, {}).get("ok")]
+    if not ready:
+        return original, []
+    fitted, changes = [dict(m) for m in uyeler], []
+    for member in fitted:
+        if not member.get("acik", True) or erisim.get(member["motor"], {}).get("ok"):
+            continue
+        old = EKIP_MOTOR_AD[member["motor"]]
+        if member.get("ana"):
+            member["acik"] = False
+            changes.append(f"{member['ad']}: {old} bağlı değil, odadan çıkarıldı")
+        else:
+            member["motor"] = next(motor for motor in EKIP_UYDURMA[member["motor"]] if motor in ready)
+            changes.append(f"{member['ad']}: {old} yerine {EKIP_MOTOR_AD[member['motor']]}")
+    if not any(m.get("acik", True) for m in fitted):
+        return original, []
+    return fitted, changes
+
+
+def ekip_tek_rolle(uyeler: list[dict]) -> list[dict]:
+    """Hazır ekibi tek rolle açar: ilk konuşabilen üretici kalır, diğerleri listede durur ama kapanır
+    (çağrılmaz, kredi harcamaz). Tek kişilik ekip olduğu gibi kalır."""
+    members = [dict(m) for m in uyeler]
+    active = [m for m in members if m.get("acik", True)]
+    if len(active) <= 1:
+        return members
+    speakers = [m for m in active if not _ekip_bekler(m)]
+    lead = next((m for m in speakers if not _ekip_yargic(m)), None) or (speakers or active)[0]
+    for member in active:
+        if member is not lead:
+            member["acik"] = False
+    return members
+
+
+def ekip_taslagi(ad: str, amac: str, cast: list[dict], baglar: list[dict], ana_adlari: dict) -> dict:
+    """Var olan bir odanın ekibini ve harita ayarlarını (ok, sözcük, taşıma, onay isteyen ok) yeni bir Ortam
+    taslağına çevirir. Yalnız ayar taşınır: verilmiş onay, "otomatik geç" kararı, sohbet ve notlar taşınmaz.
+    Ana yapay zekâ üyeleri adlı üye olur; haritadaki adları (ör. "GPT") yeni adlarına çevrilir."""
+    members: list[dict] = []
+    rename: dict[str, str] = {}
+    taken: set[str] = set()
+    for item in cast:
+        if not item.get("acik", True):
+            continue
+        name = item["ad"]
+        key = _ad_anahtar(name)
+        number = 2
+        while key in taken:
+            name = f"{item['ad'][: KADRO_AD_MAX - 3]} {number}"
+            key, number = _ad_anahtar(name), number + 1
+        taken.add(key)
+        main = bool(item.get("ana"))
+        rename[ana_adlari.get(item["motor"], name) if main else item["ad"]] = name
+        members.append(
+            {
+                "ad": name,
+                "motor": item["motor"],
+                "rol": item["rol"],
+                "neden": item.get("neden", ""),
+                "acik": True,
+                "ana": False,
+                "son": bool(item.get("son")) or (main and item["motor"] == "gemini"),
+                "tetik": item.get("tetik", "") if not main else "",
+                "seviye": item.get("seviye", ""),
+            }
+        )
+    edges = [{**e, "a": rename.get(e["a"], e["a"]), "b": rename.get(e["b"], e["b"])} for e in baglar]
+    edges = harita_dogrula(edges, [m["ad"] for m in members])
+    parallel = len({e["b"] for e in edges if e["a"] == HARITA_MOD}) >= 2
+    room = _ortam_oda(ad, amac, "bagimsiz" if parallel else "sirayla", "sorarak", members)
+    room["harita"] = edges
+    return room
 
 
 # ---- geliştirme odası: her kurulumda hep duran, uygulamanın kendisini geliştiren konu ----------------
@@ -4997,14 +5229,20 @@ HARITA_YENI_MAX = 3
 HARITA_SECENEK_MAX = 3
 
 
-def harita_maliyet(edges: list[dict], kisiler: list[dict]) -> dict:
-    """Bir mesajda kaç kişi konuşur: her zaman konuşanlar ve sözcük/konu geçince en çok kaç kişi."""
+def harita_konusanlar(edges: list[dict], kisiler: list[dict]) -> tuple[list[str], list[str]]:
+    """Bir mesajda kimler konuşur: (her zaman konuşanlar, sözcük/konu geçince ya da onay verilince en çok kimler)."""
     names = [k["ad"] for k in kisiler]
     always = {k["ad"] for k in kisiler if not k.get("tetik")}
     # Çıktıya bakan ya da onay isteyen ok belirsizdir: "her zaman" sayımında kapalı sayılır.
     sure = [e for e in edges if not e.get("onay") and not (e.get("bakar") == "cikti" and e.get("sozcuk"))]
     low = harita_plan(sure, names, always, "")["sira"]
     high = harita_plan([{**e, "sozcuk": ""} for e in edges], names, None, "")["sira"]
+    return low, high
+
+
+def harita_maliyet(edges: list[dict], kisiler: list[dict]) -> dict:
+    """Bir mesajda kaç kişi konuşur: her zaman konuşanlar ve sözcük/konu geçince en çok kaç kişi."""
+    low, high = harita_konusanlar(edges, kisiler)
     return {"kisi": len(low), "en_cok": len(high)}
 
 
