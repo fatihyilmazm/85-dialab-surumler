@@ -1,24 +1,24 @@
 {
-  "surum": "0.27.1",
-  "notlar": "Güncelleme ve Hata bildir artık herkese açık yeni sürümler deposuna bakıyor; kaynak kod özel depoya alınıyor. Senin yapacağın bir şey yok.",
+  "surum": "0.28.0",
+  "notlar": "85 House hesabı: Ayarlar › Profil'den hesabınla giriş yaparsın (Clerk, 85filmyapim.com). Yalnız adın ve e-postan bu Mac'e yazılır; sohbetlerin ve belgelerin hiçbir yere gitmez, giriş kredi harcamaz.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "9782430074aa8689fe45c3b2609359f04415f5a457ad1d45a7119cd2b0f2e164",
     "README.md": "4fe48e9d89caa6e90a9925e862fd13bb3f78c776f7449324438b65855a16e9f7",
-    "VERSION": "452979b753d5298bbafeeec3188b8a1b5c6bf5e8a05b658604caa5273ed72e57",
-    "app.py": "e30c9855b6618d248ed7ede6a123a464bdb809dffc6693753e95156fc8c937fa",
+    "VERSION": "a80bff70756ff2e0f528e9b6844fcb5fe4baea4c6f257257c4aea3a38ab31222",
+    "app.py": "1d0b281af768d10ecfdc23d7d806440d5eaa16eb54d2d3f9fce80a4bdbab5f78",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "96940b3a62e0e96a7dd142f9a19c85674032bc7b96bbfb485535b3be714a0f1c",
     "konular.py": "542bb1637817468d0b41d0172b02a9ebc88801f1f8f1f25b3e3f02950cbcf302",
-    "static/app.js": "6cfe13b66081fe070819fdc5960779ed8d48f533848eb34a33b54ca487f49118",
-    "static/degisiklikler.js": "59133deeb67f43301a6e72faca78270b7e43238ac353c15407e4ca169ae65163",
+    "static/app.js": "b3eac75d4491ac33d45f0d26cb1c7a5d3784ff7306e2a18e5d94e19318d7cb1d",
+    "static/degisiklikler.js": "9b82c4c1c93fce2b530e538a4dc40646003702b82d07af0dcb020d42ece46ec6",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "43566b665df114766d7352225762fc0c5c2943fdd637bf2f9333c43c2d9766d2",
+    "static/dil_en.js": "97ed18715258f6adff4d3fbb88414d5f08538023300f013158221e703e8aeb9f",
     "static/harita.js": "fd9231e99191f80be218aee34a87c87cfbfee3f52717130da4badd82a76ba35e",
-    "static/index.html": "70b56af87f1e9f80cc07b32c6b122aaf235123bafc08d098e2cacefb33f805df",
+    "static/index.html": "06e68e2a50058f10a927759e12db020afe9de1dd6d3f3c88af8df4fffe91dea9",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "0c4c3cefea8433052cc8e1d3fe7ce97ecf7b4a156af400ac1fd45d1c8f86ca74",
-    "static/styles.css": "284372fb7fa7826e6ec4d4daf58c7ac447dd8179fd930b1d578e40060f394f4b"
+    "static/styles.css": "d0f713b996615b7681508af1bc5e88dc6c3d59332834f3bd3a672345986be0e0"
   }
 }

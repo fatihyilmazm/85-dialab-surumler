@@ -6,11 +6,13 @@ from __future__ import annotations
 import base64
 import datetime
 import hashlib
+import html
 import io
 import json
 import os
 import platform
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -31,7 +33,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlsplit
 
 import belge
 import guncelle
@@ -49,6 +51,8 @@ CONFIG_FILE = DATA_DIR / "ayarlar.json"
 NOTES_FILE = DATA_DIR / "notlar.md"
 # Uygulama ayarları › Profil ve Kişiselleştirme (bütün konularda aynı; yalnız bu Mac'te durur).
 PROFIL_FILE = DATA_DIR / "profil.json"
+# 85 House hesabı: giriş yapılınca yalnız ad ve e-posta (bkz. "85 House hesabı" bölümü).
+HESAP_FILE = DATA_DIR / "hesap.json"
 DOCS_DIR = DATA_DIR / "belgeler"
 KONULAR_DIR = DATA_DIR / "konular"
 ARAC_DIR = DATA_DIR / "araclar"  # kullanıcının onayıyla indirilen dış programlar (Sculta); depoya girmez
@@ -5240,6 +5244,254 @@ def request_restart() -> None:
         threading.Thread(target=SERVER.shutdown, daemon=True).start()
 
 
+# ---- 85 House hesabı (Clerk; OAuth kod akışı + PKCE) ----
+# Girişte yalnız ad ve e-posta bu bilgisayara gelir ve hesap.json'a yazılır; jeton saklanmaz.
+# Sohbet, belge ve ayarlar hiçbir zaman gönderilmez. Gizli anahtar yoktur: yerel uygulama
+# "açık istemci"dir (client_id herkese açık olabilir), güvenliği PKCE ile state sağlar.
+# Varsayılanlar 85filmyapim.com üretim örneğinin (Clerk) açık değerleridir; ikisi de boş verilirse
+# özellik kapanır ve ayarlarda görünmez. Deneme için ortam değişkenleri:
+# AI_CHAT_HESAP_ISSUER (Clerk "Frontend API" adresi) ve AI_CHAT_HESAP_CLIENT_ID.
+HESAP_ISSUER = (os.environ.get("AI_CHAT_HESAP_ISSUER") or "https://clerk.85filmyapim.com").strip().rstrip("/")
+HESAP_CLIENT_ID = (os.environ.get("AI_CHAT_HESAP_CLIENT_ID") or "m15TmI13xgFdpOHV").strip()
+HESAP_KAPSAM = "profile email"
+HESAP_SURE = 600  # saniye: tarayıcıda girişi bitirmek için süre
+HESAP_YANIT_SINIRI = 200_000
+HESAP_BEKLEYEN: dict[str, dict[str, Any]] = {}  # state -> {dogrulayici, geri, adresler, son}
+HESAP_DURUM: dict[str, Any] = {"hata": ""}
+HESAP_ONBELLEK: dict[str, Any] = {"adresler": None, "zaman": 0.0}
+HESAP_KILIT = threading.Lock()
+
+
+class HesapHata(Exception):
+    """Kullanıcıya gösterilebilecek kısa giriş hatası."""
+
+
+class _YonlendirmeYok(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+        return None  # jeton ve kod başka adrese taşınmasın
+
+
+def hesap_yapilandi() -> bool:
+    return bool(HESAP_ISSUER and HESAP_CLIENT_ID and guncelle.secure_url(HESAP_ISSUER))
+
+
+def _hesap_metin(value: Any, sinir: int) -> str:
+    return re.sub(r"[\x00-\x1f\x7f]", "", str(value or "")).strip()[:sinir]
+
+
+def _ayni_kaynak(a: str, b: str) -> bool:
+    x, y = urlsplit(a), urlsplit(b)
+    return (x.scheme, x.netloc.lower()) == (y.scheme, y.netloc.lower())
+
+
+def _hesap_curl(url: str, data: bytes | None, bearer: str) -> bytes | None:
+    """Python'un sertifika sorunu olursa macOS'taki curl'e döner; jeton komut satırına girmez."""
+
+    def q(text: str) -> str:
+        return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
+
+    lines = [f'url = "{q(url)}"', "silent", "show-error", "max-time = 15", 'proto = "=https"',
+             'header = "Accept: application/json"']
+    if bearer:
+        lines.append(f'header = "Authorization: Bearer {q(bearer)}"')
+    if data is not None:
+        lines.append(f'data = "{q(data.decode("ascii"))}"')
+    try:
+        result = subprocess.run(["curl", "-K", "-"], input="\n".join(lines) + "\n",
+                                capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = result.stdout.encode("utf-8")[: HESAP_YANIT_SINIRI + 1]
+    return out if result.returncode == 0 and out else None
+
+
+def _hesap_istek(url: str, form: dict[str, str] | None = None, bearer: str = "") -> dict[str, Any]:
+    """Hesap sunucusuna tek istek (GET, ya da form verilirse POST). Yalnız https; yönlendirme yok."""
+    if not guncelle.secure_url(url):
+        raise HesapHata("Hesap adresi güvenli (https) değil.")
+    headers = {"Accept": "application/json", "User-Agent": "85-consensus-lab"}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    data = urlencode(form).encode("ascii") if form is not None else None
+    raw: bytes | None
+    try:
+        request = urllib.request.Request(url, data=data, headers=headers)
+        with urllib.request.build_opener(_YonlendirmeYok).open(request, timeout=15) as response:
+            raw = response.read(HESAP_YANIT_SINIRI + 1)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read(HESAP_YANIT_SINIRI + 1)
+    except (urllib.error.URLError, OSError, ValueError):
+        raw = _hesap_curl(url, data, bearer) if url.startswith("https:") else None
+    if raw is None or len(raw) > HESAP_YANIT_SINIRI:
+        raise HesapHata("Hesap sunucusuna ulaşılamadı. İnternet bağlantına bak, sonra yeniden dene.")
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise HesapHata("Hesap sunucusu anlaşılmayan bir yanıt verdi.") from None
+    if not isinstance(obj, dict):
+        raise HesapHata("Hesap sunucusu anlaşılmayan bir yanıt verdi.")
+    if obj.get("error"):
+        kod = re.sub(r"[^\w.-]", "", str(obj["error"]))[:40]
+        raise HesapHata(f"Hesap sunucusu girişi kabul etmedi ({kod}).")
+    return obj
+
+
+def _hesap_adresler() -> dict[str, str]:
+    """Clerk'in OAuth adresleri: önce kendi tarif ettiği adresler, olmazsa bilinen yollar."""
+    with HESAP_KILIT:
+        onbellek = HESAP_ONBELLEK["adresler"]
+        if onbellek and time.time() - HESAP_ONBELLEK["zaman"] < 3600 and onbellek["issuer"] == HESAP_ISSUER:
+            return dict(onbellek)
+    adresler = {
+        "issuer": HESAP_ISSUER,
+        "authorize": f"{HESAP_ISSUER}/oauth/authorize",
+        "token": f"{HESAP_ISSUER}/oauth/token",
+        "userinfo": f"{HESAP_ISSUER}/oauth/userinfo",
+    }
+    for yol in ("openid-configuration", "oauth-authorization-server"):  # Clerk panelindeki "Discovery URL" ilki
+        try:
+            meta = _hesap_istek(f"{HESAP_ISSUER}/.well-known/{yol}")
+        except HesapHata:
+            continue  # bilinen yollarla devam; asıl hata sonraki adımda anlaşılır görünür
+        for anahtar, alan in (("authorize", "authorization_endpoint"), ("token", "token_endpoint"),
+                              ("userinfo", "userinfo_endpoint")):
+            deger = meta.get(alan)
+            if isinstance(deger, str) and _ayni_kaynak(deger, HESAP_ISSUER):
+                adresler[anahtar] = deger
+        break
+    with HESAP_KILIT:
+        HESAP_ONBELLEK.update(adresler=dict(adresler), zaman=time.time())
+    return adresler
+
+
+def _hesap_temizle_bekleyen(simdi: float) -> None:
+    for anahtar in [k for k, v in HESAP_BEKLEYEN.items() if v["son"] < simdi]:
+        del HESAP_BEKLEYEN[anahtar]
+
+
+def hesap_baslat(port: int) -> str:
+    """Tarayıcıda açılacak giriş adresini üretir. state ve PKCE doğrulayıcısı yalnız bellekte durur."""
+    if not hesap_yapilandi():
+        raise HesapHata("85 House girişi bu kurulumda kapalı.")
+    adresler = _hesap_adresler()
+    dogrulayici = secrets.token_urlsafe(64)
+    sinama = base64.urlsafe_b64encode(hashlib.sha256(dogrulayici.encode("ascii")).digest()).rstrip(b"=").decode()
+    durum = secrets.token_urlsafe(24)
+    geri = f"http://127.0.0.1:{port}/hesap/donus"
+    simdi = time.time()
+    with HESAP_KILIT:
+        _hesap_temizle_bekleyen(simdi)
+        while len(HESAP_BEKLEYEN) >= 5:
+            HESAP_BEKLEYEN.pop(next(iter(HESAP_BEKLEYEN)))
+        HESAP_BEKLEYEN[durum] = {"dogrulayici": dogrulayici, "geri": geri, "adresler": adresler,
+                                 "son": simdi + HESAP_SURE}
+        HESAP_DURUM["hata"] = ""
+    sorgu = urlencode({
+        "response_type": "code", "client_id": HESAP_CLIENT_ID, "redirect_uri": geri,
+        "scope": HESAP_KAPSAM, "state": durum, "code_challenge": sinama, "code_challenge_method": "S256",
+    })
+    return f"{adresler['authorize']}?{sorgu}"
+
+
+def _hesap_hata_yaz(mesaj: str) -> tuple[bool, str]:
+    with HESAP_KILIT:
+        HESAP_DURUM["hata"] = mesaj
+    return False, mesaj
+
+
+def hesap_tamamla(sorgu: dict[str, str]) -> tuple[bool, str]:
+    """Tarayıcı geri dönünce: state'i doğrular, kodu jetona çevirir, adı ve e-postayı kaydeder."""
+    with HESAP_KILIT:
+        kayit = HESAP_BEKLEYEN.pop(sorgu.get("state", ""), None)  # tek kullanımlık
+    if not kayit or kayit["son"] < time.time():
+        return False, "Giriş isteği bulunamadı ya da süresi doldu. Uygulamadan yeniden dene."
+    if sorgu.get("error"):
+        return _hesap_hata_yaz("Giriş tamamlanmadı: vazgeçtin ya da hesap sunucusu reddetti.")
+    kod = sorgu.get("code", "")
+    if not kod or len(kod) > 4000:
+        return _hesap_hata_yaz("Hesap sunucusundan geçerli bir kod gelmedi.")
+    adresler = kayit["adresler"]
+    try:
+        jeton = _hesap_istek(adresler["token"], form={
+            "grant_type": "authorization_code", "code": kod, "redirect_uri": kayit["geri"],
+            "client_id": HESAP_CLIENT_ID, "code_verifier": kayit["dogrulayici"],
+        })
+        erisim = jeton.get("access_token")
+        if not isinstance(erisim, str) or not erisim:
+            raise HesapHata("Hesap sunucusu giriş anahtarı vermedi.")
+        bilgi = _hesap_istek(adresler["userinfo"], bearer=erisim)
+    except HesapHata as exc:
+        return _hesap_hata_yaz(str(exc))
+    eposta = _hesap_metin(bilgi.get("email"), 120)
+    ad = (
+        _hesap_metin(bilgi.get("name"), 60)
+        or _hesap_metin(bilgi.get("preferred_username"), 60)
+        or eposta.split("@")[0]
+    )
+    if not ad:
+        return _hesap_hata_yaz("Hesabında ad ya da e-posta görünmüyor; Clerk'te profil bilgisini doldur.")
+    profil = {"sub": _hesap_metin(bilgi.get("sub"), 100), "ad": ad, "eposta": eposta,
+              "zaman": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    try:
+        with HESAP_KILIT:
+            HESAP_FILE.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(HESAP_FILE, profil)
+            HESAP_DURUM["hata"] = ""
+        os.chmod(HESAP_FILE, 0o600)
+    except OSError:
+        return _hesap_hata_yaz("Hesap bilgisi bu bilgisayara yazılamadı (disk ya da izin sorunu).")
+    return True, ad
+
+
+def _hesap_oku() -> dict[str, str] | None:
+    try:
+        veri = json.loads(HESAP_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(veri, dict) or not veri.get("ad"):
+        return None
+    return {k: _hesap_metin(veri.get(k), 120) for k in ("sub", "ad", "eposta", "zaman")}
+
+
+def hesap_cikis() -> None:
+    try:
+        HESAP_FILE.unlink()
+    except FileNotFoundError:
+        pass
+    with HESAP_KILIT:
+        HESAP_BEKLEYEN.clear()
+        HESAP_DURUM["hata"] = ""
+
+
+def hesap_payload() -> dict[str, Any]:
+    profil = _hesap_oku()
+    with HESAP_KILIT:
+        _hesap_temizle_bekleyen(time.time())
+        bekliyor = bool(HESAP_BEKLEYEN)
+        hata = HESAP_DURUM["hata"]
+    return {
+        "acik": hesap_yapilandi(),
+        "giris": profil is not None,
+        "ad": profil["ad"] if profil else "",
+        "eposta": profil["eposta"] if profil else "",
+        "bekliyor": bekliyor,
+        "hata": hata,
+    }
+
+
+def hesap_donus_sayfasi(basarili: bool, mesaj: str) -> bytes:
+    """Giriş sonrası açılan küçük sayfa. Kod ya da jeton yansıtılmaz; betik yok."""
+    baslik = "Giriş tamam" if basarili else "Giriş tamamlanamadı"
+    govde = (f"Merhaba {html.escape(mesaj)}. Bu sekmeyi kapatıp uygulamaya dönebilirsin."
+             if basarili else html.escape(mesaj))
+    return (
+        '<!doctype html><html lang="tr"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<title>85 Consensus Lab</title><link rel="stylesheet" href="/styles.css"></head>'
+        f'<body class="hesap-donus"><main><h1>{baslik}</h1><p>{govde}</p></main></body></html>'
+    ).encode("utf-8")
+
+
 # ---- Hata bildir ve teknik eleman (yerel teşhis; model çağırmaz, ücretsiz) ----
 RAPOR_TURLERI = {"hata": "Hata", "oneri": "Öneri"}
 RAPOR_METIN_SINIRI = 4000
@@ -6514,7 +6766,8 @@ class AppHandler(BaseHTTPRequestHandler):
         # Açık sayfa her saniye durum sorar; bu satırlar günlüğü doldurmasın.
         if args and isinstance(args[0], str) and args[0].startswith("GET /api/status"):
             return
-        print(f"[{self.log_date_time_string()}] {format_string % args}")
+        satir = re.sub(r"(/hesap/donus)\?\S*", r"\1?…", format_string % args)  # kod günlüğe girmesin
+        print(f"[{self.log_date_time_string()}] {satir}")
 
     def send_json(self, data: Any, status: int = 200) -> None:
         payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -6613,6 +6866,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         "yol": yol_payload(),
                         "proje": project_payload(),
                         "kapi": front_payload(),
+                        "hesap": hesap_payload(),
                         **topics_payload(),
                     }
                 )
@@ -6621,6 +6875,20 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/chat":
             self.send_json({"messages": parse_history(), "aktif": dict(ACTIVE)})
+            return
+        if path == "/api/hesap":
+            self.send_json(hesap_payload())
+            return
+        if path == "/hesap/donus":
+            sorgu = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            basarili, mesaj = hesap_tamamla(sorgu)
+            sayfa = hesap_donus_sayfasi(basarili, mesaj)
+            self.send_response(HTTPStatus.OK if basarili else HTTPStatus.BAD_REQUEST)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(sayfa)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(sayfa)
             return
         if path == "/api/status":
             query = parse_qs(urlparse(self.path).query)
@@ -7188,6 +7456,21 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Onay bekleyen bir iş yok."}, HTTPStatus.CONFLICT)
                 return
             self.send_json({"tamam": True})
+            return
+
+        if path == "/api/hesap":
+            action = body.get("islem") if isinstance(body, dict) else None
+            if action == "baslat":
+                try:
+                    self.send_json({"adres": hesap_baslat(self.server.server_address[1])})
+                except HesapHata as exc:
+                    self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if action == "cikis":
+                hesap_cikis()
+                self.send_json(hesap_payload())
+                return
+            self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
             return
 
         if path == "/api/gelistirici":

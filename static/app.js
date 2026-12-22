@@ -4934,6 +4934,7 @@ async function loadAll() {
   try {
     const data = await api("/api/bootstrap");
     lastMessagesSignature = "";
+    renderHesap(data.hesap);
     if (data.user_name) {
       actorNames.fatih = data.user_name;
       actorInitials.fatih = data.user_name.charAt(0).toLocaleUpperCase(DIL.kisa()) || "F";
@@ -5257,6 +5258,58 @@ function closeAppSettings() {
   appSettings.root.hidden = true;
   document.body.classList.remove("as-open");
 }
+
+// ---- 85 House hesabı: giriş yeni sekmede açılır, bu sayfa bitene kadar sorar ----
+let hesapSorgu = 0;
+let hesapGirisYapili = false; // düğme metni çevrilebildiği için durum metinden okunmaz
+function renderHesap(hesap) {
+  const satir = document.querySelector("#hesapSatir");
+  if (!satir || !hesap) return;
+  hesapGirisYapili = Boolean(hesap.giris);
+  satir.hidden = !hesap.acik;
+  document.querySelector("#hesapBilgi").textContent = hesap.giris ? `${hesap.ad}${hesap.eposta ? " · " + hesap.eposta : ""}` : "";
+  document.querySelector("#hesapDugme").textContent = hesap.giris ? "Çıkış yap" : "85 House ile giriş yap";
+  const alt = document.querySelector("#hesapAlt");
+  alt.classList.toggle("error", Boolean(hesap.hata));
+  alt.textContent = hesap.hata
+    || (hesap.bekliyor ? "Tarayıcıda girişi bitir; bitince burada görünür."
+      : hesap.giris ? "Bu bilgisayardaki ad ve e-posta. Çıkış yapınca silinir; sohbetlerine dokunmaz."
+        : "Hesabınla giriş yaparsan adın ve e-postan bu bilgisayarda görünür. Sohbetlerin ve belgelerin hiçbir zaman gönderilmez.");
+}
+
+async function hesapBekle() {
+  const sira = ++hesapSorgu;
+  for (let i = 0; i < 300 && sira === hesapSorgu; i += 1) {
+    await new Promise((r) => window.setTimeout(r, 2000));
+    if (sira !== hesapSorgu) return;
+    try {
+      const hesap = await api("/api/hesap");
+      renderHesap(hesap);
+      if (hesap.giris || hesap.hata || !hesap.bekliyor) return;
+    } catch { return; }
+  }
+}
+
+document.querySelector("#hesapDugme")?.addEventListener("click", async () => {
+  const dugme = document.querySelector("#hesapDugme");
+  try {
+    if (hesapGirisYapili) {
+      hesapSorgu += 1;
+      renderHesap(await api("/api/hesap", { method: "POST", body: JSON.stringify({ islem: "cikis" }) }));
+      return;
+    }
+    const pencere = window.open("about:blank", "_blank"); // tıklama anında açılır, engellenmez
+    const veri = await api("/api/hesap", { method: "POST", body: JSON.stringify({ islem: "baslat" }) });
+    if (pencere) pencere.location.href = veri.adres;
+    else window.location.href = veri.adres;
+    renderHesap(await api("/api/hesap"));
+    hesapBekle();
+  } catch (error) {
+    const alt = document.querySelector("#hesapAlt");
+    alt.classList.add("error");
+    alt.textContent = error.message;
+  }
+});
 
 function renderGeneral(data) {
   appSettings.profile = data.profil;

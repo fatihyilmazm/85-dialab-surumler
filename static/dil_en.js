@@ -1,5 +1,11 @@
 window.DIL_EN = {
 "s": {
+"85 House hesabı": "85 House account",
+"Hesabınla giriş yaparsan adın ve e-postan bu bilgisayarda görünür. Sohbetlerin ve belgelerin hiçbir zaman gönderilmez.": "If you sign in, your name and email show on this computer. Your chats and documents are never sent.",
+"85 House ile giriş yap": "Sign in with 85 House",
+"Çıkış yap": "Sign out",
+"Tarayıcıda girişi bitir; bitince burada görünür.": "Finish signing in in the browser; it will show here when done.",
+"Bu bilgisayardaki ad ve e-posta. Çıkış yapınca silinir; sohbetlerine dokunmaz.": "The name and email stored on this computer. Signing out deletes them; your chats are untouched.",
 "\"Bilgilerimi getir\" ile gelen bilgiyi ekip artık yalnız bağlam saymaz: senin fikrinin ve brief'inin üstüne çalışır, onu sürdürür, yerine bambaşka bir şey koymaz (eski sürümde eklediğin belge de düzelir). Fikir üreten kadrolara tek bir ekstra üye eklendi: Sıradışı. Ekibin yönünden bağımsız, sıfırdan ayrı bir seçenek getirir, ana yönü değiştirmez. Fikir fırtınası ve Reels kadrolarında, proje yolunun Fikir aşamasında ve genel ekibin Fikir odasında hazır gelir (kadro başına 1 çağrı fazla); rol kütüphanesinden her odaya eklenir.": "Information brought in with \"Bring my info\" is no longer just context for the team: it builds on your idea and brief, keeps it going, and doesn't replace it with something entirely different (a document you added in an older version gets fixed too). One extra member was added to the rosters that generate ideas: Wildcard. It is independent of the team's direction and brings a separate option from scratch; it doesn't change the main direction. It comes ready in the Brainstorm and Reels rosters, in the Idea stage of the project path, and in the general team's Idea room (1 extra call per roster); it is added to every room from the role library.",
 "'Konuşma izni ver'e basıp Mac'te çıkan pencerede İzin Ver de.": "Press 'Allow speech access', then also click Allow in the window that appears on the Mac.",
 "'Sonra' değeri geçersiz.": "'Later' value is invalid.",

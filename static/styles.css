@@ -1121,6 +1121,10 @@ body.meet-on #roster { display: none; }
 .meet-said { -webkit-line-clamp: 2; }
 #lengthSelect { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); color: var(--text); font-size: 13px; font-family: inherit; }
 
+/* 85 House girişi sonrası açılan küçük sayfa */
+.hesap-donus { display: grid; place-items: center; min-height: 100vh; margin: 0; text-align: center; }
+.hesap-donus main { max-width: 28rem; padding: 2rem; }
+#hesapAlt.error { color: var(--danger); }
 /* ---- Toplantı ekranı: Zoom benzeri araçlar (süre, paylaşım, kamera, tepki, bitir) ---- */
 .meet-head-side { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .meet-timer { padding: 3px 9px; border: 1px solid #3a443c; border-radius: 999px; background: #161b18; color: var(--text); font-size: 12.5px; font-variant-numeric: tabular-nums; font-weight: 650; }
