@@ -5656,7 +5656,7 @@ KAPI_KARSILAMA = (
     "Merhaba {ad}, ben Moderatör. Ne yapmak istediğini bana anlatman yeter: projeyi açarım, gereken "
     "odaları ve ekibi kurarım, toplantı toplarım, işi Claude ve ChatGPT'ye dağıtıp sonucu sana tek sesle "
     "getiririm. Bir sorun görürsem teknik elemana iletirim.\n\n"
-    "Örnek: \"Belediye için Ramazan'a 10 Reels lazım\", \"Senaryomu bir toplantıda konuşalım\", "
+    "Örnek: \"Kliniğim için 10 Reels lazım\", \"Senaryomu bir toplantıda konuşalım\", "
     "\"Kafem için iş planı çıkaralım\".\n\n"
     "Kendin kurmak istersen aşağıdaki paketlerden birini seç; istediğin an buraya dönüp bana sorabilirsin. "
     "Her mesajım 1 çağrıdır. Ekiplerin çalışması çağrı harcar; başlamadan önce sorarım."

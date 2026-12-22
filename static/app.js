@@ -6394,7 +6394,7 @@ function renderFront(data) {
   const recent = cards.filter((c) => c.durum !== "bekliyor" && (c.tur === "git" || c.tur === "toplanti")).slice(-3);
   front.cards.replaceChildren(...recent.map(renderFrontCard), ...waiting.map(renderFrontCard));
   if (!front.packGrid.childElementCount) renderPacks();
-  ui.input.placeholder = "Ne yapmak istiyorsun? Ör. \"Belediye için 10 Reels lazım\" ya da \"Bir fikir toplantısı yapalım\"";
+  ui.input.placeholder = "Ne yapmak istiyorsun? Ör. \"Kliniğim için 10 Reels lazım\" ya da \"Bir fikir toplantısı yapalım\"";
 }
 
 function renderPacks() {

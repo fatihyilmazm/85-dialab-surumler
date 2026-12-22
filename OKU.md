@@ -80,7 +80,7 @@ Yeni açtığın her konu **moderatörlü** kurulur (eski konular aynen kalır; 
 
 ## Moderatör (tek muhatabın)
 
-Solda en üstte **◆ Moderatör** durur. İlk açılışta (ya da ne yapacağını bilmiyorsan) onunla başlarsın: ne yapmak istediğini yaz, örneğin "Belediye için Ramazan'a 10 Reels lazım" ya da "Senaryoyu bir toplantıda konuşalım". Moderatör anlar, bilmediğini en çok iki soruyla sorar, sonra işi uygulamanın içinde yapar: projeyi açar ve paketine göre odaları ve ekibi kurar, toplantı toplar ve seni oraya götürür, seni bir odaya ya da ekrana (Bağlantılar, Ayarlar, Harita…) götürür. Her mesajın 1 çağrıdır.
+Solda en üstte **◆ Moderatör** durur. İlk açılışta (ya da ne yapacağını bilmiyorsan) onunla başlarsın: ne yapmak istediğini yaz, örneğin "Kliniğim için 10 Reels lazım" ya da "Senaryoyu bir toplantıda konuşalım". Moderatör anlar, bilmediğini en çok iki soruyla sorar, sonra işi uygulamanın içinde yapar: projeyi açar ve paketine göre odaları ve ekibi kurar, toplantı toplar ve seni oraya götürür, seni bir odaya ya da ekrana (Bağlantılar, Ayarlar, Harita…) götürür. Her mesajın 1 çağrıdır.
 
 - **Ekibe iş vermek kredi harcar**, o yüzden önce bir kart çıkar: "Başlat · en çok N çağrı". Basınca ekip çalışır, sonuç Moderatör sohbetine tek ses olarak döner; ayrıntı için **Git →**.
 - **Kendin kurmak istersen** altta **Kendim kurarım: paket ya da toplantı seç** var: Reels, reklam, film, belgesel, sosyal medya, yazılım, kendi işin, inşaat… Paket seçince proje açılır ve kurulum ekranı o pakete hazır gelir (ücretsiz). İstediğin an Moderatör'e dönersin.
