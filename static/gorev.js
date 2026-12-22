@@ -525,7 +525,10 @@
   }
 
   // Ayarlar'daki "Araç olarak bağla": MCP kurulum metnini kopyalar; başka bir programın ayarına dokunmaz.
-  const mcp = { claude: $("#mcpClaude"), codex: $("#mcpCodex"), masaustu: $("#mcpMasaustu"), not: $("#mcpNot"), metin: $("#mcpMetin") };
+  const mcp = {
+    claude: $("#mcpClaude"), codex: $("#mcpCodex"), masaustu: $("#mcpMasaustu"), not: $("#mcpNot"), metin: $("#mcpMetin"),
+    ekle: $("#mcpEkle"), onay: $("#mcpOnay"), vazgec: $("#mcpVazgec"),
+  };
   const MCP_NOT = {
     claude: "Claude Code komutu kopyalandı: Terminal'e yapıştırıp Enter'a bas.",
     codex: "Codex ayarı kopyalandı: ~/.codex/config.toml dosyasının sonuna ekle, sonra Codex'i yeniden aç.",
@@ -533,6 +536,7 @@
   };
 
   async function mcpKopyala(tur) {
+    if (mcp.ekle) mcpEkleKapat();
     mcp.metin.hidden = true;
     mcp.not.textContent = "";
     try {
@@ -549,6 +553,54 @@
     } catch (error) {
       mcp.not.textContent = error.message;
     }
+  }
+
+  // "Claude Code'a ekle": önce yalnız çalışacak komutu gösterir (hiçbir şey çalışmaz); "Onayla ve ekle"ye basınca onay: true gider.
+  function mcpEkleKapat() {
+    mcp.onay.hidden = true;
+    mcp.vazgec.hidden = true;
+    mcp.ekle.hidden = false;
+  }
+
+  async function mcpEkleOnizle() {
+    mcp.metin.hidden = true;
+    mcp.not.textContent = "";
+    try {
+      const sonuc = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "mcp_ekle" }) });
+      if (!sonuc.claude) {
+        mcp.not.textContent = "Claude Code bulunamadı. Önce Claude Code'u kur, sonra bir daha dene.";
+        return;
+      }
+      const baslik = "Claude Code'a şu komut çalıştırılacak. Onaylarsan yalnız bu komut çalışır; başka bir şeye dokunulmaz.";
+      mcp.not.textContent = sonuc.uyari ? baslik + " " + sonuc.uyari : baslik;
+      mcp.metin.textContent = sonuc.onizleme;
+      mcp.metin.hidden = false;
+      mcp.ekle.hidden = true;
+      mcp.onay.hidden = false;
+      mcp.vazgec.hidden = false;
+    } catch (error) {
+      mcp.not.textContent = error.message;
+    }
+  }
+
+  async function mcpEkleOnayla() {
+    mcp.onay.disabled = true;
+    try {
+      const sonuc = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "mcp_ekle", onay: true }) });
+      mcp.not.textContent = sonuc.sonuc || "";
+    } catch (error) {
+      mcp.not.textContent = error.message;
+    } finally {
+      mcp.metin.hidden = true;
+      mcpEkleKapat();
+      mcp.onay.disabled = false;
+    }
+  }
+
+  function mcpEkleVazgec() {
+    mcp.metin.hidden = true;
+    mcp.not.textContent = "";
+    mcpEkleKapat();
   }
 
   // ---- kenar çubuğu uyarısı: birkaç saniyede bir sayıya bakar (ücretsiz) -------------------------------
@@ -592,6 +644,9 @@
   if (genel.claude) genel.claude.addEventListener("click", () => genelBagla("claude"));
   if (genel.codex) genel.codex.addEventListener("click", () => genelBagla("codex"));
   for (const tur of ["claude", "codex", "masaustu"]) if (mcp[tur]) mcp[tur].addEventListener("click", () => mcpKopyala(tur));
+  if (mcp.ekle) mcp.ekle.addEventListener("click", mcpEkleOnizle);
+  if (mcp.onay) mcp.onay.addEventListener("click", mcpEkleOnayla);
+  if (mcp.vazgec) mcp.vazgec.addEventListener("click", mcpEkleVazgec);
   if (el.gunlukKaydet) el.gunlukKaydet.addEventListener("click", baglarKaydet);
   if (el.uyKaydet) el.uyKaydet.addEventListener("click", uyandirKaydet);
   if (el.uyDene) el.uyDene.addEventListener("click", uyandirDene);

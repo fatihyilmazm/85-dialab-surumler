@@ -11207,7 +11207,7 @@ def gelen_son() -> dict[str, dict[str, Any]]:
 
 
 def gelen_islem(body: Any) -> dict[str, Any]:
-    """POST /api/gelen: liste | baglar {konular, yonet, oto, gunluk} | bagla {konular (ya da konu), ac, kim} | talimat {kim} | mcp | uyandir {url, jeton} | uyandir_dene | onayla {id, ozet, yanit} | reddet {id}."""
+    """POST /api/gelen: liste | baglar {konular, yonet, oto, gunluk} | bagla {konular (ya da konu), ac, kim} | talimat {kim} | mcp | mcp_ekle {onay} | uyandir {url, jeton} | uyandir_dene | onayla {id, ozet, yanit} | reddet {id}."""
     if not isinstance(body, dict):
         raise ValueError("Geçersiz istek.")
     action = body.get("islem")
@@ -11221,7 +11221,9 @@ def gelen_islem(body: Any) -> dict[str, Any]:
     if action == "talimat":
         return gelen_genel_talimat(body)
     if action == "mcp":
-        return {"mcp": mcp_kurulum()}
+        return {"mcp": mcp_kurulum(), "uyari": mcp_uyari()}
+    if action == "mcp_ekle":
+        return mcp_claude_ekle(body)
     if action == "uyandir":
         kopru_uyandir_yaz(body)
         return gelen_liste()
@@ -13305,6 +13307,77 @@ def mcp_kurulum() -> dict[str, str]:
     )
     desktop = json.dumps({"mcpServers": {"dialab": {"command": python, "args": [program, "--mcp"], "env": {"AI_CHAT_DATA_DIR": data}}}}, ensure_ascii=False, indent=2)
     return {"claude": claude, "codex": codex, "masaustu": desktop}
+
+
+# macOS, Masaüstü/Belgeler/İndirilenler içindeki dosyaları başka bir uygulamanın başlattığı programa izinsiz açmaz
+# (kayıtta "Operation not permitted"). Yalnız yolları karşılaştırır, dosyaya dokunmaz.
+MCP_KORUNAN = ("Desktop", "Documents", "Downloads")
+MCP_UYARI = (
+    "Bu kurulumun program, veri ya da köprü klasörü Masaüstü, Belgeler ya da İndirilenler içinde. "
+    "macOS, Claude'un oradaki dosyaları açmasına izin vermeyebilir (kayıtta \"Operation not permitted\" yazar). "
+    "Bağlantı kurulmazsa klasörü bunların dışına taşı ya da Sistem Ayarları › Gizlilik ve Güvenlik › Dosyalar ve Klasörler'den Claude'a izin ver."
+)
+
+
+def mcp_uyari(yollar: Any = None) -> str:
+    """Yalnız Mac'te ve yollardan biri korunan klasörde ise kısa uyarı; yoksa boş metin."""
+    if sys.platform != "darwin":
+        return ""
+    if yollar is None:
+        yollar = [Path(__file__), DATA_DIR]
+        klasor = kopru_ayar()["klasor"]
+        if klasor:
+            yollar.append(Path(klasor))
+    ev = Path.home().resolve()
+    korunan = [ev / ad for ad in MCP_KORUNAN]
+    for yol in yollar:
+        try:
+            tam = Path(yol).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if any(tam == klasor or klasor in tam.parents for klasor in korunan):
+            return MCP_UYARI
+    return ""
+
+
+MCP_EKLE_ZAMAN_ASIMI = 30  # saniye
+
+
+def mcp_claude_ekle(body: Any) -> dict[str, Any]:
+    """Ayarlar'daki "Claude Code'a ekle". Kullanıcı onaylamadıkça (onay tam olarak true) hiçbir şey çalışmaz, yalnız çalışacak
+    komut gösterilir. Onayla yalnız resmî `claude mcp add` komutu çalışır: kabuk yok, istekten hiçbir parça gelmez, model çağrısı
+    yok, ağ yok. Claude Code kendi kullanıcı ayarına dialab'ı yazar; başka dosyaya dokunulmaz."""
+    extend_path()
+    yol = shutil.which("claude")
+    komut = mcp_kurulum()["claude"]
+    onay = isinstance(body, dict) and body.get("onay") is True
+    if not onay:
+        return {"onizleme": komut, "claude": yol is not None, "uyari": mcp_uyari()}
+    if yol is None:
+        raise ValueError("Claude Code bulunamadı. Önce Claude Code'u kur, sonra bir daha dene.")
+    argv = [yol, *shlex.split(komut)[1:]]
+    scratch = tempfile.mkdtemp(prefix="yazi-odasi-mcp-")
+    try:
+        bitti = subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            cwd=scratch,
+            timeout=MCP_EKLE_ZAMAN_ASIMI,
+            start_new_session=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Claude Code çalıştırılamadı. Komutu Terminal'e kendin yapıştırabilirsin.") from None
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    cikti = f"{bitti.stdout or ''}\n{bitti.stderr or ''}".strip()
+    if bitti.returncode == 0:
+        return {"onizleme": komut, "claude": True, "uyari": mcp_uyari(), "sonuc": "Eklendi. Claude Code'u yeniden aç; sonra araçlar görünür."}
+    if "already exists" in cikti.lower():
+        return {"onizleme": komut, "claude": True, "uyari": mcp_uyari(), "sonuc": "Zaten ekli. Claude Code'u yeniden açtıysan araçlar görünür. Eski yolu gösteriyorsa Terminal'de \"claude mcp remove dialab\" yazıp yeniden ekle."}
+    kisa = " ".join(cikti.split())[:200] or f"çıkış kodu {bitti.returncode}"
+    raise ValueError(f"Claude Code eklemedi: {kisa}")
 
 
 def main() -> None:
