@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import base64
 import datetime
+import functools
 import glob
 import hashlib
 import html
 import io
+import ipaddress
 import json
 import os
 import platform
@@ -17,6 +19,7 @@ import secrets
 import shlex
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -8317,6 +8320,12 @@ def arac_ayar() -> dict[str, dict[str, Any]]:
             "konular": [t for t in (a.get("konular") or []) if isinstance(t, str)][:50],
             "klasor": klasor if isinstance(klasor, str) and len(klasor) <= 300 else "",
         }
+        if konular.ARAC_KATALOG[aid]["uc"] == "api":
+            tavan, ucret = a.get("tavan"), a.get("ucret")
+            ok_tavan = isinstance(tavan, int) and not isinstance(tavan, bool) and 0 <= tavan <= ARAC_API_TAVAN_MAX
+            ok_ucret = isinstance(ucret, (int, float)) and not isinstance(ucret, bool) and ucret == ucret and 0 <= ucret <= ARAC_API_UCRET_MAX
+            out[aid]["tavan"] = tavan if ok_tavan else ARAC_API_TAVAN_VARSAYILAN
+            out[aid]["ucret"] = ucret if ok_ucret else 0
     return out
 
 
@@ -8353,6 +8362,19 @@ def arac_ayar_yaz(body: Any) -> dict[str, dict[str, Any]]:
         if not isinstance(value, str):
             raise ValueError("Klasör yolu yazı olmalı (boşaltmak için boş bırak).")
         a["klasor"] = arac_klasor_dogrula(value.strip()) if value.strip() else ""
+    if "tavan" in body or "ucret" in body:
+        if konular.ARAC_KATALOG[aid]["uc"] != "api":
+            raise ValueError("Bu araç ücretli değil; tavan ve ücret ayarı yok.")
+    if "tavan" in body:
+        tavan = body["tavan"]
+        if isinstance(tavan, bool) or not isinstance(tavan, int) or not 0 <= tavan <= ARAC_API_TAVAN_MAX:
+            raise ValueError(f"Günlük istek tavanı 0 ile {ARAC_API_TAVAN_MAX} arasında bir tam sayı olmalı (0 = hiç istek yok).")
+        a["tavan"] = tavan
+    if "ucret" in body:
+        ucret = body["ucret"]
+        if isinstance(ucret, bool) or not isinstance(ucret, (int, float)) or ucret != ucret or not 0 <= ucret <= ARAC_API_UCRET_MAX:
+            raise ValueError(f"İstek başına tahmini ücret 0 ile {ARAC_API_UCRET_MAX} dolar arasında bir sayı olmalı (bilmiyorsan 0).")
+        a["ucret"] = round(float(ucret), 4)
     if "bu_konu" in body:
         if not isinstance(body["bu_konu"], bool):
             raise ValueError("Konu ayarı açık/kapalı olmalı.")
@@ -8500,11 +8522,15 @@ def arac_payload() -> dict[str, Any]:
     for item in konular.arac_katalog_ozet():
         yol = ARAC_CALISTIRICI[item["id"]]["kurulu"]()
         katalog.append({**item, "kurulu": bool(yol)})
-    return {
-        "katalog": katalog,
-        "ayar": {aid: {**a, "bu_konu": bool(topic) and topic in a["konular"]} for aid, a in ayar.items()},
-        "konu": topic,
-    }
+    ayar_out: dict[str, Any] = {}
+    for aid, a in ayar.items():
+        item = {**a, "bu_konu": bool(topic) and topic in a["konular"]}
+        if konular.ARAC_KATALOG[aid]["uc"] == "api":
+            var = arac_anahtar_oku(aid)  # yalnız VAR/YOK gider, değerin kendisi ekrana ve istemciye hiç çıkmaz
+            item["anahtar"] = {alan: bool(var.get(alan)) for alan, _ in konular.ARAC_KATALOG[aid]["api"]["alanlar"]}
+            item["bugun"] = arac_sayac_oku(aid)
+        ayar_out[aid] = item
+    return {"katalog": katalog, "ayar": ayar_out, "konu": topic}
 
 
 def _arac_slug(ad: str) -> str:
@@ -8680,6 +8706,8 @@ def _arac_blender_adim_metni(adim: dict[str, Any]) -> str:
         return f"silindi: {adim.get('silinen')}"
     if islem == "ice_aktar":
         return f"{adim.get('yeni_nesne', 0)} nesne geldi: {', '.join(str(x) for x in (adim.get('adlar') or [])[:8])}"
+    if islem in ("gorsel", "buyut"):
+        return "yazıldı: " + (", ".join(str(d) for d in (adim.get("dosyalar") or [])) or "dosya yok")
     if islem in ("render", "animasyon", "dis_aktar"):
         dosyalar = adim.get("dosyalar") or []
         ek = f" (+{adim['toplam_dosya'] - len(dosyalar)} dosya daha)" if adim.get("toplam_dosya", 0) > len(dosyalar) else ""
@@ -8707,13 +8735,493 @@ def arac_sonuc_satirlari(plan: dict[str, Any], sonuc: dict[str, Any]) -> list[st
             lines.append("Değişiklikler yeni kopyada: " + sonuc["kopya"] + ". Orijinal dosyaya dokunulmadı.")
     elif ok:
         lines.append("Hiçbir dosya yazılmadı.")
+    if sonuc.get("istek"):
+        lines.append(f"{sonuc['istek']} ücretli istek gönderildi; kesin tutar hesabında görünür.")
     for uyari in sonuc.get("uyarilar") or []:
         lines.append("Uyarı: " + uyari)
     return lines
 
 
+# ---- API araçları (0.42.0): Higgsfield, Magnific ----
+# İnternete çıkar, kullanıcının KENDİ anahtarıyla çalışır, her istek ücretlidir. Varsayılan KAPALI; anahtar girilmedikçe
+# internete hiçbir şey gitmez. Kurallar: anahtar yalnız DATA_DIR/arac_anahtar.json'da (0600) durur ve istemciye, modele,
+# sohbete, köprüye ve rapora ASLA gitmez; anahtar yalnız aracın kendi https adresine gönderilir (yönlendirme izlenmez);
+# çıktı adresleri yalnız https ve herkese açık IP'den indirilir (anahtarsız); günlük istek tavanı; önizlemede tahmini ücret.
+ARAC_API_ANAHTAR_DOSYA = "arac_anahtar.json"
+ARAC_API_SAYAC_DOSYA = "arac_sayac.json"
+ARAC_API_HOSTLAR = ("api.higgsfield.ai", "api.magnific.com")
+ARAC_API_TAVAN_VARSAYILAN = 5
+ARAC_API_TAVAN_MAX = 200
+ARAC_API_UCRET_MAX = 1000
+ARAC_API_BEKLE = 3.0  # durum sorguları arası (sn)
+ARAC_API_SURE = 900  # bir adımın en çok beklenecek süresi (sn)
+ARAC_API_ZAMAN = 60  # tek isteğin zaman aşımı (sn)
+ARAC_API_RESIM_MAX = 10 * 1024 * 1024
+ARAC_API_INDIRME_MAX = 60 * 1024 * 1024
+ARAC_API_YANIT_MAX = 2_000_000
+ARAC_API_CIKTI_UZANTI = (".png", ".jpg", ".jpeg", ".webp")
+ARAC_API_ANAHTAR_RE = re.compile(r"[\x21-\x7e]{8,300}")  # fullmatch ile: boşluk, satır sonu ve ASCII dışı yok
+ARAC_API_KIMLIK_RE = re.compile(r"[0-9a-fA-F-]{8,64}")
+ARAC_API_KILIT = threading.Lock()
+
+
+def arac_api_katalog(aid: Any) -> dict[str, Any]:
+    katalog = konular.ARAC_KATALOG.get(aid) if isinstance(aid, str) else None
+    if katalog is None or katalog["uc"] != "api":
+        raise ValueError("Bu araç anahtar istemez.")
+    return katalog
+
+
+def arac_anahtar_oku(aid: str) -> dict[str, str]:
+    """Kayıtlı anahtar alanları ({alan: değer}); yalnız sunucuda kullanılır, hiçbir yanıta konmaz."""
+    try:
+        raw = json.loads((DATA_DIR / ARAC_API_ANAHTAR_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    kayit = raw.get(aid) if isinstance(raw, dict) else None
+    if not isinstance(kayit, dict) or konular.ARAC_KATALOG.get(aid, {}).get("uc") != "api":
+        return {}
+    alanlar = [alan for alan, _ in konular.ARAC_KATALOG[aid]["api"]["alanlar"]]
+    return {alan: kayit[alan] for alan in alanlar if isinstance(kayit.get(alan), str) and ARAC_API_ANAHTAR_RE.fullmatch(kayit[alan])}
+
+
+def arac_anahtar_tam(aid: str) -> bool:
+    alanlar = konular.ARAC_KATALOG[aid]["api"]["alanlar"]
+    var = arac_anahtar_oku(aid)
+    return all(var.get(alan) for alan, _ in alanlar)
+
+
+def arac_anahtar_yaz(aid: Any, alan: Any, deger: Any) -> None:
+    katalog = arac_api_katalog(aid)
+    if alan not in [a for a, _ in katalog["api"]["alanlar"]]:
+        raise ValueError("Bilinmeyen anahtar alanı.")
+    if not isinstance(deger, str):
+        raise ValueError("Anahtar yazı olmalı (silmek için boş bırak).")
+    if not deger.strip():
+        deger = ""
+    if deger != "" and not ARAC_API_ANAHTAR_RE.fullmatch(deger):
+        raise ValueError("Anahtar 8-300 karakter olmalı; boşluk, satır sonu ve Türkçe harf içermez. Aracın sitesinden kopyalayıp yapıştır.")
+    with ARAC_API_KILIT:
+        yol = DATA_DIR / ARAC_API_ANAHTAR_DOSYA
+        try:
+            raw = json.loads(yol.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        raw = raw if isinstance(raw, dict) else {}
+        kayit = raw.get(aid) if isinstance(raw.get(aid), dict) else {}
+        if deger:
+            kayit[alan] = deger
+        else:
+            kayit.pop(alan, None)
+        if kayit:
+            raw[aid] = kayit
+        else:
+            raw.pop(aid, None)
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        gecici = yol.with_suffix(".tmp")
+        fd = os.open(gecici, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(raw, ensure_ascii=False))
+        os.chmod(gecici, 0o600)
+        gecici.replace(yol)
+    ARAC_ONBELLEK.clear()
+
+
+def arac_bugun() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def _arac_sayac_oku_ham() -> dict[str, Any]:
+    try:
+        raw = json.loads((DATA_DIR / ARAC_API_SAYAC_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"gun": arac_bugun(), "sayac": {}}
+    if not isinstance(raw, dict) or raw.get("gun") != arac_bugun() or not isinstance(raw.get("sayac"), dict):
+        return {"gun": arac_bugun(), "sayac": {}}
+    return raw
+
+
+def _arac_sayac_deger(ham: dict[str, Any], aid: str) -> int:
+    deger = ham["sayac"].get(aid)
+    return deger if isinstance(deger, int) and not isinstance(deger, bool) and deger >= 0 else 0
+
+
+def arac_sayac_oku(aid: str) -> int:
+    """Bugün bu araca yollanan ücretli istek sayısı."""
+    return _arac_sayac_deger(_arac_sayac_oku_ham(), aid)
+
+
+def arac_sayac_arttir(aid: str) -> None:
+    with ARAC_API_KILIT:
+        ham = _arac_sayac_oku_ham()
+        ham["sayac"][aid] = _arac_sayac_deger(ham, aid) + 1
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(DATA_DIR / ARAC_API_SAYAC_DOSYA, ham)
+
+
+def arac_api_tavan_kontrol(plan: dict[str, Any], a: dict[str, Any]) -> None:
+    n = konular.arac_plan_istek_sayisi(plan)
+    bugun = arac_sayac_oku(plan["arac"])
+    if n and bugun + n > a["tavan"]:
+        raise ValueError(
+            f"Günlük istek tavanı {a['tavan']}: bugün {bugun} istek yapıldı, bu plan {n} istek daha ister. "
+            "Tavanı Ayarlar, Araçlar bölümünden değiştirebilirsin."
+        )
+
+
+def arac_api_onizleme(plan: dict[str, Any], a: dict[str, Any]) -> list[str]:
+    """Onaydan önce görünen ücret ve tavan satırları (internete hiçbir şey göndermez)."""
+    katalog = konular.ARAC_KATALOG[plan["arac"]]
+    n = konular.arac_plan_istek_sayisi(plan)
+    bugun = arac_sayac_oku(plan["arac"])
+    ucret = a["ucret"]
+    satirlar = [f"{n} istek yollanır; her istek ücretlidir ve hesabından düşer."]
+    if ucret:
+        satirlar.append(f"Tahmini ücret: {n * ucret:.2f} USD (istek başına {ucret:g} USD, senin yazdığın tahmin). Kesin tutar aracın hesabında görünür.")
+    else:
+        satirlar.append("Tahmini ücret: bilinmiyor. İstek başına tahmini ücreti Ayarlar, Araçlar'a yazarsan burada çarpılıp gösterilir; kesin tutar aracın hesabında görünür.")
+    satirlar.append(f"Günlük tavan: bugün {bugun}/{a['tavan']} istek yapıldı, bu planla {bugun + n}/{a['tavan']} olur.")
+    return satirlar
+
+
+def arac_api_url_dogrula(url: Any, host: str) -> str:
+    """Anahtarın gideceği adres: yalnız aracın kendi https adresi (443, kullanıcı bilgisi yok)."""
+    if not isinstance(url, str) or any(ord(c) <= 32 or ord(c) == 127 for c in url):
+        raise ValueError("Geçersiz adres.")
+    parca = urlsplit(url)
+    if parca.scheme != "https" or parca.hostname != host or parca.username or parca.password:
+        raise ValueError("Adres aracın kendi https adresi değil.")
+    try:
+        port = parca.port
+    except ValueError as exc:
+        raise ValueError("Geçersiz adres.") from exc
+    if port not in (None, 443):
+        raise ValueError("Adres aracın kendi https adresi değil.")
+    return url
+
+
+def _arac_genel_ip(adres: str) -> bool:
+    try:
+        return ipaddress.ip_address(adres.split("%", 1)[0]).is_global
+    except ValueError:
+        return False
+
+
+def arac_indirme_url_dogrula(url: Any) -> str:
+    """Çıktı indirme adresi: https, 443, kullanıcı bilgisi yok ve her çözümlenen IP herkese açık (yerel ağa ve kendi makineye gidilmez)."""
+    if not isinstance(url, str) or len(url) > 2000 or any(ord(c) <= 32 or ord(c) == 127 for c in url):
+        raise ValueError("Geçersiz indirme adresi.")
+    parca = urlsplit(url)
+    try:
+        port = parca.port
+    except ValueError as exc:
+        raise ValueError("Geçersiz indirme adresi.") from exc
+    if parca.scheme != "https" or not parca.hostname or parca.username or parca.password or port not in (None, 443):
+        raise ValueError("İndirme adresi güvenli (https) bir adres değil.")
+    try:
+        cozum = socket.getaddrinfo(parca.hostname, 443, proto=socket.IPPROTO_TCP)
+    except OSError as exc:
+        raise ValueError("İndirme adresi çözülemedi.") from exc
+    if not cozum or not all(_arac_genel_ip(str(k[4][0])) for k in cozum):
+        raise ValueError("İndirme adresi herkese açık bir adres değil; indirilmedi.")
+    return url
+
+
+class ArcYonlendirmeYok(urllib.request.HTTPRedirectHandler):
+    """API isteği yönlendirilirse izlenmez (anahtar başka adrese gitmesin)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+class ArcIndirmeYonlendirme(urllib.request.HTTPRedirectHandler):
+    """İndirmede yönlendirme izlenir ama her adım aynı güvenlik denetiminden geçer."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        arac_indirme_url_dogrula(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def arac_http(yontem: str, url: str, basliklar: dict[str, str] | None = None, govde: bytes | None = None, zaman: float = ARAC_API_ZAMAN) -> tuple[int, dict[str, Any] | None]:
+    """Tek API isteği → (durum kodu, JSON nesnesi ya da None). Yalnız izinli hostlara; yönlendirme izlenmez."""
+    host = urlsplit(url).hostname if isinstance(url, str) else None
+    if host not in ARAC_API_HOSTLAR:
+        raise ValueError("Bu adrese istek gönderilmez.")
+    arac_api_url_dogrula(url, host)
+    istek = urllib.request.Request(url, data=govde, method=yontem, headers={"User-Agent": "85-Dialab", **(basliklar or {})})
+    acici = urllib.request.build_opener(ArcYonlendirmeYok)
+    try:
+        with acici.open(istek, timeout=zaman) as yanit:
+            kod, ham = yanit.status, yanit.read(ARAC_API_YANIT_MAX + 1)
+    except urllib.error.HTTPError as exc:
+        kod = exc.code
+        try:
+            ham = exc.read(ARAC_API_YANIT_MAX + 1)
+        except OSError:
+            ham = b""
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        raise ValueError("internete ulaşılamadı ya da sunucu yanıt vermedi") from exc
+    try:
+        veri = json.loads(ham[:ARAC_API_YANIT_MAX]) if ham else None
+    except ValueError:
+        veri = None
+    return kod, veri if isinstance(veri, dict) else None
+
+
+def arac_akim_yaz(akim: Any, hedef: Path, azami: int) -> int:
+    """Akışı üst sınırı aşmadan dosyaya yazar; aşarsa yarım dosya bırakmaz."""
+    gecici = hedef.with_name(hedef.name + ".part")
+    toplam = 0
+    try:
+        with open(gecici, "wb") as f:
+            while True:
+                parca = akim.read(65536)
+                if not parca:
+                    break
+                toplam += len(parca)
+                if toplam > azami:
+                    raise ValueError(f"indirilecek dosya çok büyük (en çok {azami // (1024 * 1024)} MB)")
+                f.write(parca)
+        gecici.replace(hedef)
+    finally:
+        if gecici.exists():
+            gecici.unlink()
+    return toplam
+
+
+def arac_indir(url: str, hedef: Path, azami: int) -> int:
+    """Çıktı dosyasını indirir. Anahtar GÖNDERİLMEZ; adres https ve herkese açık olmalı."""
+    arac_indirme_url_dogrula(url)
+    istek = urllib.request.Request(url, headers={"User-Agent": "85-Dialab"})
+    acici = urllib.request.build_opener(ArcIndirmeYonlendirme)
+    try:
+        with acici.open(istek, timeout=ARAC_API_ZAMAN) as yanit:
+            uzunluk = yanit.headers.get("Content-Length", "")
+            if uzunluk.isdigit() and int(uzunluk) > azami:
+                raise ValueError(f"indirilecek dosya çok büyük (en çok {azami // (1024 * 1024)} MB)")
+            return arac_akim_yaz(yanit, hedef, azami)
+    except urllib.error.HTTPError as exc:
+        raise ValueError(f"çıktı indirilemedi (kod {exc.code})") from exc
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        raise ValueError("çıktı indirilemedi (bağlantı)") from exc
+
+
+def arac_api_hata_metni(kod: int, veri: dict[str, Any] | None, gizliler: tuple[str, ...] = ()) -> str:
+    """HTTP hatasını kısa, temiz Türkçe anlatır. Sunucunun yazısı anahtar olabilecek hiçbir şeyi taşımaz."""
+    if kod in (401, 403):
+        return "anahtar geçersiz ya da bu işe yetkisi yok (Ayarlar, Araçlar bölümünden anahtarı yeniden gir)"
+    if kod == 402:
+        return "bakiye ya da kredi yetersiz olabilir (aracın hesabından kontrol et)"
+    if kod == 429:
+        return "çok fazla istek gitti; biraz bekleyip yeniden dene"
+    sunucu = ""
+    for alan in ("error", "message", "detail"):
+        deger = (veri or {}).get(alan)
+        if isinstance(deger, str):
+            sunucu = _arac_temiz(deger).strip()
+            break
+    for gizli in gizliler:
+        if gizli:
+            sunucu = sunucu.replace(gizli, "***")
+    ek = f": {sunucu[:150]}" if sunucu else ""
+    return f"sunucu hata verdi (kod {kod}){ek}"[:240]
+
+
+class ArcIsDurdu(Exception):
+    pass
+
+
+def _arac_api_bekle(job: dict[str, Any], sure: float) -> None:
+    bitis = time.monotonic() + sure
+    while time.monotonic() < bitis:
+        if job.get("durduruldu"):
+            raise ArcIsDurdu()
+        time.sleep(min(0.05, max(bitis - time.monotonic(), 0)))
+    if job.get("durduruldu"):
+        raise ArcIsDurdu()
+
+
+def _arac_api_cikti_ad(url: str, klasor: Path, ad: str, sira: int, i: int) -> Path:
+    uzanti = os.path.splitext(urlsplit(url).path)[1].lower()
+    uzanti = uzanti if uzanti in ARAC_API_CIKTI_UZANTI else ".png"
+    return klasor / f"{ad}_{sira}-{i}{uzanti}"
+
+
+def _arac_api_indir_hepsi(urls: list[str], ctx: dict[str, Any], ad: str) -> list[str]:
+    if not urls:
+        raise ValueError("istek tamamlandı ama çıktı gelmedi")
+    yazilan: list[str] = []
+    for i, url in enumerate(urls[:8], 1):
+        hedef = _arac_api_cikti_ad(url, ctx["cikti"], ad, ctx["sira"], i)
+        try:
+            arac_indir(url, hedef, ARAC_API_INDIRME_MAX)
+        except ValueError as exc:
+            raise ValueError(f"çıktı alındı ama indirilemedi ({exc}); ücret düşmüş olabilir") from exc
+        yazilan.append(hedef.name)
+    return yazilan
+
+
+def _arac_api_bekle_bitsin(ctx: dict[str, Any], durum_al) -> dict[str, Any]:
+    """Durum sorgusunu bitene kadar tekrarlar. `durum_al()` → ("devam"|"tamam", veri) ya da ValueError."""
+    bitis = time.monotonic() + ARAC_API_SURE
+    while True:
+        _arac_api_bekle(ctx["job"], ARAC_API_BEKLE)
+        sonuc, veri = durum_al()
+        if sonuc == "tamam":
+            return veri
+        if time.monotonic() > bitis:
+            raise ValueError(f"zaman aşımı: istek {ctx['kimlik']} sunucuda sürüyor olabilir ve ücret düşebilir; aracın sitesinden bak")
+
+
+def arac_higgsfield_adim(ctx: dict[str, Any]) -> list[str]:
+    adim, anahtar = ctx["adim"], ctx["anahtar"]
+    host = "api.higgsfield.ai"
+    kimlik = {"Authorization": f"Key {anahtar['id']}:{anahtar['gizli']}", "Accept": "application/json"}
+    govde = json.dumps({"prompt": adim["istem"]}, ensure_ascii=False).encode("utf-8")
+    arac_sayac_arttir("higgsfield")
+    ctx["istek"] += 1
+    kod, veri = arac_http("POST", f"https://{host}/higgsfield-ai/soul/v2/standard", {**kimlik, "Content-Type": "application/json", "Idempotency-Key": uuid.uuid4().hex}, govde)
+    if kod not in (200, 201, 202):
+        raise ValueError(arac_api_hata_metni(kod, veri, ctx["gizliler"]))
+    istek_id = (veri or {}).get("request_id")
+    if not isinstance(istek_id, str) or not ARAC_API_KIMLIK_RE.fullmatch(istek_id):
+        raise ValueError("sunucudan beklenmeyen yanıt geldi (istek kimliği yok)")
+    ctx["kimlik"] = istek_id
+    url = f"https://{host}/requests/{istek_id}/status"
+
+    def sorgula() -> tuple[str, dict[str, Any]]:
+        kod, veri = arac_http("GET", url, kimlik, None)
+        if kod != 200 or veri is None:
+            raise ValueError(arac_api_hata_metni(kod, veri, ctx["gizliler"]))
+        durum = veri.get("status")
+        if durum == "completed":
+            return "tamam", veri
+        if durum == "nsfw":
+            raise ValueError("Higgsfield içerik filtresine takıldı; resim üretilmedi (bu istek ücretlendirilmez)")
+        if durum == "failed":
+            raise ValueError("Higgsfield isteği başarısız oldu (bu istek ücretlendirilmez)")
+        if durum == "canceled":
+            raise ValueError("Higgsfield isteği iptal edildi")
+        return "devam", veri
+
+    veri = _arac_api_bekle_bitsin(ctx, sorgula)
+    urls = [i["url"] for i in veri.get("images") or [] if isinstance(i, dict) and isinstance(i.get("url"), str)]
+    return _arac_api_indir_hepsi(urls, ctx, adim.get("ad") or "gorsel")
+
+
+def arac_magnific_adim(ctx: dict[str, Any]) -> list[str]:
+    adim, anahtar, a = ctx["adim"], ctx["anahtar"], ctx["ayar"]
+    host = "api.magnific.com"
+    dosya = arac_icinde(a["klasor"], adim["dosya"])
+    boyut = dosya.stat().st_size
+    if boyut > ARAC_API_RESIM_MAX:
+        raise ValueError(f"resim çok büyük ({boyut // 1024} KB; en çok {ARAC_API_RESIM_MAX // 1024} KB)")
+    govde_ham: dict[str, Any] = {"image": base64.b64encode(dosya.read_bytes()).decode("ascii"), "scale_factor": adim["olcek"]}
+    if "tarz" in adim:
+        govde_ham["flavor"] = adim["tarz"]
+    kimlik = {"x-magnific-api-key": anahtar["anahtar"], "Accept": "application/json"}
+    arac_sayac_arttir("magnific")
+    ctx["istek"] += 1
+    kod, veri = arac_http("POST", f"https://{host}/v1/ai/image-upscaler-precision-v2", {**kimlik, "Content-Type": "application/json"}, json.dumps(govde_ham).encode("utf-8"))
+    if kod not in (200, 201, 202):
+        raise ValueError(arac_api_hata_metni(kod, veri, ctx["gizliler"]))
+    gorev = ((veri or {}).get("data") or {}).get("task_id")
+    if not isinstance(gorev, str) or not ARAC_API_KIMLIK_RE.fullmatch(gorev):
+        raise ValueError("sunucudan beklenmeyen yanıt geldi (görev kimliği yok)")
+    ctx["kimlik"] = gorev
+    url = f"https://{host}/v1/ai/image-upscaler-precision-v2/{gorev}"
+
+    def sorgula() -> tuple[str, dict[str, Any]]:
+        kod, veri = arac_http("GET", url, kimlik, None)
+        if kod != 200 or veri is None:
+            raise ValueError(arac_api_hata_metni(kod, veri, ctx["gizliler"]))
+        data = veri.get("data") if isinstance(veri.get("data"), dict) else {}
+        durum = data.get("status")
+        if durum == "COMPLETED":
+            return "tamam", data
+        if durum == "FAILED":
+            raise ValueError("Magnific işlemi başarısız oldu")
+        return "devam", data
+
+    data = _arac_api_bekle_bitsin(ctx, sorgula)
+    urls = [u for u in data.get("generated") or [] if isinstance(u, str)]
+    return _arac_api_indir_hepsi(urls, ctx, adim.get("ad") or "buyutulmus")
+
+
+ARAC_API_ADIMLAR = {"gorsel": arac_higgsfield_adim, "buyut": arac_magnific_adim}
+
+
+def arac_api_kurulu(aid: str) -> str:
+    return "api" if arac_anahtar_tam(aid) else ""
+
+
+def arac_api_durum(aid: str, a: dict[str, Any]) -> dict[str, Any]:
+    """Ücretsiz ve internetsiz: yalnız anahtar ve klasör var mı, bugün kaç istek yapıldı."""
+    if not arac_anahtar_tam(aid):
+        return {"hazir": False, "hata": f"{konular.ARAC_KATALOG[aid]['ad']} API anahtarı girilmemiş. Ayarlar, Araçlar bölümünden gir."}
+    klasor = a.get("klasor") or ""
+    if not klasor or not Path(klasor).is_dir():
+        return {"hazir": False, "hata": "Çalışma klasörü seçilmemiş ya da yok. Çıktılar oraya yazılır; Ayarlar, Araçlar bölümünden seç."}
+    kok = Path(klasor)
+    resimler = arac_tara(kok, konular.ARAC_GORSEL_UZANTI) if aid == "magnific" else []
+    return {
+        "hazir": True, "surum": "API", "dosyalar": [r for r in resimler if not r.startswith(ARAC_CIKTI_KLASOR + "/")],
+        "bugun": arac_sayac_oku(aid), "tavan": a["tavan"],
+    }
+
+
+def arac_api_calistir(plan: dict[str, Any], a: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
+    aid = plan["arac"]
+    anahtar = arac_anahtar_oku(aid)
+    if not arac_anahtar_tam(aid):
+        return {"tamam": False, "hata": "API anahtarı girilmemiş."}
+    taban = Path(a["klasor"]).resolve() / ARAC_CIKTI_KLASOR
+    stamp = f"{_arac_slug(plan['ad'])}_{time.strftime('%Y%m%d-%H%M%S')}"
+    cikti, sayac = taban / stamp, 1
+    while cikti.exists():
+        sayac += 1
+        cikti = taban / f"{stamp}-{sayac}"
+    try:
+        cikti.mkdir(parents=True)
+    except OSError as exc:
+        return {"tamam": False, "hata": f"Çıktı klasörü açılamadı: {exc}"}
+    sonuc: dict[str, Any] = {"adimlar": [], "cikti": f"{ARAC_CIKTI_KLASOR}/{cikti.name}", "istek": 0}
+    ctx: dict[str, Any] = {
+        "anahtar": anahtar, "gizliler": tuple(anahtar.values()), "ayar": a, "cikti": cikti, "job": job, "istek": 0, "kimlik": "",
+    }
+    try:
+        for sira, adim in enumerate(plan["adimlar"], 1):
+            if job.get("durduruldu"):
+                break
+            job["adim"], job["islem"] = sira, adim["islem"]
+            ctx.update(adim=adim, sira=sira, kimlik="")
+            try:
+                dosyalar = ARAC_API_ADIMLAR[adim["islem"]](ctx)
+            except ArcIsDurdu:
+                raise
+            except ValueError as exc:
+                sonuc["adimlar"].append({"adim": sira, "islem": adim["islem"], "tamam": False, "hata": _arac_temiz(str(exc))[:300]})
+                sonuc["hata"] = "Plan durdu; sonraki adımlar çalıştırılmadı."
+                break
+            sonuc["adimlar"].append({"adim": sira, "islem": adim["islem"], "tamam": True, "dosyalar": dosyalar})
+    except ArcIsDurdu:
+        sonuc["durduruldu"] = True
+        sonuc["hata"] = "Durduruldu. Gönderilmiş bir istek sunucuda sürebilir ve ücret düşmüş olabilir; aracın hesabından bak."
+    sonuc["istek"] = ctx["istek"]
+    try:
+        sonuc["dosyalar"] = [f"{p.name} ({max(p.stat().st_size // 1024, 1)} KB)" for p in sorted(cikti.iterdir()) if p.is_file()][:30]
+    except OSError:
+        sonuc["dosyalar"] = []
+    sonuc["tamam"] = (
+        not sonuc.get("durduruldu") and len(sonuc["adimlar"]) == len(plan["adimlar"]) and all(x.get("tamam") for x in sonuc["adimlar"])
+    )
+    return sonuc
+
+
 ARAC_CALISTIRICI: dict[str, dict[str, Any]] = {
     "blender": {"kurulu": arac_blender_yol, "durum": arac_blender_durum, "calistir": arac_blender_calistir},
+    "higgsfield": {"kurulu": functools.partial(arac_api_kurulu, "higgsfield"), "durum": functools.partial(arac_api_durum, "higgsfield"), "calistir": arac_api_calistir},
+    "magnific": {"kurulu": functools.partial(arac_api_kurulu, "magnific"), "durum": functools.partial(arac_api_durum, "magnific"), "calistir": arac_api_calistir},
 }
 
 
@@ -8782,9 +9290,13 @@ def arac_plan_denetle(plan: dict[str, Any], a: dict[str, Any]) -> None:
         raise ValueError("Araç klasörü seçilmemiş. Ayarlar, Araçlar bölümünden seç.")
     if plan["dosya"]:
         arac_icinde(a["klasor"], plan["dosya"])
+    islemler = konular.ARAC_KATALOG[plan["arac"]]["islemler"]
     for adim in plan["adimlar"]:
-        if adim["islem"] == "ice_aktar":
-            arac_icinde(a["klasor"], adim["dosya"])
+        for alan, tur in islemler[adim["islem"]]["alanlar"].items():
+            if tur[0] == "yol" and alan in adim:
+                arac_icinde(a["klasor"], adim[alan])
+    if konular.ARAC_KATALOG[plan["arac"]]["uc"] == "api":
+        arac_api_tavan_kontrol(plan, a)
 
 
 def arac_islem(body: Any) -> dict[str, Any]:
@@ -8794,6 +9306,9 @@ def arac_islem(body: Any) -> dict[str, Any]:
     action = body.get("islem")
     if action == "ayar":
         arac_ayar_yaz(body)
+        return arac_payload()
+    if action == "anahtar":
+        arac_anahtar_yaz(body.get("arac"), body.get("alan"), body.get("deger"))
         return arac_payload()
     if action == "is":
         return arac_is_goster(body.get("is"))
@@ -8817,9 +9332,14 @@ def arac_islem(body: Any) -> dict[str, Any]:
     arac_plan_denetle(plan, a)
     durum = arac_durum(plan["arac"], zorla=action == "uygula")
     if action == "onizle":
+        ozet = konular.arac_plan_ozet(plan)
+        api = konular.ARAC_KATALOG[plan["arac"]]["uc"] == "api"
+        if api:
+            ozet[3:3] = arac_api_onizleme(plan, a)  # başlık + internete çıkma + çıktı satırlarından sonra: istek sayısı, ücret, tavan
         return {
-            "arac": plan["arac"], "ad": plan["ad"], "ozet": konular.arac_plan_ozet(plan), "adim": len(plan["adimlar"]),
+            "arac": plan["arac"], "ad": plan["ad"], "ozet": ozet, "adim": len(plan["adimlar"]),
             "uyari": "" if durum.get("hazir") else str(durum.get("hata") or f"{ad} hazır değil."),
+            "ucretli": api, "internet": api,
         }
     if body.get("onay") is not True:
         raise ValueError(f"{ad}'i çalıştırmak için onayın gerekir.")

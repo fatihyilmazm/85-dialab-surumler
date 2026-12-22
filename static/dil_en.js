@@ -1,6 +1,18 @@
 window.DIL_EN = {
 "s": {
-"Odadaki yapay zekâlar Blender gibi programlar için plan yazabilir. Yanıtın altında \"Araç planını çalıştır\" düğmesi çıkar; planı görüp onaylarsan uygulama programı çalıştırır. Yapay zekâlar yine yalnız metin yazar ve ek çağrı harcanmaz. Onay vermeden hiçbir şey çalışmaz. Orijinal dosyalarına hiç yazılmaz: değişiklikler ve çıktılar çalışma klasörünün içindeki Dialab_Cikti altına yeni kopya olarak gider. Programlar bu bilgisayarda, internete çıkmadan çalışır.": "The AIs in the room can write a plan for programs like Blender. A \"Run tool plan\" button appears under the reply; if you review and approve the plan, the app runs the program. The AIs still only write text and no extra calls are used. Nothing runs without your approval. Your original files are never written to: changes and outputs go as a new copy under Dialab_Cikti inside the work folder. Programs run on this computer, without going online.",
+"İnternete çıkar, her istek ücretlidir.": "Goes online; every request costs money.",
+"Anahtar kayıtlı.": "Key saved.",
+"Anahtar girilmemiş.": "No key entered.",
+"Anahtar kimliği": "Key ID",
+"Gizli anahtar": "Secret key",
+"API anahtarı": "API key",
+"Yalnız bu bilgisayarda durur; ekranda geri gösterilmez.": "Stays on this computer only; never shown on screen again.",
+"Günlük istek tavanı": "Daily request limit",
+"Bir günde bu araca en çok bu kadar ücretli istek gider. 0 yazarsan hiç istek gitmez.": "At most this many paid requests go to this tool per day. Enter 0 and none are sent.",
+"İstek başına tahmini ücret": "Estimated cost per request",
+"Dolar. Bilmiyorsan 0 bırak. Onay ekranında istek sayısıyla çarpılıp gösterilir; kesin tutar aracın hesabında görünür.": "In dollars. Leave 0 if you don't know. The approval screen multiplies it by the number of requests; the exact amount shows in the tool's account.",
+"Onayla ve çalıştır (ücretli)": "Approve and run (paid)",
+"Odadaki yapay zekâlar Blender gibi programlar için plan yazabilir. Yanıtın altında \"Araç planını çalıştır\" düğmesi çıkar; planı görüp onaylarsan uygulama programı çalıştırır. Yapay zekâlar yine yalnız metin yazar ve ek çağrı harcanmaz. Onay vermeden hiçbir şey çalışmaz. Orijinal dosyalarına hiç yazılmaz: değişiklikler ve çıktılar çalışma klasörünün içindeki Dialab_Cikti altına yeni kopya olarak gider. Blender gibi programlar bu bilgisayarda, internete çıkmadan çalışır. Higgsfield ve Magnific internete çıkar: kendi anahtarını girersin ve her istek hesabından ücret düşer. Anahtar yalnız bu bilgisayarda durur, yapay zekâlara gitmez; anahtar girmedikçe internete hiçbir şey gitmez.": "The AIs in the room can write a plan for programs like Blender. A \"Run tool plan\" button appears under the reply; if you review and approve the plan, the app runs the program. The AIs still only write text and no extra calls are used. Nothing runs without your approval. Your original files are never written to: changes and outputs go as a new copy under Dialab_Cikti inside the work folder. Programs like Blender run on this computer, without going online. Higgsfield and Magnific go online: you enter your own key and every request is charged to your account. The key stays on this computer only and never goes to the AIs; nothing goes online until you enter a key.",
 "ARAÇ KÖPRÜSÜ · onayınla çalışır": "TOOL BRIDGE · runs with your approval",
 "Araç planı": "Tool plan",
 "Araç planını kapat": "Close the tool plan",
@@ -2403,6 +2415,8 @@ window.DIL_EN = {
 "Sohbeti paylaşılacak projeler önce Claude'a bağlı olmalı.": "Projects whose chat is shared must be connected to Claude first."
 },
 "k": {
+"Bugün {0}/{1} istek.": "Today {0}/{1} requests.",
+"Hazır: bugün {0}/{1} istek.": "Ready: today {0}/{1} requests.",
 "Hazır: sürüm {0}, {1} dosya, {2} model.": "Ready: version {0}, {1} files, {2} models.",
 "Çalışıyor: adım {0}/{1}": "Running: step {0}/{1}",
 "\"{0}\" belgesi getirildi.": "Document \"{0}\" brought in.",

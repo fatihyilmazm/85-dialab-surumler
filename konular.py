@@ -7453,6 +7453,14 @@ ARAC_BLENDER_DIL = """ARAÇ: blender (3B, animasyon, görsel efekt). Blender ark
 {"islem":"dis_aktar","ad":"model","bicim":"glb|fbx|obj|usd"}
 Sınır: modifier, animasyon anahtarı ve python yok. Render bilgisayarı yorar, yapay zekâ kredisi harcamaz; süreyi tahmin etme. Yazdığın sayı başlangıç değeridir; görmediğini 'denenmedi' diye yaz. Sonucu uygulama odaya Araç sonucu olarak yazar."""
 
+ARAC_GORSEL_UZANTI = (".png", ".jpg", ".jpeg", ".webp")
+ARAC_HIGGSFIELD_DIL = """ARAÇ: higgsfield (yapay zekâ görsel üretimi). İNTERNETE ÇIKAR: her istek kullanıcının Higgsfield hesabından ÜCRET düşer ve günlük bir tavanı vardır. En az sayıda adım yaz; denemelik fazladan istek yazma. Üretilen resimler çalışma klasörünün Dialab_Cikti altına yazılır.
+{"islem":"gorsel","istem":"tek satır, ayrıntılı, İngilizce önerilir","ad":"kapak"} (ad isteğe bağlı; her adım 1 ücretli istek)
+Sınır: yalnız yazıdan resim; video, referans resim ve model seçimi yok. Sonuç yalnız Araç sonucu gelince gerçektir; 'ürettim' deme. Görmediğini 'denenmedi' diye yaz."""
+ARAC_MAGNIFIC_DIL = """ARAÇ: magnific (resim büyütme ve detay, Precision V2). İNTERNETE ÇIKAR: seçilen resim Magnific'e gönderilir, her istek kullanıcının hesabından ÜCRET düşer (çıktı alanına göre: büyük resim ve büyük ölçek pahalıdır) ve günlük bir tavanı vardır. En az sayıda adım yaz. Plan seviyesinde "dosya" yazma; her adımın kendi dosyası olur, adı DURUM'dan al.
+{"islem":"buyut","dosya":"afis.png","olcek":2,"tarz":"sublime|photo|photo_denoiser","ad":"afis_buyuk"} (olcek 2-4; tarz ve ad isteğe bağlı; her adım 1 ücretli istek; .png .jpg .jpeg .webp, en çok 10 MB)
+Sınır: yalnız büyütme. Orijinal dosyaya dokunulmaz; sonuç Dialab_Cikti altında yeni dosyadır. Görmediğini 'denenmedi' diye yaz."""
+
 ARAC_KATALOG: dict[str, dict] = {
     "blender": {
         "ad": "Blender",
@@ -7522,15 +7530,61 @@ ARAC_KATALOG: dict[str, dict] = {
             },
         },
     },
+    # API araçları (0.42.0): internete çıkar, kullanıcının kendi anahtarıyla çalışır, her istek ücretlidir. Varsayılan KAPALI.
+    # "istek" = işlemin yolladığı ücretli istek sayısı (günlük tavan ve tahmini ücret buradan hesaplanır).
+    "higgsfield": {
+        "ad": "Higgsfield",
+        "meslek": "yapay zekâ görsel üretimi",
+        "uc": "api",
+        "api": {
+            "host": "api.higgsfield.ai",
+            "alanlar": (("id", "Anahtar kimliği"), ("gizli", "Gizli anahtar")),
+            "gider": "Plandaki istem yazısı Higgsfield'e gönderilir.",
+        },
+        "dil": ARAC_HIGGSFIELD_DIL,
+        "durum_dosya": "", "durum_bos": "",
+        "islemler": {
+            "gorsel": {
+                "etiket": "Görsel üret", "degistirir": False, "uretir": True, "istek": 1,
+                "alanlar": {"istem": ("metin", 1000), "ad": ("ad",)}, "zorunlu": ("istem",),
+            },
+        },
+    },
+    "magnific": {
+        "ad": "Magnific",
+        "meslek": "resim büyütme ve detay",
+        "uc": "api",
+        "api": {
+            "host": "api.magnific.com",
+            "alanlar": (("anahtar", "API anahtarı"),),
+            "gider": "Seçilen resim dosyaları Magnific'e gönderilir.",
+        },
+        "dil": ARAC_MAGNIFIC_DIL,
+        "durum_dosya": "Klasördeki resimler (dosya alanına yazılır): ",
+        "durum_bos": "Klasörde .png, .jpg ya da .webp resim yok; kullanıcıdan resmi klasöre koymasını iste.",
+        "islemler": {
+            "buyut": {
+                "etiket": "Resmi büyüt", "degistirir": False, "uretir": True, "istek": 1,
+                "alanlar": {
+                    "dosya": ("yol", ARAC_GORSEL_UZANTI), "olcek": ("tam", 2, 4),
+                    "tarz": ("secim", ("sublime", "photo", "photo_denoiser")), "ad": ("ad",),
+                },
+                "zorunlu": ("dosya", "olcek"),
+            },
+        },
+    },
 }
 
 
 def arac_katalog_ozet() -> list[dict]:
     """Ayarlar ekranına: hangi araçlar var (model ve dosya bilgisi yok)."""
-    return [
-        {"id": aid, "ad": a["ad"], "meslek": a["meslek"], "uc": a["uc"]}
-        for aid, a in ARAC_KATALOG.items()
-    ]
+    out = []
+    for aid, a in ARAC_KATALOG.items():
+        item = {"id": aid, "ad": a["ad"], "meslek": a["meslek"], "uc": a["uc"]}
+        if a["uc"] == "api":
+            item["api"] = {"host": a["api"]["host"], "alanlar": [{"ad": ad, "etiket": etiket} for ad, etiket in a["api"]["alanlar"]]}
+        out.append(item)
+    return out
 
 
 def arac_plan_ayikla(text: Any) -> dict | None:
@@ -7662,6 +7716,12 @@ def arac_plan_etkisi(plan: dict) -> tuple[bool, bool]:
     )
 
 
+def arac_plan_istek_sayisi(plan: dict) -> int:
+    """Planın yollayacağı ücretli istek sayısı (yerel araçlarda 0)."""
+    islemler = ARAC_KATALOG[plan["arac"]]["islemler"]
+    return sum(int(islemler[a["islem"]].get("istek", 0)) for a in plan["adimlar"])
+
+
 def _arac_deger_metni(deger: Any) -> str:
     if isinstance(deger, list):
         return "[" + ", ".join(f"{v:g}" if isinstance(v, float) else str(v) for v in deger) + "]"
@@ -7675,14 +7735,18 @@ def arac_plan_ozet(plan: dict) -> list[str]:
     katalog = ARAC_KATALOG[plan["arac"]]
     degistirir, uretir = arac_plan_etkisi(plan)
     lines = [f"Plan: {plan['ad']} ({katalog['ad']})"]
-    if plan["dosya"]:
+    if katalog["uc"] == "api":
+        lines.append(f"Bu plan internete çıkar: {katalog['api']['host']} adresine gider. {katalog['api']['gider']}")
+        lines.append("Sonuçlar çıktı klasöründe yeni bir alt klasöre yazılır; orijinal dosyalara hiçbir şey yazılmaz.")
+    elif plan["dosya"]:
         lines.append(f"Kaynak: {plan['dosya']}. Orijinal dosyaya hiçbir şey yazılmaz.")
     elif "dosya" in katalog:
         lines.append("Kaynak yok: programın varsayılan boş sahnesiyle başlanır.")
-    if not degistirir and not uretir:
-        lines.append("Bu plan yalnız okur: hiçbir dosya yazılmaz.")
-    else:
-        lines.append("Değişiklikler yeni bir kopyaya, çıktılar çıktı klasöründe yeni bir alt klasöre yazılır.")
+    if katalog["uc"] != "api":
+        if not degistirir and not uretir:
+            lines.append("Bu plan yalnız okur: hiçbir dosya yazılmaz.")
+        else:
+            lines.append("Değişiklikler yeni bir kopyaya, çıktılar çıktı klasöründe yeni bir alt klasöre yazılır.")
     for sira, adim in enumerate(plan["adimlar"], 1):
         etiket = katalog["islemler"][adim["islem"]]["etiket"]
         alanlar = ", ".join(f"{k} {_arac_deger_metni(v)}" for k, v in adim.items() if k != "islem")
@@ -7707,11 +7771,17 @@ def arac_durum_metni(arac_id: str, durum: Any) -> str:
         return f"{BAS}: {katalog['ad']} kullanılamıyor ({hata}). Plan yazma; kullanıcıya bağlantıyı düzeltmesini söyle."
     lines = [f"{BAS} (şimdi okundu): {katalog['ad']} {durum.get('surum', '')}".rstrip() + "."]
     dosyalar = durum.get("dosyalar") or []
-    lines.append(
-        "Klasördeki dosyalar (dosya alanına yazılır): " + ", ".join(str(d) for d in dosyalar[:40])
-        + (f" … (+{len(dosyalar) - 40} dosya daha)" if len(dosyalar) > 40 else "")
-        if dosyalar else "Klasörde .blend dosyası yok; dosya alanını boş bırakıp varsayılan sahneyle başlayabilirsin."
-    )
+    if dosyalar:
+        lines.append(
+            katalog.get("durum_dosya", "Klasördeki dosyalar (dosya alanına yazılır): ") + ", ".join(str(d) for d in dosyalar[:40])
+            + (f" … (+{len(dosyalar) - 40} dosya daha)" if len(dosyalar) > 40 else "")
+        )
+    else:
+        bos = katalog.get("durum_bos", "Klasörde .blend dosyası yok; dosya alanını boş bırakıp varsayılan sahneyle başlayabilirsin.")
+        if bos:
+            lines.append(bos)
+    if durum.get("tavan") is not None:
+        lines.append(f"Her istek ücretlidir. Bugün {durum.get('bugun', 0)}/{durum['tavan']} istek kullanıldı (günlük tavan).")
     modeller = durum.get("modeller") or []
     if modeller:
         lines.append("İçe aktarılabilir modeller: " + ", ".join(str(d) for d in modeller[:30]))

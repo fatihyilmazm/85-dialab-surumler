@@ -9,6 +9,7 @@
   const $ = (selector) => document.querySelector(selector);
   const PLAN_VAR = /```arac[ \t]*\n/i;
   const YOKLAMA_MS = 1500;
+  const CALISTIR_YAZI = "Çalıştır";
 
   const el = {
     liste: $("#aracListe"),
@@ -76,7 +77,19 @@
     meslek.textContent = arac.meslek;
     const durum = document.createElement("small");
     durum.className = "as-note";
-    kutu.append(baslik, meslek, durum);
+    kutu.append(baslik, meslek);
+    const apiBilgi = arac.api || null;
+    let kullanim = null;
+    if (apiBilgi) {
+      const net = document.createElement("small");
+      net.className = "as-note";
+      net.textContent = "İnternete çıkar, her istek ücretlidir.";
+      kullanim = document.createElement("small");
+      kullanim.className = "as-note";
+      kutu.append(net, durum, kullanim);
+    } else {
+      kutu.append(durum);
+    }
 
     const acik = onayKutusu(arac.ad, "Açık");
     kutu.append(satirYap("Köprü", "Kapalıyken hiçbir odaya bu aracın tarifi girmez.", acik.span, "label"));
@@ -112,11 +125,88 @@
     okuSol.firstChild.append(okuNot);
     kutu.append(okuSol);
 
+    const ek = apiBilgi ? apiSatirlari(kutu, arac, apiBilgi) : {};
+
     acik.input.addEventListener("change", () => ayarYaz({ arac: arac.id, acik: acik.input.checked }));
     konu.input.addEventListener("change", () => ayarYaz({ arac: arac.id, bu_konu: konu.input.checked }));
     klasorKaydet.addEventListener("click", () => ayarYaz({ arac: arac.id, klasor: klasorGiris.value }));
     oku.addEventListener("click", () => durumOku(arac, oku, okuNot));
-    return { kutu, durum, acik: acik.input, konu: konu.input, klasor: klasorGiris, arac };
+    return { kutu, durum, kullanim, acik: acik.input, konu: konu.input, klasor: klasorGiris, arac, ...ek };
+  }
+
+  function dugmeYap(yazi) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ghost-button small";
+    button.textContent = yazi;
+    return button;
+  }
+
+  function sayiGirisi(ad, enAz, enCok, adim) {
+    const giris = document.createElement("input");
+    giris.className = "as-input";
+    giris.type = "number";
+    giris.min = String(enAz);
+    giris.max = String(enCok);
+    giris.step = String(adim);
+    giris.autocomplete = "off";
+    giris.setAttribute("aria-label", ad);
+    return giris;
+  }
+
+  // API araçları (Higgsfield, Magnific): anahtar kutuları, günlük tavan ve tahmini ücret. Anahtar sunucuya yazılır ve kutu hemen boşaltılır;
+  // sunucu anahtarı hiçbir zaman geri göndermez (yalnız var/yok).
+  function apiSatirlari(kutu, arac, bilgi) {
+    const anahtarlar = {};
+    for (const alan of bilgi.alanlar) {
+      const giris = document.createElement("input");
+      giris.className = "as-input";
+      giris.type = "password";
+      giris.maxLength = 300;
+      giris.autocomplete = "off";
+      giris.spellcheck = false;
+      giris.setAttribute("aria-label", `${arac.ad} ${alan.etiket}`);
+      const kaydet = dugmeYap("Kaydet");
+      const sil = dugmeYap("Sil");
+      const sag = document.createElement("span");
+      sag.className = "version-actions";
+      sag.append(giris, " ", kaydet, " ", sil);
+      kutu.append(satirYap(alan.etiket, "Yalnız bu bilgisayarda durur; ekranda geri gösterilmez.", sag));
+      kaydet.addEventListener("click", async () => {
+        if (await anahtarYaz(arac.id, alan.ad, giris.value)) giris.value = "";
+      });
+      sil.addEventListener("click", async () => {
+        if (await anahtarYaz(arac.id, alan.ad, "")) giris.value = "";
+      });
+      anahtarlar[alan.ad] = giris;
+    }
+    const tavan = sayiGirisi(`${arac.ad} günlük istek tavanı`, 0, 200, 1);
+    const tavanKaydet = dugmeYap("Kaydet");
+    const tavanSag = document.createElement("span");
+    tavanSag.className = "version-actions";
+    tavanSag.append(tavan, " ", tavanKaydet);
+    kutu.append(satirYap("Günlük istek tavanı", "Bir günde bu araca en çok bu kadar ücretli istek gider. 0 yazarsan hiç istek gitmez.", tavanSag));
+    tavanKaydet.addEventListener("click", () => ayarYaz({ arac: arac.id, tavan: Number(tavan.value) }));
+    const ucret = sayiGirisi(`${arac.ad} istek başına tahmini ücret`, 0, 1000, 0.01);
+    const ucretKaydet = dugmeYap("Kaydet");
+    const ucretSag = document.createElement("span");
+    ucretSag.className = "version-actions";
+    ucretSag.append(ucret, " ", ucretKaydet);
+    kutu.append(satirYap("İstek başına tahmini ücret", "Dolar. Bilmiyorsan 0 bırak. Onay ekranında istek sayısıyla çarpılıp gösterilir; kesin tutar aracın hesabında görünür.", ucretSag));
+    ucretKaydet.addEventListener("click", () => ayarYaz({ arac: arac.id, ucret: Number((ucret.value || "0").replace(",", ".")) }));
+    return { anahtarlar, tavan, ucret };
+  }
+
+  async function anahtarYaz(id, alan, deger) {
+    try {
+      veri = await api("/api/arac", { method: "POST", body: JSON.stringify({ islem: "anahtar", arac: id, alan, deger }) });
+      ciz();
+      ayarSay("Kaydedildi.");
+      return true;
+    } catch (error) {
+      ayarSay(error.message, true);
+      return false;
+    }
   }
 
   function ciz() {
@@ -126,7 +216,15 @@
       blok.konu.checked = Boolean(a.bu_konu);
       blok.konu.disabled = !a.acik;
       if (document.activeElement !== blok.klasor) blok.klasor.value = a.klasor || "";
-      blok.durum.textContent = blok.arac.kurulu ? "Program bulundu." : "Program bu bilgisayarda bulunamadı.";
+      const guncel = veri.katalog.find((k) => k.id === id) || blok.arac;
+      if (blok.arac.api) {
+        blok.durum.textContent = guncel.kurulu ? "Anahtar kayıtlı." : "Anahtar girilmemiş.";
+        blok.kullanim.textContent = `Bugün ${a.bugun || 0}/${a.tavan} istek.`;
+        if (document.activeElement !== blok.tavan) blok.tavan.value = String(a.tavan ?? "");
+        if (document.activeElement !== blok.ucret) blok.ucret.value = String(a.ucret ?? 0);
+      } else {
+        blok.durum.textContent = guncel.kurulu ? "Program bulundu." : "Program bu bilgisayarda bulunamadı.";
+      }
     }
   }
 
@@ -167,7 +265,9 @@
     try {
       const data = await api("/api/arac", { method: "POST", body: JSON.stringify({ islem: "oku", arac: arac.id }) });
       const durum = data.durum || {};
-      if (durum.hazir) {
+      if (durum.hazir && arac.api) {
+        not.textContent = `Hazır: bugün ${durum.bugun || 0}/${durum.tavan} istek.`;
+      } else if (durum.hazir) {
         not.textContent = `Hazır: sürüm ${durum.surum || "?"}, ${(durum.dosyalar || []).length} dosya, ${(durum.modeller || []).length} model.`;
       } else {
         not.textContent = durum.hata || "Hazır değil.";
@@ -221,6 +321,7 @@
     try {
       const data = await api("/api/arac", { method: "POST", body: JSON.stringify({ islem: "onizle", metin: text }) });
       el.baslik.textContent = data.ad || "Araç planı";
+      el.calistir.textContent = data.ucretli ? "Onayla ve çalıştır (ücretli)" : CALISTIR_YAZI;
       listeyeYaz(el.ozet, data.ozet || []);
       if (data.uyari) {
         el.uyari.textContent = data.uyari;
