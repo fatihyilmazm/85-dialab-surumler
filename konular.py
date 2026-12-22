@@ -6278,9 +6278,10 @@ def mekan_istemi(adim: str, b: dict) -> str:
 
 RESOLVE_ADIM_MAX = 40
 RESOLVE_NODE_MAX = 30
-RESOLVE_DURUM_MAX = 3000
-RESOLVE_KLIP_GOSTER = 80
-RESOLVE_LUT_GOSTER = 40
+RESOLVE_DURUM_MAX = 3800
+RESOLVE_KLIP_GOSTER = 50
+RESOLVE_LUT_GOSTER = 30
+RESOLVE_YAPI_GOSTER = 4
 RESOLVE_ISLEMLER = ("kopya", "cdl", "lut", "node", "sablon", "sifirla")
 RESOLVE_LUT_UZANTI = (".cube", ".3dl", ".dat")
 RESOLVE_SABLON_UZANTI = (".drx",)
@@ -6484,14 +6485,26 @@ def resolve_durum_metni(durum: Any) -> str:
         else "Yazılanlar timeline kopyasında yapılır."
     )
     lines = [f"RESOLVE DURUMU (şimdi okundu): proje {durum.get('proje', '')}, timeline {durum.get('timeline', '')}, {len(clips)} klip. {rule}"]
+    shapes: dict[tuple, list] = {}
+    for clip in clips:
+        shapes.setdefault((clip.get("node", 0), tuple(str(x) for x in (clip.get("etiketler") or [])[:12])), []).append(clip)
+    ranked = sorted(shapes.items(), key=lambda item: -len(item[1]))[:RESOLVE_YAPI_GOSTER]
+    if ranked:
+        lines.append(
+            "Node yapıları (klip sayısı): "
+            + "; ".join(f"{count} node ×{len(group)}" + (f" [{', '.join(labels)}]" if labels else "") for (count, labels), group in ranked)
+        )
+    lines.append("Klipler (sıra. ad (node sayısı)):")
     for clip in clips[:RESOLVE_KLIP_GOSTER]:
-        labels = ", ".join(str(x) for x in (clip.get("etiketler") or [])[:9])
-        lines.append(f"{clip.get('sira')}. {clip.get('ad')} | {clip.get('kodek', '')} | {clip.get('node', '?')} node" + (f" | {labels}" if labels else ""))
+        lines.append(f"{clip.get('sira')}. {clip.get('ad')} ({clip.get('node', '?')})")
     if len(clips) > RESOLVE_KLIP_GOSTER:
-        lines.append(f"… (+{len(clips) - RESOLVE_KLIP_GOSTER} klip daha; adla ya da \"hepsi\" ile seç)")
+        lines.append(f"… (+{len(clips) - RESOLVE_KLIP_GOSTER} klip daha; adla, sıra numarasıyla ya da \"hepsi\" ile seç)")
+    folders = durum.get("lut_klasorleri") or []
+    if folders:
+        lines.append("LUT klasörleri: " + ", ".join(str(f) for f in folders[:12]))
     luts = durum.get("lutlar") or []
     if luts:
-        lines.append("LUT ve şablon dosyaları: " + ", ".join(luts[:RESOLVE_LUT_GOSTER]))
+        lines.append("LUT ve şablon dosyaları (örnek): " + ", ".join(luts[:RESOLVE_LUT_GOSTER]))
     return "\n".join(lines)[:RESOLVE_DURUM_MAX]
 
 
@@ -6499,12 +6512,17 @@ def resolve_durum_metni(durum: Any) -> str:
 # girdiyi stdin'den JSON olarak verir, son satırdaki JSON'u okur. Yalnız aşağıdaki sabit işlemleri bilir; modelin yazdığı
 # hiçbir metin kod olarak çalıştırılmaz. Python 3.9 ile uyumlu kalmalıdır (Mac'in sistem Python'u).
 RESOLVE_YARDIMCI = r'''
-import json, os, re, sys, time
+import json, os, re, sys, time, unicodedata
 
 TABAN = "/Library/Application Support/Blackmagic Design/DaVinci Resolve"
 IZINLI = ("kopya", "cdl", "lut", "node", "sablon", "sifirla")
 BAGLANTI_HATASI = ("Resolve'a bağlanılamadı. Resolve (Studio) açık olmalı ve Resolve > Tercihler > Sistem > Genel "
                    "bölümünde Harici betik kullanımı 'Yerel' seçilmeli. Ücretsiz Resolve harici betiğe izin vermez.")
+
+
+def temiz(s):
+    # Görünmez karakterler (sıfır genişlikli vb.) modele ve ekrana gitmez.
+    return "".join(c for c in str(s) if unicodedata.category(c) not in ("Cc", "Cf"))
 
 
 def kucult(s):
@@ -6537,29 +6555,34 @@ def klip_adi(item):
         ad = mpi.GetClipProperty("File Name") if mpi else None
     except Exception:
         ad = None
-    return ad or item.GetName()
+    return temiz(ad or item.GetName())
 
 
 def lut_koku(girdi):
     return girdi.get("lut") or (TABAN + "/LUT")
 
 
-def lutlar(kok, sinir=60):
+def lutlar(kok, sinir=120):
     bulunan = []
     try:
         for yol, dizinler, dosyalar in os.walk(kok):
-            dizinler.sort()
+            dizinler[:] = sorted(d for d in dizinler if not d.startswith("."))
             if yol[len(kok):].count(os.sep) >= 5:
                 dizinler[:] = []
             for d in sorted(dosyalar):
-                if d.lower().endswith((".cube", ".3dl", ".dat", ".drx")):
+                if not d.startswith(".") and d.lower().endswith((".cube", ".3dl", ".dat", ".drx")):
                     bulunan.append(os.path.relpath(os.path.join(yol, d), kok))
             if len(bulunan) > 3000:
                 break
     except OSError:
         pass
-    bulunan.sort(key=lambda p: (not p.startswith("MCP/"), p))
-    return bulunan[:sinir]
+    bulunan.sort(key=lambda p: (not p.startswith("MCP/"), p.count("/"), p))
+    klasor = {}
+    for p in bulunan:
+        ad = p.split("/")[0] if "/" in p else "(kök)"
+        klasor[ad] = klasor.get(ad, 0) + 1
+    ozet = ["%s (%d)" % (k, v) for k, v in sorted(klasor.items(), key=lambda kv: (kv[0] != "MCP", -kv[1]))]
+    return [temiz(p) for p in bulunan[:sinir]], ozet
 
 
 def durum(r, girdi):
@@ -6576,17 +6599,18 @@ def durum(r, girdi):
         try:
             g = item.GetNodeGraph(1)
             n = int(g.GetNumNodes())
-            etiket = [g.GetNodeLabel(i) or "" for i in range(1, min(n, 12) + 1)]
+            etiket = [temiz(g.GetNodeLabel(i) or "") for i in range(1, min(n, 12) + 1)]
         except Exception:
             n, etiket = 0, []
         try:
             mpi = item.GetMediaPoolItem()
-            kodek = (mpi.GetClipProperty("Video Codec") if mpi else "") or ""
+            kodek = temiz((mpi.GetClipProperty("Video Codec") if mpi else "") or "")
         except Exception:
             kodek = ""
         cikti.append({"sira": sira, "ad": klip_adi(item), "kodek": kodek, "node": n, "etiketler": etiket})
-    return {"baglandi": True, "proje": ad, "timeline": tl.GetName(), "serbest": bool(serbest_ad) and kucult(ad) == kucult(serbest_ad),
-            "klipler": cikti, "lutlar": lutlar(lut_koku(girdi))}
+    liste, klasorler = lutlar(lut_koku(girdi))
+    return {"baglandi": True, "proje": temiz(ad), "timeline": temiz(tl.GetName()), "serbest": bool(serbest_ad) and kucult(ad) == kucult(serbest_ad),
+            "klipler": cikti, "lutlar": liste, "lut_klasorleri": klasorler}
 
 
 def sec(items, klip):
