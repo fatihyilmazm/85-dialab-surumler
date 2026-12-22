@@ -4042,7 +4042,7 @@ def ask_room_moderator(
             children, budget, parent, konular.toplanti_bilgi(KONULAR_DIR, ctx().konu, ctx().oda) if ctx().konu else None
         ),
     )
-    prompt = profile_block(moderator=True) + yol_room_block() + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
+    prompt = profile_block(moderator=True) + yol_room_block() + resolve_moderator_block() + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
     with CALL_LOCK:
         CALLS["toplam"] += 1
     engine = moderator["motor"]
@@ -7088,6 +7088,19 @@ def resolve_room_block() -> str:
     if not ayar["acik"] or not topic or topic not in ayar["konular"]:
         return ""
     return konular.RESOLVE_DIL + "\n\n" + konular.resolve_durum_metni(resolve_oku()) + "\n\n"
+
+
+def resolve_moderator_block() -> str:
+    """Moderatörlü odada moderatör de durumu görür (yoksa "durum gelmedi" deyip ekibi konuşturmaz). Plan bloğu yazmaz."""
+    ayar = resolve_ayar()
+    topic = ctx().konu
+    if not ayar["acik"] or not topic or topic not in ayar["konular"]:
+        return ""
+    return (
+        "RESOLVE KÖPRÜSÜ AÇIK. Ekip Resolve'a yalnız ```resolve planıyla dokunur; planı Resolve ve Kod Mühendisi yazar, "
+        "sen yazmazsın. Aşağıdaki durum Resolve'dan şimdi okundu ve ekibin her çağrısına da girer; "
+        "'durum kartı gelmedi' deme, ona göre görev ver.\n\n" + konular.resolve_durum_metni(resolve_oku()) + "\n\n"
+    )
 
 
 def resolve_payload() -> dict[str, Any]:
