@@ -1275,3 +1275,15 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .mk-view img { display: block; width: 100%; height: auto; border-radius: 8px; background: #101311; }
 .mk-view figcaption { font-size: 12px; color: var(--muted); line-height: 1.4; }
 .mk-view figcaption b { color: var(--text); }
+
+/* ---- Claude köprüsü: gelen işler (0.36.0) ---- */
+.sidebar .gorev-bar { border-color: #2f4f6a; background: #182532; }
+.gorev-liste { display: grid; gap: 12px; }
+.gorev-kart { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.gorev-kart p { margin: 0; }
+.gorev-ust { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.gorev-tur { padding: 1px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); font-size: 11.5px; }
+.gorev-metin { max-height: 220px; margin: 0; padding: 10px; overflow: auto; border-radius: 8px; background: rgba(0, 0, 0, 0.25); color: var(--text); font: inherit; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.gorev-baglar { display: grid; gap: 6px; min-width: 170px; max-width: 280px; }
+.gorev-baglar .check-line { font-size: 13px; font-weight: 500; }
+.gorev-yanit-satir { font-size: 13px; font-weight: 500; }

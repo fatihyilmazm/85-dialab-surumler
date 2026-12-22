@@ -5102,6 +5102,7 @@ function showAppSection(sec) {
   if (appSettings.current === "zamanli") refreshZamanli();
   if (appSettings.current === "ogrenilen") refreshOgrenilen();
   if (appSettings.current === "resolve" && typeof window.resolveAyarYukle === "function") window.resolveAyarYukle();
+  if (appSettings.current === "resolve" && typeof window.gorevAyarYukle === "function") window.gorevAyarYukle();
   if (appSettings.current === "ses") renderVoiceSettings();
 }
 

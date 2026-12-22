@@ -30,6 +30,12 @@
           <button id="updateLater" type="button" class="ghost-button small">Sonra</button>
         </span>
       </div>
+      <div id="gorevBar" class="update-bar gorev-bar" role="status" hidden>
+        <span id="gorevText"></span>
+        <span class="update-actions">
+          <button id="gorevAc" type="button" class="update-now">Bak</button>
+        </span>
+      </div>
       <button id="sideAi" class="side-ai" type="button" title="Yapay zekâ bağlantıları: ayrıntı ve Bağla" hidden>
         <span class="side-ai-head">Yapay zekâ bağlantıları</span>
         <span id="sideAiList" class="side-ai-list"></span>
@@ -1012,6 +1018,22 @@
               <div><b>Rapor köprüsü klasörü</b><small>"Raporla bitir" raporları, Resolve sonuçları ve yanıtın altında "Claude'a gönder" dediğin metinler bu klasöre dosya olarak yazılır; Claude projesi oradan okur. Sohbet geçmişin ve belgelerin yazılmaz. Boşsa kapalıdır.</small></div>
               <span class="version-actions"><input id="kopruKlasor" class="as-input" type="text" maxlength="300" autocomplete="off" placeholder="/Users/ad/Downloads/CLAUDE/Dialab_Koprusu" aria-label="Rapor köprüsü klasörü" /> <button type="button" id="kopruKaydet" class="ghost-button small">Kaydet</button></span>
             </div>
+            <div class="as-row">
+              <div><b>Claude'a bağlı projeler</b><small>Claude projesi yalnız işaretlediğin projelere iş bırakabilir; o projelerin oda ve kişi adlarını görür. Sohbetlerin ve belgelerin gitmez. Moderatör ve Geliştirme odası bağlanamaz. Hiçbiri işaretli değilse Claude hiçbir projeye iş veremez.</small></div>
+              <div id="gorevBaglar" class="gorev-baglar"></div>
+            </div>
+            <label class="as-row">
+              <div><b>Claude oda ve proje açabilsin</b><small>Açıkken Claude, köprü klasörüne bırakacağı dosyayla yeni oda ya da proje açabilir (ücretsiz, saatte en çok 6). Açtığı proje ona bağlanır. İş vermek bundan bağımsız olarak her zaman senin onayını ister. Varsayılan kapalı.</small></div>
+              <span class="check-line"><input id="gorevYonet" type="checkbox" aria-label="Claude oda ve proje açabilsin" /> Açık</span>
+            </label>
+            <div class="as-row">
+              <div><b>Claude'u anında uyandır</b><small>İsteğe bağlı. Claude'da bir zamanlanmış görev için API tetikleyicisi oluşturup adresini ve jetonunu buraya yapıştırırsan, "Claude'a gönder" dediğinde ve onayladığın görevin yanıtı gelince Claude anında haberdar olur. Yalnız kayıt türü ve dosya adı gider; sohbetlerin, belgelerin ve kayıt içeriği gitmez. Boş bırakırsan uygulama ağa hiç çıkmaz. Jeton yalnız bu bilgisayarda durur.</small><small id="gorevUyandirDurum" class="as-note"></small></div>
+              <div class="gorev-baglar">
+                <input id="gorevUyandirUrl" class="as-input" type="text" maxlength="200" autocomplete="off" placeholder="https://api.anthropic.com/v1/claude_code/routines/trig_…/fire" aria-label="Claude uyandırma adresi" />
+                <input id="gorevUyandirJeton" class="as-input" type="password" maxlength="500" autocomplete="off" placeholder="sk-ant-oat01-…" aria-label="Claude uyandırma jetonu" />
+                <span class="version-actions"><button type="button" id="gorevUyandirKaydet" class="ghost-button small">Kaydet</button> <button type="button" id="gorevUyandirDene" class="ghost-button small">Dene</button></span>
+              </div>
+            </div>
           </section>
 
           <section class="as-sec" data-sec="gizlilik" data-title="Gizlilik ve veriler" hidden>
@@ -1289,6 +1311,40 @@
       <p id="resMesaj" class="settings-message" role="status"></p>
     </aside>
 
+    <div id="gorevBackdrop" class="backdrop" hidden></div>
+    <aside id="gorevPanel" class="settings-panel destek-panel" aria-label="Claude'dan gelen işler" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">CLAUDE KÖPRÜSÜ · onayınla çalışır</p>
+          <h2>Claude'dan gelen işler</h2>
+        </div>
+        <button id="gorevKapat" class="close-button" type="button" aria-label="Claude'dan gelen işleri kapat">×</button>
+      </div>
+      <section class="destek-section">
+        <div class="settings-group">
+          <p class="field-hint">Claude projesi köprü klasörüne bir iş bırakınca burada görünür. Gönder demeden hiçbir yapay zekâ çağrısı yapılmaz.</p>
+          <div id="gorevListe" class="gorev-liste"></div>
+          <p id="gorevBos" class="field-hint" hidden>Bekleyen iş yok.</p>
+        </div>
+      </section>
+      <p id="gorevMesaj" class="settings-message" role="status"></p>
+    </aside>
+
+    <template id="gorevKart">
+      <article class="gorev-kart">
+        <header class="gorev-ust"><strong class="gorev-baslik"></strong> <span class="gorev-tur"></span></header>
+        <p class="gorev-hedef field-hint"></p>
+        <p class="gorev-kime field-hint"></p>
+        <pre class="gorev-metin"></pre>
+        <p class="gorev-maliyet field-hint"></p>
+        <label class="check-line gorev-yanit-satir"><input type="checkbox" class="gorev-yanit" /> Yanıtı Claude'a döndür (köprü klasörüne yazılır)</label>
+        <div class="clean-actions">
+          <button type="button" class="update-now gorev-gonder"></button>
+          <button type="button" class="ghost-button small gorev-reddet">Reddet</button>
+        </div>
+      </article>
+    </template>
+
     <template id="messageTemplate">
       <article class="message">
         <div class="avatar"></div>
@@ -1308,5 +1364,6 @@
     <script src="/senaryo.js" defer></script>
     <script src="/mekan.js" defer></script>
     <script src="/resolve.js" defer></script>
+    <script src="/gorev.js" defer></script>
   </body>
 </html>

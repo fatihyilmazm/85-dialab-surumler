@@ -1,26 +1,27 @@
 {
-  "surum": "0.35.0",
-  "notlar": "Uzman bilgisi: odadaki her üye kendi alanının hazır bilgisini alır. Senaryo üyeleri eskisi gibi çalışır; renk, kurgu, sosyal medya, çekim, yapay zekâ üretimi ve strateji üyeleri kendi alanlarının kısa çekirdeğini ve 37 yeni kartı (renk sırası, ölçü aletleri, kurgu ritmi, kanca, ışık, istem yapısı, brief gibi) kullanır. Yorumlar gözlem, çıkarım ve öneri diye ayrılır; ölçülmeyen şey uydurulmaz. Kartlar kendi cümlelerimizle yazıldı. Ek çağrı yok: kart yalnız mesaj konuya uyunca ve yalnız o üyenin isteğine girer, alanı dışındaki karttan en çok 1 tane gelir. Ayarlar'daki Senaryo bilgisi artık Uzman bilgisi.",
+  "surum": "0.36.0",
+  "notlar": "Claude köprüsü: Claude projesi köprü klasörünün gelen/ bölümüne dosya bırakınca 2 saniyede odanda bir kart çıkar; sen onaylarsan iş seçilen projenin odasına gider, kartta en çok kaç çağrı harcayacağı yazar, Gönder demeden hiçbir çağrı yapılmaz. Yalnız Ayarlar'da Claude'a bağladığın projelere iş verilir; Claude istersen yeni oda ve proje de açabilir (varsayılan kapalı, ücretsiz). Ekibin yanıtı onayınla köprüye döner. İstersen Claude'u anında uyandıran bir tetikleyici bağlanır (varsayılan kapalı; yalnız kayıt türü ve dosya adı gider). Köprünün kendisi çağrı harcamaz; onayladığın görev normal bir oda mesajı kadar çağrı harcar.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "71929e5e0444cdca4bb006e235f46186a150c770c34050694d123ae1f9159f1f",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "eb16b5510966aa3f5ea607e5f41f799667f344fd3f47bdd81913b8e9c1a33921",
-    "app.py": "6515b79a5061a01778eee9cc86ba12eb8a4d48eda37d8126d806e927035dce23",
+    "VERSION": "867a70774294546ebe3cac14fa311d8d27922466625e3fd9a42e9a26682a86e7",
+    "app.py": "94d4ffbdb2c22be41760198c1efd375536287316ebd33e7967ec5b357dfd8578",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "96940b3a62e0e96a7dd142f9a19c85674032bc7b96bbfb485535b3be714a0f1c",
     "konular.py": "86b501b683676e4e1ba821291d0369a937aa95d5b0f2a95cda3da329bf3b7365",
-    "static/app.js": "288b22d8c19b7db251d4a1c1b67e00cea882e56958a9adc0de26f91eac5aa576",
-    "static/degisiklikler.js": "ecdda14190674dbe5774b8674e3b7929543ac175d4625e82f2f968325fe92265",
+    "static/app.js": "c0400816f66e24840a0907351bdf5ef1de8c4de4763266e2adccae2e3579676d",
+    "static/degisiklikler.js": "7cdf9c872ee9a8bd4112a60bae3d7e7709282c56a3d547f1bc1c7681359dd611",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "c8fcdf112e6b10de06eca55974a000e8f39a2fe0243d02830094c0459d5e72ac",
+    "static/dil_en.js": "d6d9ff64d77003b9ab3f50a587e4f6431caf60ded9127b58e47e23c749d208c7",
+    "static/gorev.js": "c79877fe015e86c960b0a355d797289b41caa1cbdc99845737602a4faaaa2d08",
     "static/harita.js": "fd9231e99191f80be218aee34a87c87cfbfee3f52717130da4badd82a76ba35e",
-    "static/index.html": "aa397bb4d698e80c8d0be6e9e779332c5b208ac33dafa7b9aa2ed9a67826c981",
+    "static/index.html": "7115fa82ab259bd7247c46d040e4d852de6b3bc5ed8b2224d7bdb3a4b2e29a0d",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/resolve.js": "686389234e8d33b0ed0d664de65127635e9bb9f14b962e18375076826d808927",
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "732a772af461c18bdbe48ce86c156c13238386e11775bef1f947370294e15ec4",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "c0167f11ede15366babee0c9fabf9ea3129fdbff47c80ebd455ee00d110aff83"
+    "static/styles.css": "4779a6ded7bb7a2f17317a36dcbf262c7088334e65ac09b170d378ef22d53a0f"
   }
 }

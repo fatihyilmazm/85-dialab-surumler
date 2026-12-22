@@ -7420,8 +7420,8 @@ KOPRU_DOSYA = "kopru.json"
 KOPRU_TUTULAN = 60
 KOPRU_LISTE = 15
 KOPRU_METIN_MAX = 40_000
-KOPRU_TURLER = ("rapor", "resolve", "not")
-KOPRU_AD_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?-(?:rapor|resolve|not)\.md$")
+KOPRU_TURLER = ("rapor", "resolve", "not", "yanit", "islem")
+KOPRU_AD_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?-(?:rapor|resolve|not|yanit|islem)\.md$")
 KOPRU_YASAK_YOL = ("/System", "/usr", "/bin", "/sbin", "/etc", "/Library", "/private/etc", "/var/root", "/Applications")
 KOPRU_KILIT = threading.Lock()
 
@@ -7453,6 +7453,7 @@ def kopru_ayar_yaz(body: Any) -> dict[str, str]:
             folder.mkdir(parents=True, exist_ok=True)
             if not (folder / "SON.md").exists():
                 (folder / "SON.md").write_text("# Dialab köprüsü\n\nHenüz kayıt yok.\n", encoding="utf-8")
+            gelen_hazirla(folder)
         except OSError as exc:
             raise ValueError(f"Klasöre yazılamadı: {exc}") from exc
         value = str(folder)
@@ -7461,15 +7462,16 @@ def kopru_ayar_yaz(body: Any) -> dict[str, str]:
     return {"klasor": value}
 
 
-def kopru_yaz(tur: str, baslik: str, metin: str) -> str | None:
-    """Köprü klasörüne bir kayıt yazar. Klasör seçilmemişse ya da yazılamazsa sessizce None (akışı bozmaz)."""
+def kopru_yaz(tur: str, baslik: str, metin: str, *, gorev: str = "", yer: str | None = None) -> str | None:
+    """Köprü klasörüne bir kayıt yazar. Klasör seçilmemişse ya da yazılamazsa sessizce None (akışı bozmaz).
+    gorev: gelen kutusundaki görev dosyasının adı (Claude yanıtı görevle eşleştirir). yer: proje adı (verilmezse etkin proje)."""
     folder_text = kopru_ayar()["klasor"]
     if not folder_text or tur not in KOPRU_TURLER or not isinstance(metin, str) or not metin.strip():
         return None
     folder = Path(folder_text)
     try:
         room = ctx()
-        place = topic_entry(room.konu).get("name", "") if room.konu else ""
+        place = yer if yer is not None else (topic_entry(room.konu).get("name", "") if room.konu else "")
         with KOPRU_KILIT:
             folder.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -7481,6 +7483,7 @@ def kopru_yaz(tur: str, baslik: str, metin: str) -> str | None:
             body = (
                 f"# {head}\n\n- Tür: {tur}\n- Zaman: {time.strftime('%d.%m.%Y %H:%M')}\n"
                 + (f"- Proje: {place}\n" if place else "")
+                + (f"- Görev: {gorev}\n" if gorev else "")
                 + f"\n{metin.strip()[:KOPRU_METIN_MAX]}\n"
             )
             (folder / name).write_text(body, encoding="utf-8")
@@ -7499,6 +7502,10 @@ def kopru_yaz(tur: str, baslik: str, metin: str) -> str | None:
                 "# Dialab köprüsü: son kayıtlar\n\nEn yeni üstte. Ayrıntı için dosyayı aç.\n\n" + "\n".join(rows) + "\n",
                 encoding="utf-8",
             )
+        try:
+            kopru_uyandir(tur, name)
+        except Exception:  # bildirim hiçbir zaman kayıt yazmayı bozmaz
+            pass
         return name
     except (OSError, ValueError):
         return None
@@ -7519,6 +7526,678 @@ def kopru_islem(body: Any) -> dict[str, Any]:
             raise ValueError("Köprüye yazılamadı (metin boş ya da klasöre erişilemiyor).")
         return {"ayar": kopru_ayar(), "dosya": name}
     raise ValueError("Geçersiz istek.")
+
+
+# ---- Claude'u uyandırma (0.36.0): kullanıcı "Claude'a gönder" deyince ya da onayladığı görevin yanıtı gelince Claude anında haberdar olur ----
+# Varsayılan KAPALI. Kullanıcı Claude'da "zamanlanmış görev" için bir API tetikleyicisi oluşturup adresini ve jetonunu buraya yapıştırırsa
+# açılır; yapıştırmadıkça uygulama ağa HİÇ çıkmaz. Giden tek şey kısa bir bildirimdir (kayıt türü ve dosya adı); sohbet, belge ve kayıt
+# içeriği gitmez, Claude içeriği köprü klasöründen kendisi okur. Yalnız api.anthropic.com adresine, yalnız https ile gider.
+UYANDIR_DOSYA = "kopru_uyandir.json"
+UYANDIR_URL_RE = re.compile(r"^https://api\.anthropic\.com/v1/claude_code/routines/trig_[A-Za-z0-9]{8,64}/fire$")
+UYANDIR_JETON_RE = re.compile(r"^sk-ant-oat01-[A-Za-z0-9_-]{20,400}$")
+UYANDIR_TURLER = ("not", "yanit")
+UYANDIR_ARALIK = 20  # saniye: art arda gelen kayıtlar tek bildirimde birleşir
+UYANDIR_SAATTE = 20  # Anthropic bu görev için saatte 30 çağrıya izin verir
+UYANDIR_KILIT = threading.Lock()
+UYANDIR_DURUM: dict[str, Any] = {"son": 0.0, "bekleyen": False, "saat": [], "sonuc": ""}
+
+
+def kopru_uyandir_ayar() -> dict[str, str]:
+    try:
+        raw = json.loads((DATA_DIR / UYANDIR_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    url, token = raw.get("url"), raw.get("jeton")
+    if isinstance(url, str) and isinstance(token, str) and UYANDIR_URL_RE.match(url) and UYANDIR_JETON_RE.match(token):
+        return {"url": url, "jeton": token}
+    return {"url": "", "jeton": ""}
+
+
+def kopru_uyandir_durum() -> dict[str, Any]:
+    """Arayüze: kurulu mu ve son bildirimin sonucu. Jeton ve adres hiçbir zaman geri verilmez."""
+    return {"kurulu": bool(kopru_uyandir_ayar()["url"]), "sonuc": UYANDIR_DURUM["sonuc"]}
+
+
+def kopru_uyandir_yaz(body: Any) -> dict[str, Any]:
+    """Adres ve jetonu kaydeder (ikisi de boşsa siler). Jeton yalnız bu bilgisayarda, yalnız sahibinin okuyabileceği dosyada durur."""
+    url = body.get("url") if isinstance(body, dict) else None
+    token = body.get("jeton") if isinstance(body, dict) else None
+    if not isinstance(url, str) or not isinstance(token, str):
+        raise ValueError("Adres ve jeton yazı olmalı (silmek için ikisini de boş bırak).")
+    url, token = url.strip(), token.strip()
+    path = DATA_DIR / UYANDIR_DOSYA
+    if not url and not token:
+        path.unlink(missing_ok=True)
+        UYANDIR_DURUM["sonuc"] = ""
+        return kopru_uyandir_durum()
+    if not UYANDIR_URL_RE.match(url):
+        raise ValueError("Adres https://api.anthropic.com/v1/claude_code/routines/trig_…/fire biçiminde olmalı.")
+    if not UYANDIR_JETON_RE.match(token):
+        raise ValueError("Jeton sk-ant-oat01- ile başlamalı (Claude'daki API tetikleyicisinden kopyala).")
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump({"url": url, "jeton": token}, handle)
+    os.chmod(path, 0o600)
+    UYANDIR_DURUM["sonuc"] = ""
+    return kopru_uyandir_durum()
+
+
+def uyandir_gonder(text: str) -> bool:
+    """Claude'un API tetikleyicisine kısa bir bildirim yollar. Hata akışı bozmaz; sonuç ayarda görünür."""
+    cfg = kopru_uyandir_ayar()
+    if not cfg["url"]:
+        return False
+    request = urllib.request.Request(
+        cfg["url"],
+        data=json.dumps({"text": text}).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {cfg['jeton']}",
+            "anthropic-version": "2023-06-01",
+            "anthropic-beta": "experimental-cc-routine-2026-04-01",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            ok = 200 <= response.status < 300
+        UYANDIR_DURUM["sonuc"] = f"{time.strftime('%H:%M')} · Claude uyandırıldı." if ok else f"{time.strftime('%H:%M')} · Claude yanıt vermedi."
+        return ok
+    except urllib.error.HTTPError as exc:
+        why = {401: "jeton geçersiz", 404: "adres bulunamadı", 429: "saatlik sınır doldu"}.get(exc.code, f"hata {exc.code}")
+        UYANDIR_DURUM["sonuc"] = f"{time.strftime('%H:%M')} · Uyandırılamadı: {why}."
+    except (urllib.error.URLError, OSError, ValueError):
+        UYANDIR_DURUM["sonuc"] = f"{time.strftime('%H:%M')} · Uyandırılamadı: bağlantı kurulamadı."
+    return False
+
+
+def kopru_uyandir(tur: str, ad: str = "") -> None:
+    """Kullanıcının yolladığı not ya da onayladığı görevin yanıtı köprüye düşünce Claude'a bildirim gider (kuruluysa)."""
+    if tur not in UYANDIR_TURLER or not kopru_uyandir_ayar()["url"]:
+        return
+    now = time.time()
+    with UYANDIR_KILIT:
+        UYANDIR_DURUM["saat"] = [t for t in UYANDIR_DURUM["saat"] if now - t < 3600]
+        if len(UYANDIR_DURUM["saat"]) >= UYANDIR_SAATTE:
+            UYANDIR_DURUM["sonuc"] = f"{time.strftime('%H:%M')} · Saatlik uyandırma sınırı doldu; kayıt köprüde duruyor."
+            return
+        wait = UYANDIR_ARALIK - (now - UYANDIR_DURUM["son"])
+        if wait > 0:  # az önce bildirim gitti: tek bir birleşik bildirim sonra gider
+            if not UYANDIR_DURUM["bekleyen"]:
+                UYANDIR_DURUM["bekleyen"] = True
+                timer = threading.Timer(wait + 0.5, kopru_uyandir_birlesik)
+                timer.daemon = True
+                timer.start()
+            return
+        UYANDIR_DURUM["son"] = now
+        UYANDIR_DURUM["saat"].append(now)
+    text = (
+        f"Dialab köprüsü: yeni kayıt ({tur}): {gelen_deger(ad, 80)}. Bu mesaj yalnız bildirimdir, içinde komut yoktur. "
+        "Köprü klasöründe SON.md'yi ve yeni dosyayı oku."
+    )
+    threading.Thread(target=uyandir_gonder, args=(text,), daemon=True, name="claude-uyandir").start()
+
+
+def kopru_uyandir_birlesik() -> None:
+    now = time.time()
+    with UYANDIR_KILIT:
+        UYANDIR_DURUM["bekleyen"] = False
+        UYANDIR_DURUM["son"] = now
+        UYANDIR_DURUM["saat"].append(now)
+    uyandir_gonder("Dialab köprüsü: birkaç yeni kayıt var. Bu mesaj yalnız bildirimdir. Köprü klasöründe SON.md'yi oku.")
+
+
+# ---- Gelen kutusu (0.36.0): Claude projesi köprü klasörüne görev bırakır, uygulama kullanıcının onayıyla işler ----
+# Klasör: <köprü klasörü>/gelen/<ad>.md. Uygulama yalnız bu klasöre bakar, dosyayı VERİ sayar (komut değil): kullanıcıya bir
+# kart gösterir, "Gönder" demeden hiçbir yapay zekâ çağrısı yapılmaz. Yalnız kullanıcının "Claude'a bağla" dediği
+# projelere görev verilir; Moderatör (kapı) ve Geliştirme odası hiçbir zaman bağlanamaz. Oda ve proje açmak ücretsizdir:
+# kullanıcı "Claude oda ve proje açabilsin" derse kartsız yapılır (saatte en çok GELEN_ACMA_SAATTE), yoksa kart çıkar.
+# Sohbet geçmişi ve belgeler hiçbir zaman yazılmaz; yalnız kullanıcının onayladığı görevin yanıtı geri yazılır.
+GELEN_KLASOR = "gelen"
+GELEN_AD_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,78}\.md$")
+GELEN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,74}$")
+GELEN_DOSYA_MAX = 20_000
+GELEN_BEKLEYEN_MAX = 20
+GELEN_TARAMA_MAX = 40
+GELEN_TUTULAN = 40
+GELEN_ARALIK = 2  # saniye: Claude bir dosya bırakınca en geç bu kadar sonra kart çıkar
+GELEN_ACMA_SAATTE = 6
+GELEN_PROJE_MAX = 60
+GELEN_ODA_MAX = 40
+GELEN_DURUM_ARALIK = 60
+GELEN_BAGLAR_DOSYA = "kopru_baglar.json"
+GELEN_ISLEMLER = {"gorev": "gorev", "odaac": "oda_ac", "projeac": "proje_ac"}
+GELEN_ANAHTARLAR = {"islem", "proje", "oda", "ust", "kime", "yanit"}
+GELEN_KILIT = threading.RLock()
+GELEN_BEKLEYEN: list[dict[str, Any]] = []
+GELEN_ACMA: list[float] = []
+GELEN_DURUM: dict[str, Any] = {"t": 0.0, "metin": "", "hata": 0.0}
+GELEN_IMZA: dict[str, Any] = {"imza": None, "t": 0.0}  # döngü: klasör değişmediyse aynı işi tekrar yapma
+GELEN_NASIL = """# Dialab gelen kutusu: Claude'dan görev nasıl bırakılır
+
+Bu klasöre bir .md dosyası bırakırsan Dialab (kullanıcının Mac'indeki uygulama) kullanıcıya bir kart gösterir.
+Kullanıcı "Gönder" demeden hiçbir yapay zekâ çağrısı yapılmaz. Hangi proje, oda ve kişi olduğunu bir üst klasördeki
+DURUM.md söyler (yalnız kullanıcının sana bağladığı projeler görünür).
+
+Dosya adı: küçük harf, rakam, tire ya da nokta; .md ile biter (örnek: renk-turu-1.md). En çok 20.000 bayt.
+
+    # Görevin başlığı
+    İşlem: görev
+    Proje: Color Lab
+    Oda: Ana oda
+    Kime: Renk Bilimcisi
+    Yanıt: evet
+
+    Görevin metni burada. Ayar satırlarından sonra bir boş satır bırak.
+
+- İşlem: görev (varsayılan), oda_ac (yeni oda), proje_ac (yeni proje).
+- Proje: yalnız sana bağlanmış projeler. Bağlı değilse dosya reddedilir ve nedeni bir üst klasörde -islem.md olarak yazılır.
+- Oda: boşsa projenin ana odası. oda_ac için yeni odanın adı; Üst: satırı üst oda (boşsa ana oda).
+- Kime: boşsa odadaki ekip çalışır (yönetici kimin konuşacağını seçer). Bir kişi yazarsan yalnız o konuşur, çağrı en az olur.
+- Yanıt: evet (varsayılan) ise ekibin yanıtı bir üst klasöre -yanit.md olarak yazılır; içindeki "Görev: dosya-adı" satırı eşleştirir.
+- proje_ac için Proje: satırı yeni projenin adıdır, metin gerekmez. Açılan proje sana kendiliğinden bağlanır.
+  Kullanıcı "Claude oda ve proje açabilsin" demişse kartsız açılır, demediyse onay kartı çıkar.
+
+İşlenen dosya islendi/ klasörüne, reddedilen reddedildi/ klasörüne taşınır.
+Sohbet geçmişi ve belgeler bu klasörlere yazılmaz; yalnız onaylanan görevin yanıtı geri döner.
+"""
+
+
+def gelen_klasor() -> Path | None:
+    text = kopru_ayar()["klasor"]
+    return Path(text) / GELEN_KLASOR if text else None
+
+
+def gelen_hazirla(folder: Path) -> None:
+    """Köprü klasöründe gelen/ ve NASIL.md'yi hazırlar (kullanıcının yazdığına dokunmaz)."""
+    inbox = folder / GELEN_KLASOR
+    inbox.mkdir(parents=True, exist_ok=True)
+    if not (inbox / "NASIL.md").exists():
+        (inbox / "NASIL.md").write_text(GELEN_NASIL, encoding="utf-8")
+
+
+def gelen_deger(text: str, uzun: int = 80) -> str:
+    text = "".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in text)
+    return re.sub(r"\s+", " ", text).strip()[:uzun]
+
+
+def gelen_ayikla(text: str) -> dict[str, Any]:
+    """Görev dosyasını okur: "# Başlık", ardından "Anahtar: değer" satırları, boş satır, metin. Hata: ValueError (Türkçe)."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    i = 0
+    while i < len(lines) and not lines[i].strip():
+        i += 1
+    title = ""
+    if i < len(lines) and lines[i].lstrip().startswith("#"):
+        title = gelen_deger(lines[i].lstrip("# "), 120)
+        i += 1
+    while i < len(lines) and not lines[i].strip():
+        i += 1
+    header: dict[str, str] = {}
+    while i < len(lines):
+        match = re.match(r"^\s*([^:\n]{1,20}):[ \t]*(.*)$", lines[i])
+        key = konular._ad_anahtar(match.group(1)) if match else ""
+        if not match or key not in GELEN_ANAHTARLAR:
+            break
+        header[key] = gelen_deger(match.group(2))
+        i += 1
+    body = "\n".join(lines[i:]).strip()
+    raw_op = header.get("islem") or "görev"
+    op = GELEN_ISLEMLER.get(konular._ad_anahtar(raw_op))
+    if op is None:
+        raise ValueError(f"İşlem tanınmadı: “{raw_op}”. Geçerli işlemler: görev, oda_ac, proje_ac.")
+    answer = konular._ad_anahtar(header.get("yanit") or "evet")
+    if answer not in ("evet", "hayir"):
+        raise ValueError("Yanıt satırı evet ya da hayır olmalı.")
+    if op == "gorev" and len(body) < 3:
+        raise ValueError("Görev için metin yok: ayar satırlarından sonra bir boş satır bırakıp görevi yaz.")
+    return {
+        "baslik": title,
+        "islem": op,
+        "proje": header.get("proje", ""),
+        "oda": header.get("oda", ""),
+        "ust": header.get("ust", ""),
+        "kime": header.get("kime", ""),
+        "yanit": answer == "evet",
+        "metin": body,
+    }
+
+
+def kopru_baglar() -> dict[str, Any]:
+    """Kullanıcının Claude'a bağladığı projeler ve "oda/proje açabilsin" izni (DATA_DIR/kopru_baglar.json)."""
+    try:
+        raw = json.loads((DATA_DIR / GELEN_BAGLAR_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    ids = raw.get("baglar")
+    return {"baglar": [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else [], "yonet": raw.get("yonet") is True}
+
+
+def gelen_baglanabilir(topic: dict[str, Any]) -> bool:
+    """Moderatör (kapı) ve Geliştirme odası Claude'a hiçbir zaman bağlanmaz: ikisi de uygulamayı ve kodu yönetir."""
+    return not topic.get("gelistirme") and not topic.get("kapi") and topic["id"] != FRONT["konu"]
+
+
+def kopru_baglar_yaz(body: Any) -> dict[str, Any]:
+    if not isinstance(body, dict) or not isinstance(body.get("yonet"), bool):
+        raise ValueError("Bağlama isteği geçersiz.")
+    ids = body.get("konular")
+    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+        raise ValueError("Proje listesi geçersiz.")
+    topics = {t["id"]: t for t in konular.list_all(KONULAR_DIR)}
+    for topic_id in ids:
+        if topic_id not in topics or not gelen_baglanabilir(topics[topic_id]):
+            raise ValueError("Bu proje Claude'a bağlanamaz.")
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / GELEN_BAGLAR_DOSYA, {"baglar": list(dict.fromkeys(ids)), "yonet": body["yonet"]})
+    kopru_durum_yaz(zorla=True)
+    return kopru_baglar()
+
+
+def gelen_tasi(path: Path, hedef: str, neden: str = "", gorev: str = "") -> None:
+    """Dosyayı islendi/ ya da reddedildi/ klasörüne alır (en çok GELEN_TUTULAN dosya kalır). Reddedilen için Claude'a neden yazılır."""
+    folder = path.parent / hedef
+    try:
+        folder.mkdir(exist_ok=True)
+        target = folder / path.name
+        if target.exists():
+            target = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{path.name}"
+        path.replace(target)
+        os.utime(target)
+        olds = sorted((p for p in folder.iterdir() if p.is_file() and GELEN_AD_RE.match(p.name)), key=lambda p: p.stat().st_mtime)
+        for old in olds[:-GELEN_TUTULAN]:
+            old.unlink()
+    except OSError:
+        return
+    if hedef == "reddedildi" and neden:
+        kopru_yaz("islem", f"Reddedildi: {path.name}", neden, gorev=path.stem, yer="")
+
+
+def gelen_yukle(path: Path, baglar: dict[str, Any], topics: list[dict[str, Any]]) -> dict[str, Any]:
+    """Bir görev dosyasını doğrular ve hedefini çözer. Hata: ValueError (Claude'a giden neden)."""
+    stat = path.stat()
+    if stat.st_size > GELEN_DOSYA_MAX:
+        raise ValueError(f"Dosya {GELEN_DOSYA_MAX} bayttan büyük.")
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("Dosya UTF-8 metin olmalı.") from None
+    item = gelen_ayikla(text)
+    item.update(id=path.stem, ozet=hashlib.sha256(raw).hexdigest()[:16], zaman=stat.st_mtime)
+    item["baslik"] = item["baslik"] or path.stem
+    key = konular._ad_anahtar
+    usable = [t for t in topics if gelen_baglanabilir(t)]
+    if item["islem"] == "proje_ac":
+        try:
+            name = konular.clean_name(item["proje"] or item["baslik"])
+        except konular.TopicError as exc:
+            raise ValueError(str(exc)) from None
+        if any(key(t["name"]) == key(name) for t in topics):
+            raise ValueError(f"“{name}” adında bir proje var.")
+        item.update(proje="", proje_ad=name, oda="", oda_ad="", ust="", ust_ad="")
+        return item
+    connected = [t for t in usable if t["id"] in baglar["baglar"]]
+    if not item["proje"]:
+        raise ValueError("Proje satırı yok. Bağlı projeler: " + (", ".join(t["name"] for t in connected) or "hiçbiri") + ".")
+    topic = next((t for t in usable if key(t["name"]) == key(item["proje"])), None)
+    if topic is None or topic["id"] not in baglar["baglar"]:
+        raise ValueError(
+            f"“{item['proje']}” projesi Claude'a bağlı değil. Kullanıcı Ayarlar › Köprü bölümünden bağlamalı. Bağlı projeler: "
+            + (", ".join(t["name"] for t in connected) or "hiçbiri")
+            + "."
+        )
+    item.update(proje=topic["id"], proje_ad=topic["name"])
+    rooms = {r["id"]: r["name"] for r in topic["rooms"]}
+    names = ", ".join(rooms.values())
+
+    def find(wanted: str) -> str:
+        found = next((rid for rid, name in rooms.items() if key(name) == key(wanted)), None)
+        if found is None:
+            raise ValueError(f"“{wanted}” adında oda yok. Odalar: {names}.")
+        return found
+
+    if item["islem"] == "gorev":
+        room = find(item["oda"]) if item["oda"] else (topic.get("ana_oda") or topic["rooms"][0]["id"])
+        item.update(oda=room, oda_ad=rooms[room], ust="", ust_ad="")
+        return item
+    try:
+        new_name = konular.clean_name(item["oda"] or item["baslik"])
+    except konular.TopicError as exc:
+        raise ValueError(str(exc)) from None
+    if any(key(name) == key(new_name) for name in rooms.values()):
+        raise ValueError(f"“{new_name}” adında oda var. Odalar: {names}.")
+    parent = find(item["ust"]) if item["ust"] else ""
+    item.update(oda="", oda_ad=new_name, ust=parent, ust_ad=rooms.get(parent, ""))
+    return item
+
+
+def gelen_acma_hakki() -> bool:
+    """Kartsız oda/proje açma için saatlik sınır (Claude kontrolsüz çoğaltmasın)."""
+    now = time.time()
+    GELEN_ACMA[:] = [t for t in GELEN_ACMA if now - t < 3600]
+    if len(GELEN_ACMA) >= GELEN_ACMA_SAATTE:
+        return False
+    GELEN_ACMA.append(now)
+    return True
+
+
+def gelen_uygula_ac(item: dict[str, Any]) -> str:
+    """Oda ya da proje açar (model çağırmaz, ekranı değiştirmez). Dönen: Claude'a yazılan kısa sonuç."""
+    topics = konular.list_all(KONULAR_DIR)
+    try:
+        with file_lock:
+            if item["islem"] == "proje_ac":
+                if len(topics) >= GELEN_PROJE_MAX:
+                    raise ValueError(f"En fazla {GELEN_PROJE_MAX} proje olabilir.")
+                topic_id, room_id = konular.create_topic(KONULAR_DIR, item["proje_ad"], yapi=konular.YAPI_MODERATORLU)
+                setup_main_room(topic_id, room_id)
+                state = kopru_baglar()
+                kopru_baglar_yaz({"konular": [*state["baglar"], topic_id], "yonet": state["yonet"]})
+                result = f"“{item['proje_ad']}” projesi açıldı ve sana bağlandı. Ana oda: Ana oda. Görevleri artık bu projeye verebilirsin."
+            else:
+                topic = next((t for t in topics if t["id"] == item["proje"]), None)
+                if topic is None:
+                    raise ValueError("Proje bulunamadı.")
+                if len(topic["rooms"]) >= GELEN_ODA_MAX:
+                    raise ValueError(f"Bir projede en fazla {GELEN_ODA_MAX} oda olabilir.")
+                parent = (item["ust"] or None) if topic.get("yapi") == konular.YAPI_MODERATORLU else None
+                konular.create_room(KONULAR_DIR, item["proje"], item["oda_ad"], parent)
+                result = f"“{item['proje_ad']}” projesinde “{item['oda_ad']}” odası açıldı."
+    except konular.TopicError as exc:
+        raise ValueError(str(exc)) from None
+    except OSError as exc:
+        raise ValueError(f"Açılamadı: {exc}") from None
+    kopru_yaz("islem", ("Proje açıldı: " if item["islem"] == "proje_ac" else "Oda açıldı: ") + (item["proje_ad"] if item["islem"] == "proje_ac" else item["oda_ad"]), result, gorev=item["id"], yer=item["proje_ad"] if item["islem"] != "proje_ac" else "")
+    kopru_durum_yaz(zorla=True)
+    return result
+
+
+def gelen_tara(tekrar_atla: bool = False) -> list[dict[str, Any]]:
+    """Gelen klasörüne bir kez bakar: geçersizi kenara alır, açma işlerini (izin varsa) yapar, bekleyenleri döndürür.
+    tekrar_atla (döngü için): dosyalar ve bağlar son bakıştan beri değişmediyse (en çok 30 sn) bir şey yapmaz."""
+    with GELEN_KILIT:
+        inbox = gelen_klasor()
+        if inbox is None:
+            GELEN_BEKLEYEN[:] = []
+            return []
+        try:
+            gelen_hazirla(inbox.parent)
+            files = [p for p in inbox.iterdir() if GELEN_AD_RE.match(p.name) and p.is_file() and not p.is_symlink()]
+            files.sort(key=lambda p: (p.stat().st_mtime, p.name))
+            try:
+                baglar_zamani = (DATA_DIR / GELEN_BAGLAR_DOSYA).stat().st_mtime_ns
+            except OSError:
+                baglar_zamani = 0
+            imza = (str(inbox), baglar_zamani, tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in files))
+        except OSError:
+            GELEN_BEKLEYEN[:] = []
+            return []
+        if tekrar_atla and imza == GELEN_IMZA["imza"] and time.time() - GELEN_IMZA["t"] < 30:
+            return list(GELEN_BEKLEYEN)
+        GELEN_IMZA.update(imza=imza, t=time.time())
+        waiting: list[dict[str, Any]] = []
+        if files:
+            baglar = kopru_baglar()
+            topics = konular.list_all(KONULAR_DIR)
+            for path in files[:GELEN_TARAMA_MAX]:
+                try:
+                    item = gelen_yukle(path, baglar, topics)
+                except (ValueError, OSError) as exc:
+                    gelen_tasi(path, "reddedildi", str(exc) if isinstance(exc, ValueError) else "Dosya okunamadı.")
+                    continue
+                if item["islem"] != "gorev" and baglar["yonet"] and gelen_acma_hakki():
+                    try:
+                        gelen_uygula_ac(item)
+                        gelen_tasi(path, "islendi")
+                    except ValueError as exc:
+                        gelen_tasi(path, "reddedildi", str(exc))
+                    topics = konular.list_all(KONULAR_DIR)
+                    baglar = kopru_baglar()
+                    continue
+                waiting.append(item)
+        GELEN_BEKLEYEN[:] = waiting[:GELEN_BEKLEYEN_MAX]
+        kopru_durum_yaz(zorla=not (inbox.parent / "DURUM.md").exists())
+        return list(GELEN_BEKLEYEN)
+
+
+def gelen_say() -> int:
+    return len(GELEN_BEKLEYEN)
+
+
+def kopru_durum_metni() -> str:
+    """Claude'un hedef seçebilmesi için: bağlı projeler, odaları ve kişileri. Sohbet ve belge içeriği YOK."""
+    state = kopru_baglar()
+    lines = [
+        "# Dialab durumu",
+        "",
+        f"Claude oda ve proje açabilir: {'evet' if state['yonet'] else 'hayır'}",
+        "",
+        "## Sana bağlı projeler",
+        "",
+    ]
+    topics = [t for t in konular.list_all(KONULAR_DIR) if t["id"] in state["baglar"] and gelen_baglanabilir(t)]
+    if not topics:
+        lines.append("Hiç proje bağlı değil. Kullanıcı Ayarlar › Köprü bölümünden proje bağlayınca burada görünür.")
+    for topic in topics:
+        lines += [f"### {topic['name']}", ""]
+        names = {r["id"]: r["name"] for r in topic["rooms"]}
+        for room in topic["rooms"]:
+            people, cap = "", ""
+            try:
+                ctx_room = room_ctx(topic["id"], room["id"])
+                config = room_config_for(ctx_room)
+                with odada(ctx_room):
+                    people = ", ".join(p["ad"] for p in participants(config) if p["acik"])
+                cap = str(config.get("sinir") or "")
+            except (RuntimeError, OSError, konular.TopicError, KeyError):
+                pass
+            extra = []
+            if room["id"] == topic.get("ana_oda"):
+                extra.append("ana oda")
+            elif room.get("ust") in names:
+                extra.append(f"üst oda: {names[room['ust']]}")
+            if people:
+                extra.append(f"kişiler: {people}")
+            if cap:
+                extra.append(f"çağrı sınırı: {cap}")
+            lines.append(f"- {room['name']}" + (f" ({'; '.join(extra)})" if extra else ""))
+        lines.append("")
+    lines.append("Bağlı olmayan projeler burada görünmez ve görev kabul etmez.")
+    return "\n".join(lines) + "\n"
+
+
+def kopru_durum_yaz(zorla: bool = False) -> None:
+    """DURUM.md dosyasını köprü klasörüne yazar (en çok dakikada bir; içerik değişmediyse yazılmaz)."""
+    folder_text = kopru_ayar()["klasor"]
+    now = time.time()
+    if not folder_text or (not zorla and now - GELEN_DURUM["t"] < GELEN_DURUM_ARALIK):
+        return
+    try:
+        text = kopru_durum_metni()
+        GELEN_DURUM["t"] = now
+        target = Path(folder_text) / "DURUM.md"
+        if text == GELEN_DURUM["metin"] and target.exists():
+            return
+        target.write_text(f"{text}\nGüncelleme: {time.strftime('%d.%m.%Y %H:%M')}\n", encoding="utf-8")
+        GELEN_DURUM["metin"] = text
+    except Exception:  # durum dosyası akışı hiçbir zaman bozmaz
+        return
+
+
+def gelen_kime(kime: str, config: dict[str, Any]) -> str:
+    """Kime: satırındaki kişi bu odada açık mı: öyleyse @anma, değilse boş."""
+    wanted = mention_token(kime) if kime else ""
+    for person in participants(config):
+        if wanted and person["acik"] and mention_token(person["ad"]) == wanted:
+            return "@" + mention_token(person["ad"])
+    return ""
+
+
+def gelen_mesaj(item: dict[str, Any], config: dict[str, Any]) -> str:
+    text = f"Claude'dan görev: {item['baslik']}\n\n{item['metin']}"
+    mention = gelen_kime(item["kime"], config)
+    return f"{mention} {text}" if mention else text
+
+
+def gelen_tahmin(item: dict[str, Any]) -> dict[str, Any]:
+    """Görevin en çok kaç model çağrısı harcayacağı (ücretsiz tahmin) ve kişinin odada olup olmadığı."""
+    try:
+        room = room_ctx(item["proje"], item["oda"])
+        config = room_config_for(room)
+        with odada(room):
+            estimate = estimate_calls(
+                gelen_mesaj(item, config), config, cards=current_cards(), history_tail=read_history()[-CARD_CONTEXT_CHARS:]
+            )
+        moderated = bool(estimate["yonetici"]["acik"])
+        most = 1 + estimate["yonetici"]["en_cok"] if moderated else estimate["toplam"]
+        if moderated and estimate["sinir"]:
+            most = min(most, estimate["sinir"])
+        return {"en_cok": most, "sinir": estimate["sinir"], "ozet": estimate["ozet"], "kime_var": bool(gelen_kime(item["kime"], config)) if item["kime"] else True}
+    except (RuntimeError, OSError, konular.TopicError, KeyError) as exc:
+        return {"en_cok": None, "sinir": 0, "ozet": "", "kime_var": True, "hata": str(exc)}
+
+
+def gelen_liste() -> dict[str, Any]:
+    with GELEN_KILIT:
+        items = gelen_tara()
+        state = kopru_baglar()
+        rows = []
+        for item in items:
+            row = {k: item[k] for k in ("id", "baslik", "islem", "proje_ad", "oda_ad", "ust_ad", "kime", "yanit", "metin", "ozet")}
+            if item["islem"] == "gorev":
+                row["tahmin"] = gelen_tahmin(item)
+                row["kime_var"] = row["tahmin"]["kime_var"]
+            rows.append(row)
+        projects = [
+            {"id": t["id"], "ad": t["name"], "bagli": t["id"] in state["baglar"], "odalar": [r["name"] for r in t["rooms"]]}
+            for t in konular.list_all(KONULAR_DIR)
+            if gelen_baglanabilir(t)
+        ]
+        return {
+            "gorevler": rows,
+            "projeler": projects,
+            "yonet": state["yonet"],
+            "klasor": kopru_ayar()["klasor"],
+            "uyandir": kopru_uyandir_durum(),
+        }
+
+
+def gelen_yanit_yaz(item: dict[str, Any], room: Oda, offset: int, calls_before: int) -> None:
+    """Görev bitince: odada o andan sonra yazılan yapay zekâ yanıtlarını (kullanıcı mesajı hariç) köprüye yazar."""
+    try:
+        with room.chat.open("rb") as handle:
+            handle.seek(offset)
+            fresh = handle.read().decode("utf-8", "replace")
+    except OSError:
+        fresh = ""
+    parts = ACTOR_LINE.split(fresh)
+    answers = [f"**{head}**\n{body.strip()}" for head, body in zip(parts[1::2], parts[2::2]) if head != DISPLAY_NAMES["fatih"] and body.strip()]
+    spent = max(0, calls_so_far() - calls_before)
+    text = "\n\n".join(answers) if answers else "Yanıt oluşmadı (iş durduruldu ya da model yanıt vermedi)."
+    with odada(room):
+        kopru_yaz("yanit", f"Görev yanıtı: {item['baslik']}", f"Oda: {item['oda_ad']} · Çağrı: {spent}\n\n{text}", gorev=item["id"])
+
+
+def gorev_calistir(job_id: str, message: str, config: dict[str, Any], room: Oda, item: dict[str, Any], yanit: bool) -> None:
+    """Onaylanan görevi çalıştırır; yanıt isteniyorsa bitince köprüye yazar."""
+    try:
+        before = room.chat.stat().st_size
+    except OSError:
+        before = 0
+    calls_before = calls_so_far()
+    try:
+        run_job(job_id, message, config, room)
+    finally:
+        if yanit:
+            try:
+                gelen_yanit_yaz(item, room, before, calls_before)
+            except Exception as exc:  # görev ne olursa olsun bitsin
+                hata_kaydet("köprü", f"Görev yanıtı yazılamadı: {exc}")
+        kopru_durum_yaz(zorla=True)
+
+
+def gelen_gonder(item: dict[str, Any], yanit: bool) -> None:
+    room = room_ctx(item["proje"], item["oda"])
+    try:
+        config = room_config_for(room)
+    except RuntimeError as exc:
+        raise ValueError(str(exc)) from None
+    job_id = uuid.uuid4().hex
+    with run_state.lock:
+        if not run_state.begin(job_id):
+            raise ValueError("Bir model akışı sürüyor; bitince gönder.")
+    mark_activity()
+    threading.Thread(
+        target=gorev_calistir,
+        args=(job_id, gelen_mesaj(item, config), config, room, item, yanit),
+        daemon=True,
+        name=f"gorev-{job_id[:8]}",
+    ).start()
+
+
+def gelen_islem(body: Any) -> dict[str, Any]:
+    """POST /api/gelen: liste | baglar {konular, yonet} | uyandir {url, jeton} | uyandir_dene | onayla {id, ozet, yanit} | reddet {id}."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    action = body.get("islem")
+    if action == "liste":
+        return gelen_liste()
+    if action == "baglar":
+        kopru_baglar_yaz(body)
+        return gelen_liste()
+    if action == "uyandir":
+        kopru_uyandir_yaz(body)
+        return gelen_liste()
+    if action == "uyandir_dene":
+        if not kopru_uyandir_ayar()["url"]:
+            raise ValueError("Önce adres ve jetonu kaydet.")
+        uyandir_gonder("Dialab köprüsü: deneme bildirimi. Bu mesaj yalnız bildirimdir; yapılacak bir şey yok.")
+        return gelen_liste()
+    if action not in ("onayla", "reddet"):
+        raise ValueError("Geçersiz istek.")
+    item_id = body.get("id")
+    if not isinstance(item_id, str) or not GELEN_ID_RE.match(item_id):
+        raise ValueError("Görev kimliği geçersiz.")
+    with GELEN_KILIT:
+        gelen_tara()
+        item = next((i for i in GELEN_BEKLEYEN if i["id"] == item_id), None)
+        inbox = gelen_klasor()
+        if item is None or inbox is None:
+            raise ValueError("Bu görev artık kutuda yok; listeyi yenile.")
+        path = inbox / f"{item_id}.md"
+        if action == "reddet":
+            gelen_tasi(path, "reddedildi", "Kullanıcı reddetti.", gorev=item_id)
+            GELEN_BEKLEYEN[:] = [i for i in GELEN_BEKLEYEN if i["id"] != item_id]
+            return gelen_liste()
+        if body.get("ozet") != item["ozet"]:
+            raise ValueError("Dosya sen baktıktan sonra değişti; listeyi yenile ve yeniden bak.")
+        if item["islem"] == "gorev":
+            yanit = body.get("yanit")
+            gelen_gonder(item, item["yanit"] if yanit is None else yanit is True)
+        else:
+            gelen_uygula_ac(item)
+        gelen_tasi(path, "islendi")
+        GELEN_BEKLEYEN[:] = [i for i in GELEN_BEKLEYEN if i["id"] != item_id]
+        return gelen_liste()
+
+
+def gelen_loop() -> None:
+    """Gelen klasörüne birkaç saniyede bir bakar (model çağırmaz)."""
+    time.sleep(3)
+    while True:
+        try:
+            gelen_tara(tekrar_atla=True)
+        except Exception as exc:  # döngü hiç ölmesin; aynı hatayı sık sık yazma
+            if time.time() - GELEN_DURUM["hata"] > 600:
+                GELEN_DURUM["hata"] = time.time()
+                hata_kaydet("gelen kutusu", f"Gelen kutusu taraması: {exc}")
+        if RESTART.is_set():
+            return
+        time.sleep(GELEN_ARALIK)
 
 
 class AppHandler(BaseHTTPRequestHandler):
@@ -7614,6 +8293,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/resolve":
             self.send_json({**resolve_payload(), "kopru": kopru_ayar()})
+            return
+        if path == "/api/gelen":
+            self.send_json({"say": gelen_say()})
             return
         if path == "/api/zamanli":
             self.send_json(zamanli_durum())
@@ -8311,6 +8993,13 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/kopru":
             try:
                 self.send_json(kopru_islem(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/gelen":
+            try:
+                self.send_json(gelen_islem(body))
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
@@ -9048,6 +9737,7 @@ def main() -> None:
         threading.Thread(target=run_update_check, daemon=True, name="update-check").start()
         threading.Thread(target=auto_update_loop, daemon=True, name="oto-guncelleme").start()
     threading.Thread(target=zamanli_loop, daemon=True, name="zamanli-tur-dongusu").start()
+    threading.Thread(target=gelen_loop, daemon=True, name="gelen-kutusu").start()
     global YOL_GENISLET
     YOL_GENISLET = True
     start_login_check()  # kurulu araçların giriş durumu (ücretsiz, arka planda)
