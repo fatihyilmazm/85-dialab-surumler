@@ -5067,9 +5067,42 @@ def _gel_yayin_yap(job: dict[str, Any]) -> dict[str, Any]:
     else:
         job["hata"] = f"PR açıldı ama birleştirilemedi: {merged.strip()[-200:]}"
         _gel_adim(job, "onay", f"PR #{number} açık; birleştirilemedi, GitHub'da bak.")
+        gelistirici_rapor(job, f"PR #{number} açıldı ama birleştirilemedi")
         return job
     job["birlesti"] = True
     return _gel_surumlere(job)
+
+
+def gelistirici_rapor(job: dict[str, Any], takildi: str = "") -> None:
+    """Geliştirici yayın yapınca (ya da yayın takılınca) köprüye kısa bir rapor yazar ve Claude'u uyandırır (kuruluysa).
+    Yalnız işin kendi özeti gider: sürüm, özet, çağrı etkisi, PR bağlantısı, değişen dosya adları. Sohbet ve belge gitmez.
+    Köprü ya da uyandırma kurulu değilse sessizce hiçbir şey yapmaz; yayını asla bozmaz."""
+    try:
+        surum = job.get("surum") or "?"
+        number = str(job.get("pr", "")).rsplit("/", 1)[-1]
+        ozet = re.sub(r"\s+", " ", str(job.get("ozet") or job.get("baslik") or "")).strip()[:300]
+        sebepler = [re.sub(r"\s+", " ", str(x)).strip()[:150] for x in (job.get("sebepler") or [])][:5]
+        degisen = [str(x)[:80] for x in (job.get("degisen") or [])][:15]
+        satirlar = [
+            f"Sürüm: {surum} (önceki: {job.get('onceki_surum') or '?'})",
+            f"Özet: {ozet}",
+            f"Çağrı etkisi: {job.get('cagri') or '?'} · Veri: {job.get('veri') or '?'}",
+            "Denetim: " + ("temiz" if not sebepler else "sorular çıktı, kullanıcı onayladı: " + "; ".join(sebepler)),
+        ]
+        if job.get("pr"):
+            satirlar.append(f"PR: {job['pr']}")
+        if degisen:
+            satirlar.append("Değişen dosyalar: " + ", ".join(degisen))
+        if takildi:
+            baslik = f"Geliştirici yayını takıldı: sürüm {surum}"
+            satirlar.insert(0, f"Yayın tamamlanmadı: {takildi}")
+            satirlar.append("PR birleştiyse kod main'dedir ama kullanıcılara ulaşmamış olabilir; Geliştirme odasındaki panelde yeniden denenir.")
+        else:
+            baslik = f"Geliştirici yayınladı: sürüm {surum}"
+            satirlar.insert(0, f"PR #{number} birleşti, sürüm {surum} sürümler deposuna işlendi; kullanıcılar güncelleyiciyle alır." if number.isdigit() else f"Sürüm {surum} yayınlandı.")
+        kopru_yaz("rapor", baslik, "\n".join(satirlar), yer="", uyandir=True)
+    except Exception:  # rapor yayını hiçbir zaman bozmaz
+        pass
 
 
 def _gel_surumlere(job: dict[str, Any]) -> dict[str, Any]:
@@ -5080,9 +5113,11 @@ def _gel_surumlere(job: dict[str, Any]) -> dict[str, Any]:
     except ValueError as exc:
         job["hata"] = f"PR birleşti ama sürümler deposuna işlenemedi: {exc}"
         _gel_adim(job, "onay", f"PR #{number} birleşti; sürümler deposuna işlenemedi: {exc}")
+        gelistirici_rapor(job, f"PR #{number} birleşti ama sürümler deposuna işlenemedi: {exc}")
         return job
     job.pop("hata", None)
     _gel_adim(job, "yayinlandi", f"Yayınlandı: PR #{number} birleşti, sürüm {job['surum']} kullanıcılara gönderildi.")
+    gelistirici_rapor(job)
     return job
 
 
@@ -7524,9 +7559,10 @@ def kopru_ayar_yaz(body: Any) -> dict[str, str]:
     return {"klasor": value}
 
 
-def kopru_yaz(tur: str, baslik: str, metin: str, *, gorev: str = "", yer: str | None = None) -> str | None:
+def kopru_yaz(tur: str, baslik: str, metin: str, *, gorev: str = "", yer: str | None = None, uyandir: bool = False) -> str | None:
     """Köprü klasörüne bir kayıt yazar. Klasör seçilmemişse ya da yazılamazsa sessizce None (akışı bozmaz).
-    gorev: gelen kutusundaki görev dosyasının adı (Claude yanıtı görevle eşleştirir). yer: proje adı (verilmezse etkin proje)."""
+    gorev: gelen kutusundaki görev dosyasının adı (Claude yanıtı görevle eşleştirir). yer: proje adı (verilmezse etkin proje).
+    uyandir: bu kayıt türü normalde bildirim göndermese de Claude'u uyandır (kuruluysa; Geliştirici yayın raporu)."""
     folder_text = kopru_ayar()["klasor"]
     if not folder_text or tur not in KOPRU_TURLER or not isinstance(metin, str) or not metin.strip():
         return None
@@ -7565,7 +7601,7 @@ def kopru_yaz(tur: str, baslik: str, metin: str, *, gorev: str = "", yer: str | 
                 encoding="utf-8",
             )
         try:
-            kopru_uyandir(tur, name)
+            kopru_uyandir(tur, name, zorla=uyandir)
         except Exception:  # bildirim hiçbir zaman kayıt yazmayı bozmaz
             pass
         return name
@@ -7675,9 +7711,10 @@ def uyandir_gonder(text: str) -> bool:
     return False
 
 
-def kopru_uyandir(tur: str, ad: str = "") -> None:
-    """Kullanıcının yolladığı not ya da onayladığı görevin yanıtı köprüye düşünce Claude'a bildirim gider (kuruluysa)."""
-    if tur not in UYANDIR_TURLER or not kopru_uyandir_ayar()["url"]:
+def kopru_uyandir(tur: str, ad: str = "", zorla: bool = False) -> None:
+    """Kullanıcının yolladığı not ya da onayladığı görevin yanıtı köprüye düşünce Claude'a bildirim gider (kuruluysa).
+    zorla: kayıt türü listede olmasa da gönder (yalnız uygulamanın kendi yazdığı bir rapor için)."""
+    if (tur not in UYANDIR_TURLER and not zorla) or not kopru_uyandir_ayar()["url"]:
         return
     now = time.time()
     with UYANDIR_KILIT:
