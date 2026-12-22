@@ -524,6 +524,33 @@
     }
   }
 
+  // Ayarlar'daki "Araç olarak bağla": MCP kurulum metnini kopyalar; başka bir programın ayarına dokunmaz.
+  const mcp = { claude: $("#mcpClaude"), codex: $("#mcpCodex"), masaustu: $("#mcpMasaustu"), not: $("#mcpNot"), metin: $("#mcpMetin") };
+  const MCP_NOT = {
+    claude: "Claude Code komutu kopyalandı: Terminal'e yapıştırıp Enter'a bas.",
+    codex: "Codex ayarı kopyalandı: ~/.codex/config.toml dosyasının sonuna ekle, sonra Codex'i yeniden aç.",
+    masaustu: "Claude Desktop ayarı kopyalandı: Ayarlar › Geliştirici › Yapılandırmayı düzenle dosyasına ekle (dosyada mcpServers varsa yalnız dialab girişini içine koy), sonra Claude Desktop'ı yeniden aç.",
+  };
+
+  async function mcpKopyala(tur) {
+    mcp.metin.hidden = true;
+    mcp.not.textContent = "";
+    try {
+      const sonuc = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "mcp" }) });
+      const metin = sonuc.mcp[tur];
+      try {
+        await navigator.clipboard.writeText(metin);
+        mcp.not.textContent = MCP_NOT[tur];
+      } catch {
+        mcp.not.textContent = "Kopyalanamadı: aşağıdakini seçip kopyala (⌘C).";
+        mcp.metin.textContent = metin;
+        mcp.metin.hidden = false;
+      }
+    } catch (error) {
+      mcp.not.textContent = error.message;
+    }
+  }
+
   // ---- kenar çubuğu uyarısı: birkaç saniyede bir sayıya bakar (ücretsiz) -------------------------------
   let yoklaSayi = 0;
   async function yokla() {
@@ -564,6 +591,7 @@
   }
   if (genel.claude) genel.claude.addEventListener("click", () => genelBagla("claude"));
   if (genel.codex) genel.codex.addEventListener("click", () => genelBagla("codex"));
+  for (const tur of ["claude", "codex", "masaustu"]) if (mcp[tur]) mcp[tur].addEventListener("click", () => mcpKopyala(tur));
   if (el.gunlukKaydet) el.gunlukKaydet.addEventListener("click", baglarKaydet);
   if (el.uyKaydet) el.uyKaydet.addEventListener("click", uyandirKaydet);
   if (el.uyDene) el.uyDene.addEventListener("click", uyandirDene);

@@ -2412,7 +2412,16 @@ window.DIL_EN = {
 "Moderatör bağlanamaz: uygulamayı yönetir.": "The Moderator cannot be connected: it manages the app.",
 "Geliştirme odası onaysız çalışamaz: uygulamayı ve kodu yönettiği için görevleri hep senin onayını bekler.": "The Development room cannot run tasks without approval: it manages the app and its code, so its tasks always wait for your approval.",
 "Sohbeti paylaşmak mı paylaşmamak mı belli değil.": "It is not clear whether to share the chat or not.",
-"Sohbeti paylaşılacak projeler önce Claude'a bağlı olmalı.": "Projects whose chat is shared must be connected to Claude first."
+"Sohbeti paylaşılacak projeler önce Claude'a bağlı olmalı.": "Projects whose chat is shared must be connected to Claude first.",
+"Araç olarak bağla": "Connect as tools",
+"Claude Code, Codex ya da Claude Desktop köprüyü hazır araçlarla (durum, kayıtlar, sohbet, görev, ayar) kullansın diye kurulum metnini kopyalar. Kopyaladığını Terminal'e ya da programın ayar dosyasına sen yapıştırırsın; Dialab başka bir programın ayarına dokunmaz. Araçlar yine yalnız bağladığın projelerde ve verdiğin izinlerle çalışır. Model çağırmaz.": "Copies the setup text so Claude Code, Codex or Claude Desktop can use the bridge through ready-made tools (status, records, chat, tasks, settings). You paste what it copies into Terminal or the program's settings file yourself; Dialab never touches another program's settings. The tools still work only in the projects you connected and with the permissions you gave. It calls no model.",
+"Claude Code komutu": "Claude Code command",
+"Codex ayarı": "Codex setting",
+"Claude Desktop ayarı": "Claude Desktop setting",
+"Claude Code komutu kopyalandı: Terminal'e yapıştırıp Enter'a bas.": "Claude Code command copied: paste it into Terminal and press Enter.",
+"Codex ayarı kopyalandı: ~/.codex/config.toml dosyasının sonuna ekle, sonra Codex'i yeniden aç.": "Codex setting copied: add it to the end of ~/.codex/config.toml, then reopen Codex.",
+"Claude Desktop ayarı kopyalandı: Ayarlar › Geliştirici › Yapılandırmayı düzenle dosyasına ekle (dosyada mcpServers varsa yalnız dialab girişini içine koy), sonra Claude Desktop'ı yeniden aç.": "Claude Desktop setting copied: add it to the file under Settings › Developer › Edit Config (if the file already has mcpServers, put only the dialab entry inside it), then reopen Claude Desktop.",
+"Kopyalanamadı: aşağıdakini seçip kopyala (⌘C).": "Could not copy: select the text below and copy it (⌘C)."
 },
 "k": {
 "Bugün {0}/{1} istek.": "Today {0}/{1} requests.",
