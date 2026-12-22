@@ -2047,7 +2047,7 @@ window.DIL_EN = {
 "Önceki sürüme dön": "Go back to the previous version",
 "Önceki sürüme dönüldü, yeniden başlıyor…": "Went back to the previous version, restarting…",
 "Önceki sürüme dönülüyor…": "Going back to the previous version…",
-"Önceki çalışmanı getir: prompt'u kopyala, bilgilerin olduğu yapay zekâ sohbetine (ChatGPT, Claude…) yapıştır, gelen yanıtı aşağıya yapıştır. Ekip onun üstüne çalışır, fikrini sürdürür. Model çağırmaz.": "Bring previous work: copy the prompt, paste it into the AI chat where your info is (ChatGPT, Claude…), and paste the reply below. The team builds on it and continues its idea. Doesn't call a model.",
+"Önceki bir çalışman varsa getir: prompt'u kopyala, bilgilerin olduğu yapay zekâ sohbetine (ChatGPT, Claude…) yapıştır, gelen yanıtı aşağıya yapıştır. Ekip onun üstüne çalışır, fikrini sürdürür. Model çağırmaz.": "If you have earlier work, bring it: copy the prompt, paste it into the AI chat where your info is (ChatGPT, Claude…), and paste the reply below. The team builds on it and continues its idea. Doesn't call a model.",
 "Öneri": "Suggestion",
 "Öneri Yazarı": "Suggestion Writer",
 "Öneri masası": "Suggestion desk",

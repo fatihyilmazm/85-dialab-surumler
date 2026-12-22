@@ -4246,7 +4246,6 @@ function renderYolChoices() {
     yolAnswers.nerede = yolAnswers.nerede === id ? "" : id;
     yolChanged();
   });
-  yolUi.bringBox.hidden = !yolAnswers.elde.includes("onceki");
 }
 
 function yolChanged() {
