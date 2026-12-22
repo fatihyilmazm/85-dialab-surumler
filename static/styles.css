@@ -1285,7 +1285,11 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .gorev-tur { padding: 1px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); font-size: 11.5px; }
 .gorev-metin { max-height: 220px; margin: 0; padding: 10px; overflow: auto; border-radius: 8px; background: rgba(0, 0, 0, 0.25); color: var(--text); font: inherit; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .gorev-baglar { display: grid; gap: 6px; min-width: 170px; max-width: 280px; }
+.gorev-baglar:has(.gorev-proje) { min-width: 250px; max-width: 320px; }
 .gorev-baglar .check-line { font-size: 13px; font-weight: 500; }
+.gorev-proje { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.gorev-oto-etiket { color: var(--muted); }
+.gorev-oto-not { color: #e0b265; }
 .gorev-yanit-satir { font-size: 13px; font-weight: 500; }
 
 /* ---- ekip önizlemesi: onaydan önce kim ne yapar, kaç çağrı, uyarılar ---- */

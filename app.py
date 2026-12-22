@@ -7713,7 +7713,9 @@ def kopru_uyandir_birlesik() -> None:
 
 # ---- Gelen kutusu (0.36.0): Claude projesi köprü klasörüne görev bırakır, uygulama kullanıcının onayıyla işler ----
 # Klasör: <köprü klasörü>/gelen/<ad>.md. Uygulama yalnız bu klasöre bakar, dosyayı VERİ sayar (komut değil): kullanıcıya bir
-# kart gösterir, "Gönder" demeden hiçbir yapay zekâ çağrısı yapılmaz. Yalnız kullanıcının "Claude'a bağla" dediği
+# kart gösterir, "Gönder" demeden hiçbir yapay zekâ çağrısı yapılmaz. TEK İSTİSNA (0.37.0, varsayılan kapalı): kullanıcının
+# Ayarlar'da "Onaysız" işaretlediği projelerde görev kartsız gider; görev başına GELEN_OTO_GOREV_MAX, günde en çok
+# kullanıcının günlük sınırı (varsayılan GELEN_OTO_GUNLUK) çağrı; aşacaksa ya da sayı bilinmiyorsa yine kart çıkar. Yalnız kullanıcının "Claude'a bağla" dediği
 # projelere görev verilir; Moderatör (kapı) ve Geliştirme odası hiçbir zaman bağlanamaz. Oda ve proje açmak ücretsizdir:
 # kullanıcı "Claude oda ve proje açabilsin" derse kartsız yapılır (saatte en çok GELEN_ACMA_SAATTE), yoksa kart çıkar.
 # Sohbet geçmişi ve belgeler hiçbir zaman yazılmaz; yalnız kullanıcının onayladığı görevin yanıtı geri yazılır.
@@ -7730,6 +7732,10 @@ GELEN_PROJE_MAX = 60
 GELEN_ODA_MAX = 40
 GELEN_DURUM_ARALIK = 60
 GELEN_BAGLAR_DOSYA = "kopru_baglar.json"
+GELEN_OTO_GOREV_MAX = 30  # kartsız çalışan tek görevin en çok çağrısı; fazlası kart ister
+GELEN_OTO_GUNLUK = 200  # kartsız görevlerin günlük çağrı üst sınırı (varsayılan; kullanıcı Ayarlar'dan değiştirir)
+GELEN_OTO_GUNLUK_MAX = 500
+GELEN_OTO_SAYAC = "kopru_oto_sayac.json"
 GELEN_ISLEMLER = {"gorev": "gorev", "odaac": "oda_ac", "projeac": "proje_ac"}
 GELEN_ANAHTARLAR = {"islem", "proje", "oda", "ust", "kime", "yanit"}
 GELEN_KILIT = threading.RLock()
@@ -7762,8 +7768,11 @@ Dosya adı: küçük harf, rakam, tire ya da nokta; .md ile biter (örnek: renk-
 - proje_ac için Proje: satırı yeni projenin adıdır, metin gerekmez. Açılan proje sana kendiliğinden bağlanır.
   Kullanıcı "Claude oda ve proje açabilsin" demişse kartsız açılır, demediyse onay kartı çıkar.
 
+Görev normalde kullanıcının kartta onayını bekler. Kullanıcı projeyi Ayarlar'da "Onaysız" işaretlediyse
+görev hemen çalışır (görev başına en çok 30 çağrı, günlük sınır içinde; aşacaksa kart çıkar). Başladığını
+-islem.md, bitince yanıtı ve harcanan çağrıyı -yanit.md söyler.
 İşlenen dosya islendi/ klasörüne, reddedilen reddedildi/ klasörüne taşınır.
-Sohbet geçmişi ve belgeler bu klasörlere yazılmaz; yalnız onaylanan görevin yanıtı geri döner.
+Sohbet geçmişi ve belgeler bu klasörlere yazılmaz; yalnız çalışan görevin yanıtı geri döner.
 """
 
 
@@ -7828,14 +7837,20 @@ def gelen_ayikla(text: str) -> dict[str, Any]:
 
 
 def kopru_baglar() -> dict[str, Any]:
-    """Kullanıcının Claude'a bağladığı projeler ve "oda/proje açabilsin" izni (DATA_DIR/kopru_baglar.json)."""
+    """Kullanıcının Claude'a bağladığı projeler, "oda/proje açabilsin" izni, kartsız (onaysız) projeler ve günlük çağrı üst sınırı
+    (DATA_DIR/kopru_baglar.json)."""
     try:
         raw = json.loads((DATA_DIR / GELEN_BAGLAR_DOSYA).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = {}
     raw = raw if isinstance(raw, dict) else {}
     ids = raw.get("baglar")
-    return {"baglar": [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else [], "yonet": raw.get("yonet") is True}
+    ids = [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
+    auto = raw.get("oto")
+    auto = [i for i in auto if isinstance(i, str) and i in ids] if isinstance(auto, list) else []
+    daily = raw.get("gunluk")
+    daily = daily if isinstance(daily, int) and not isinstance(daily, bool) and 0 <= daily <= GELEN_OTO_GUNLUK_MAX else GELEN_OTO_GUNLUK
+    return {"baglar": ids, "yonet": raw.get("yonet") is True, "oto": auto, "gunluk": daily}
 
 
 def gelen_baglanabilir(topic: dict[str, Any]) -> bool:
@@ -7849,14 +7864,41 @@ def kopru_baglar_yaz(body: Any) -> dict[str, Any]:
     ids = body.get("konular")
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
         raise ValueError("Proje listesi geçersiz.")
+    auto = body.get("oto", [])
+    if not isinstance(auto, list) or not all(isinstance(i, str) for i in auto) or not set(auto) <= set(ids):
+        raise ValueError("Onaysız çalışacak projeler önce Claude'a bağlı olmalı.")
+    daily = body.get("gunluk", kopru_baglar()["gunluk"])
+    if not isinstance(daily, int) or isinstance(daily, bool) or not 0 <= daily <= GELEN_OTO_GUNLUK_MAX:
+        raise ValueError(f"Günlük çağrı sınırı 0 ile {GELEN_OTO_GUNLUK_MAX} arasında bir sayı olmalı.")
     topics = {t["id"]: t for t in konular.list_all(KONULAR_DIR)}
     for topic_id in ids:
         if topic_id not in topics or not gelen_baglanabilir(topics[topic_id]):
             raise ValueError("Bu proje Claude'a bağlanamaz.")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(DATA_DIR / GELEN_BAGLAR_DOSYA, {"baglar": list(dict.fromkeys(ids)), "yonet": body["yonet"]})
+    atomic_write_json(
+        DATA_DIR / GELEN_BAGLAR_DOSYA,
+        {"baglar": list(dict.fromkeys(ids)), "yonet": body["yonet"], "oto": list(dict.fromkeys(auto)), "gunluk": daily},
+    )
     kopru_durum_yaz(zorla=True)
     return kopru_baglar()
+
+
+def gelen_oto_sayac() -> dict[str, Any]:
+    """Bugün kartsız gönderilen görevler: {gun, cagri (en çok), say}. Gün değişince sıfırlanır."""
+    today = time.strftime("%Y-%m-%d")
+    try:
+        raw = json.loads((DATA_DIR / GELEN_OTO_SAYAC).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    if isinstance(raw, dict) and raw.get("gun") == today and isinstance(raw.get("cagri"), int) and isinstance(raw.get("say"), int):
+        return {"gun": today, "cagri": raw["cagri"], "say": raw["say"]}
+    return {"gun": today, "cagri": 0, "say": 0}
+
+
+def gelen_oto_ekle(calls: int) -> None:
+    count = gelen_oto_sayac()
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / GELEN_OTO_SAYAC, {"gun": count["gun"], "cagri": count["cagri"] + calls, "say": count["say"] + 1})
 
 
 def gelen_tasi(path: Path, hedef: str, neden: str = "", gorev: str = "") -> None:
@@ -7925,6 +7967,7 @@ def gelen_yukle(path: Path, baglar: dict[str, Any], topics: list[dict[str, Any]]
     if item["islem"] == "gorev":
         room = find(item["oda"]) if item["oda"] else (topic.get("ana_oda") or topic["rooms"][0]["id"])
         item.update(oda=room, oda_ad=rooms[room], ust="", ust_ad="")
+        item["oto"] = topic["id"] in baglar["oto"] and baglar["gunluk"] > 0
         return item
     try:
         new_name = konular.clean_name(item["oda"] or item["baslik"])
@@ -7978,6 +8021,38 @@ def gelen_uygula_ac(item: dict[str, Any]) -> str:
     return result
 
 
+def gelen_oto_dene(item: dict[str, Any], path: Path, state: dict[str, Any]) -> bool:
+    """Kartsız projede görevi göndermeyi dener: görev başına ve günlük çağrı sınırı içindeyse ve uygulama boşsa gönderir.
+    Olmazsa görev kartla bekler (item["oto_not"] nedenini söyler). True: gönderildi."""
+    estimate = gelen_tahmin(item)
+    most = estimate.get("en_cok")
+    if not isinstance(most, int):
+        item["oto_not"] = "Çağrı sayısı hesaplanamadı; kart onayını bekliyor."
+        return False
+    if most > GELEN_OTO_GOREV_MAX:
+        item["oto_not"] = f"En çok {most} çağrı harcayacağı için (onaysız sınır {GELEN_OTO_GOREV_MAX}) kart onayını bekliyor."
+        return False
+    spent = gelen_oto_sayac()["cagri"]
+    if spent + most > state["gunluk"]:
+        item["oto_not"] = f"Günlük onaysız çağrı sınırı ({state['gunluk']}) dolacağı için kart onayını bekliyor."
+        return False
+    try:
+        gelen_gonder(item, item["yanit"])
+    except ValueError:
+        item["oto_not"] = "Uygulama meşgul; boşalınca kendiliğinden gönderilecek."
+        return False
+    gelen_oto_ekle(most)
+    gelen_tasi(path, "islendi")
+    kopru_yaz(
+        "islem",
+        f"Görev başladı (onaysız): {item['baslik']}",
+        f"Oda: {item['oda_ad']}. En çok {most} çağrı harcar. Yanıt bitince -yanit.md olarak gelir.",
+        gorev=item["id"],
+        yer=item["proje_ad"],
+    )
+    return True
+
+
 def gelen_tara(tekrar_atla: bool = False) -> list[dict[str, Any]]:
     """Gelen klasörüne bir kez bakar: geçersizi kenara alır, açma işlerini (izin varsa) yapar, bekleyenleri döndürür.
     tekrar_atla (döngü için): dosyalar ve bağlar son bakıştan beri değişmediyse (en çok 30 sn) bir şey yapmaz."""
@@ -7998,7 +8073,7 @@ def gelen_tara(tekrar_atla: bool = False) -> list[dict[str, Any]]:
         except OSError:
             GELEN_BEKLEYEN[:] = []
             return []
-        if tekrar_atla and imza == GELEN_IMZA["imza"] and time.time() - GELEN_IMZA["t"] < 30:
+        if tekrar_atla and imza == GELEN_IMZA["imza"] and time.time() - GELEN_IMZA["t"] < 30 and not any(i.get("oto") for i in GELEN_BEKLEYEN):
             return list(GELEN_BEKLEYEN)
         GELEN_IMZA.update(imza=imza, t=time.time())
         waiting: list[dict[str, Any]] = []
@@ -8019,6 +8094,8 @@ def gelen_tara(tekrar_atla: bool = False) -> list[dict[str, Any]]:
                         gelen_tasi(path, "reddedildi", str(exc))
                     topics = konular.list_all(KONULAR_DIR)
                     baglar = kopru_baglar()
+                    continue
+                if item["islem"] == "gorev" and item.get("oto") and gelen_oto_dene(item, path, baglar):
                     continue
                 waiting.append(item)
         GELEN_BEKLEYEN[:] = waiting[:GELEN_BEKLEYEN_MAX]
@@ -8130,12 +8207,20 @@ def gelen_liste() -> dict[str, Any]:
         rows = []
         for item in items:
             row = {k: item[k] for k in ("id", "baslik", "islem", "proje_ad", "oda_ad", "ust_ad", "kime", "yanit", "metin", "ozet")}
+            row["oto"] = bool(item.get("oto"))
+            row["oto_not"] = item.get("oto_not", "")
             if item["islem"] == "gorev":
                 row["tahmin"] = gelen_tahmin(item)
                 row["kime_var"] = row["tahmin"]["kime_var"]
             rows.append(row)
         projects = [
-            {"id": t["id"], "ad": t["name"], "bagli": t["id"] in state["baglar"], "odalar": [r["name"] for r in t["rooms"]]}
+            {
+                "id": t["id"],
+                "ad": t["name"],
+                "bagli": t["id"] in state["baglar"],
+                "oto": t["id"] in state["oto"],
+                "odalar": [r["name"] for r in t["rooms"]],
+            }
             for t in konular.list_all(KONULAR_DIR)
             if gelen_baglanabilir(t)
         ]
@@ -8145,6 +8230,7 @@ def gelen_liste() -> dict[str, Any]:
             "yonet": state["yonet"],
             "klasor": kopru_ayar()["klasor"],
             "uyandir": kopru_uyandir_durum(),
+            "oto": {"projeler": state["oto"], "gunluk": state["gunluk"], "bugun": gelen_oto_sayac()},
         }
 
 
@@ -8202,7 +8288,7 @@ def gelen_gonder(item: dict[str, Any], yanit: bool) -> None:
 
 
 def gelen_islem(body: Any) -> dict[str, Any]:
-    """POST /api/gelen: liste | baglar {konular, yonet} | uyandir {url, jeton} | uyandir_dene | onayla {id, ozet, yanit} | reddet {id}."""
+    """POST /api/gelen: liste | baglar {konular, yonet, oto, gunluk} | uyandir {url, jeton} | uyandir_dene | onayla {id, ozet, yanit} | reddet {id}."""
     if not isinstance(body, dict):
         raise ValueError("Geçersiz istek.")
     action = body.get("islem")

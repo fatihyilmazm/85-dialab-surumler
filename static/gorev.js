@@ -1,4 +1,4 @@
-// 85 Dialab: Claude köprüsü gelen kutusu arayüzü (0.36.0).
+// 85 Dialab: Claude köprüsü gelen kutusu arayüzü (0.36.0, onaysız çalışma 0.37.0).
 // app.js'ten sonra yüklenir; onun api(), refreshStatus(), refreshChat(), loadAll() işlevlerini kullanır.
 // Claude'dan gelen metin yalnız textContent ile yazılır, hiçbir zaman HTML olarak. Yapay zekâ çağrısı yalnız
 // kullanıcı kartta "Gönder" dediğinde başlar; kart göndermeden önce en çok kaç çağrı harcayacağını yazar.
@@ -19,6 +19,9 @@
     sablon: $("#gorevKart"),
     baglar: $("#gorevBaglar"),
     yonet: $("#gorevYonet"),
+    gunluk: $("#gorevGunluk"),
+    gunlukKaydet: $("#gorevGunlukKaydet"),
+    otoDurum: $("#gorevOtoDurum"),
     uyUrl: $("#gorevUyandirUrl"),
     uyJeton: $("#gorevUyandirJeton"),
     uyKaydet: $("#gorevUyandirKaydet"),
@@ -91,6 +94,8 @@
     q(".gorev-metin").textContent = item.metin || "";
     q(".gorev-metin").hidden = !item.metin;
     q(".gorev-maliyet").textContent = maliyetYazisi(item);
+    q(".gorev-oto-not").textContent = item.oto_not || "";
+    q(".gorev-oto-not").hidden = !item.oto_not;
     const yanit = q(".gorev-yanit");
     yanit.checked = Boolean(item.yanit);
     q(".gorev-yanit-satir").hidden = item.islem !== "gorev";
@@ -174,6 +179,7 @@
     el.yonet.checked = Boolean(veri.yonet);
     el.yonet.disabled = !veri.klasor;
     el.baglar.replaceChildren();
+    otoCiz();
     if (!veri.klasor) {
       const not = document.createElement("small");
       not.textContent = "Önce rapor köprüsü klasörünü seç.";
@@ -181,16 +187,49 @@
       return;
     }
     for (const proje of veri.projeler) {
+      const satir = document.createElement("div");
+      satir.className = "gorev-proje";
       const etiket = document.createElement("label");
       etiket.className = "check-line";
       const kutu = document.createElement("input");
       kutu.type = "checkbox";
+      kutu.className = "gorev-bagli";
       kutu.checked = Boolean(proje.bagli);
       kutu.dataset.id = proje.id;
       kutu.setAttribute("aria-label", proje.ad);
-      kutu.addEventListener("change", baglarKaydet);
       etiket.append(kutu, document.createTextNode(` ${proje.ad}`));
-      el.baglar.append(etiket);
+      const otoEtiket = document.createElement("label");
+      otoEtiket.className = "check-line gorev-oto-etiket";
+      const otoKutu = document.createElement("input");
+      otoKutu.type = "checkbox";
+      otoKutu.className = "gorev-oto";
+      otoKutu.checked = Boolean(proje.bagli && proje.oto);
+      otoKutu.disabled = !proje.bagli;
+      otoKutu.dataset.id = proje.id;
+      const otoYazi = document.createElement("span");
+      otoYazi.textContent = "Onaysız";
+      otoEtiket.append(otoKutu, otoYazi);
+      kutu.addEventListener("change", () => {
+        otoKutu.disabled = !kutu.checked;
+        if (!kutu.checked) otoKutu.checked = false;
+        baglarKaydet();
+      });
+      otoKutu.addEventListener("change", baglarKaydet);
+      satir.append(etiket, otoEtiket);
+      el.baglar.append(satir);
+    }
+  }
+
+  // Günlük sınır ve bugünkü harcama (Ayarlar): onaysız çalışan görevler hep burada sayılır.
+  function otoCiz() {
+    if (!el.gunluk) return;
+    const oto = veri.oto || { projeler: [], gunluk: 200, bugun: { cagri: 0, say: 0 } };
+    if (document.activeElement !== el.gunluk) el.gunluk.value = String(oto.gunluk);
+    const bugun = oto.bugun || { cagri: 0, say: 0 };
+    if (!oto.projeler.length || oto.gunluk === 0) {
+      el.otoDurum.textContent = "Onaysız çalışma kapalı.";
+    } else {
+      el.otoDurum.textContent = `Bugün onaysız: ${bugun.say} görev, ${bugun.cagri} çağrı (günlük sınır ${oto.gunluk}).`;
     }
   }
 
@@ -226,9 +265,19 @@
   }
 
   async function baglarKaydet() {
-    const konular = [...el.baglar.querySelectorAll("input[type=checkbox]")].filter((k) => k.checked).map((k) => k.dataset.id);
+    const konular = [...el.baglar.querySelectorAll("input.gorev-bagli")].filter((k) => k.checked).map((k) => k.dataset.id);
+    const oto = [...el.baglar.querySelectorAll("input.gorev-oto")].filter((k) => k.checked && konular.includes(k.dataset.id)).map((k) => k.dataset.id);
+    const govde = { islem: "baglar", konular, oto, yonet: el.yonet.checked };
+    if (el.gunluk && el.gunluk.value !== "") {
+      const gunluk = Number(el.gunluk.value);
+      if (!Number.isInteger(gunluk) || gunluk < 0 || gunluk > 500) {
+        ayarSay("Günlük sınır 0 ile 500 arasında bir sayı olsun.", true);
+        return;
+      }
+      govde.gunluk = gunluk;
+    }
     try {
-      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "baglar", konular, yonet: el.yonet.checked }) });
+      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify(govde) });
       listeCiz();
       baglarCiz();
       ayarSay("Kaydedildi.");
@@ -258,6 +307,7 @@
   el.kapat.addEventListener("click", paneliKapat);
   el.arka.addEventListener("click", paneliKapat);
   if (el.yonet) el.yonet.addEventListener("change", baglarKaydet);
+  if (el.gunlukKaydet) el.gunlukKaydet.addEventListener("click", baglarKaydet);
   if (el.uyKaydet) el.uyKaydet.addEventListener("click", uyandirKaydet);
   if (el.uyDene) el.uyDene.addEventListener("click", uyandirDene);
   document.addEventListener("keydown", (event) => {
