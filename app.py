@@ -32,6 +32,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import deque
+from fractions import Fraction
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -8721,11 +8722,14 @@ def arac_sonuc_satirlari(plan: dict[str, Any], sonuc: dict[str, Any]) -> list[st
     katalog = konular.ARAC_KATALOG[plan["arac"]]
     ok = sonuc.get("tamam") is True
     lines = [f"Araç sonucu: {plan['ad']} ({katalog['ad']}) · " + ("tamam" if ok else ("durduruldu" if sonuc.get("durduruldu") else "tamamlanamadı"))]
-    verilen = {s.get("adim"): s for s in sonuc.get("adimlar") or []}
-    for sira, adim in enumerate(plan["adimlar"], 1):
-        etiket = katalog["islemler"][adim["islem"]]["etiket"]
-        got = verilen.get(sira)
-        lines.append(f"{sira}. {etiket}: " + (_arac_blender_adim_metni(got) if got else "çalışmadı"))
+    if sonuc.get("satirlar"):  # adım başına satır yerine kısa özet (kurgu listesinde yüzlerce klip olabilir)
+        lines.extend(_arac_temiz(x) for x in sonuc["satirlar"])
+    else:
+        verilen = {s.get("adim"): s for s in sonuc.get("adimlar") or []}
+        for sira, adim in enumerate(plan["adimlar"], 1):
+            etiket = katalog["islemler"][adim["islem"]]["etiket"]
+            got = verilen.get(sira)
+            lines.append(f"{sira}. {etiket}: " + (_arac_blender_adim_metni(got) if got else "çalışmadı"))
     if sonuc.get("hata") and not any("yapılamadı" in l for l in lines):
         lines.append("Hata: " + _arac_temiz(sonuc["hata"]))
     if sonuc.get("cikti"):
@@ -9218,8 +9222,204 @@ def arac_api_calistir(plan: dict[str, Any], a: dict[str, Any], job: dict[str, An
     return sonuc
 
 
+# ---- Kurgu listesi (0.45.0): Premiere, DaVinci Resolve gibi programlara XML ----
+# Program açılmaz ve internete çıkılmaz: videoların başlık kutularından (süre, kare hızı, boyut, ses) okunur ve çıktı klasörüne
+# YENİ bir XML yazılır. Videolara hiç yazılmaz, videolar kopyalanmaz. Modelin yazdığı metin yalnız XML'e değer olarak girer.
+ARAC_VIDEO_BASLIK_MAX = 64 * 1024 * 1024  # moov kutusu en çok bu kadar olabilir
+ARAC_KURGU_LISTE = 40  # durum metni için en çok bu kadar videonun başlığı okunur
+ARAC_FPS_ADAYLAR = tuple(
+    Fraction(a, b) for a, b in ((24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (48000, 1001), (48, 1), (50, 1), (60000, 1001), (60, 1), (120000, 1001), (120, 1))
+)
+
+
+def _mp4_kutular(veri: bytes, bas: int, son: int):
+    """veri[bas:son] arasındaki kutular: (tip, içerik başı, içerik sonu). Bozuksa ValueError."""
+    konum = bas
+    while konum + 8 <= son:
+        boyut, tip = struct.unpack_from(">I4s", veri, konum)
+        ust = 8
+        if boyut == 1:
+            if konum + 16 > son:
+                raise ValueError("bozuk kutu")
+            boyut, ust = struct.unpack_from(">Q", veri, konum + 8)[0], 16
+        elif boyut == 0:
+            boyut = son - konum
+        if boyut < ust or konum + boyut > son:
+            raise ValueError("bozuk kutu")
+        yield tip, konum + ust, konum + boyut
+        konum += boyut
+
+
+def _mp4_ilk(veri: bytes, bas: int, son: int, tip: bytes) -> tuple[int, int] | None:
+    return next(((b, s) for t, b, s in _mp4_kutular(veri, bas, son) if t == tip), None)
+
+
+def _mp4_olcek_sure(veri: bytes, kutu: tuple[int, int]) -> tuple[int, int]:
+    """mvhd ve mdhd'nin ortak başı: (zaman ölçeği, süre)."""
+    if veri[kutu[0]] == 1:
+        return struct.unpack_from(">IQ", veri, kutu[0] + 20)
+    return struct.unpack_from(">II", veri, kutu[0] + 12)
+
+
+def _fps_yakala(fps: Fraction) -> Fraction:
+    en = min(ARAC_FPS_ADAYLAR, key=lambda aday: abs(aday - fps))
+    return en if abs(en - fps) / en < Fraction(2, 1000) else fps.limit_denominator(1001)
+
+
+def _mp4_bilgi(moov: bytes) -> dict[str, Any]:
+    film = _mp4_ilk(moov, 0, len(moov), b"mvhd")
+    izler: dict[bytes, tuple[int, int]] = {}
+    for tip, bas, son in _mp4_kutular(moov, 0, len(moov)):
+        if tip != b"trak":
+            continue
+        mdia = _mp4_ilk(moov, bas, son, b"mdia")
+        hdlr = _mp4_ilk(moov, *mdia, b"hdlr") if mdia else None
+        if hdlr:
+            izler.setdefault(moov[hdlr[0] + 8 : hdlr[0] + 12], (bas, son))
+    if b"vide" not in izler:
+        raise ValueError("görüntü izi yok")
+    bas, son = izler[b"vide"]
+    mdia = _mp4_ilk(moov, bas, son, b"mdia")
+    olcek, sure_ts = _mp4_olcek_sure(moov, _mp4_ilk(moov, *mdia, b"mdhd"))
+    minf = _mp4_ilk(moov, *mdia, b"minf")
+    stbl = _mp4_ilk(moov, *minf, b"stbl")
+    stts = _mp4_ilk(moov, *stbl, b"stts")
+    sayi, delta_toplam = 0, 0
+    adet = min(struct.unpack_from(">I", moov, stts[0] + 4)[0], (stts[1] - stts[0] - 8) // 8)
+    for i in range(adet):
+        n, delta = struct.unpack_from(">II", moov, stts[0] + 8 + 8 * i)
+        sayi, delta_toplam = sayi + n, delta_toplam + n * delta
+    if olcek <= 0 or sayi <= 0 or delta_toplam <= 0:
+        raise ValueError("kare hızı okunamadı")
+    fps = _fps_yakala(Fraction(sayi * olcek, delta_toplam))
+    sure = (sure_ts if sure_ts > 0 else delta_toplam) / olcek
+    tkhd = _mp4_ilk(moov, bas, son, b"tkhd")
+    genislik, yukseklik = (v >> 16 for v in struct.unpack_from(">II", moov, tkhd[1] - 8))
+    if not (0 < sure < 86400 and 1 <= float(fps) <= 1000 and genislik > 0 and yukseklik > 0):
+        raise ValueError("süre, kare hızı ya da boyut anlamsız")
+    kanal, ornek = 2, 48000
+    if b"soun" in izler:
+        try:
+            ses_mdia = _mp4_ilk(moov, *izler[b"soun"], b"mdia")
+            stsd = _mp4_ilk(moov, *_mp4_ilk(moov, *_mp4_ilk(moov, *ses_mdia, b"minf"), b"stbl"), b"stsd")
+            giris = stsd[0] + 8
+            if giris + 36 <= stsd[1]:
+                k, o = struct.unpack_from(">H", moov, giris + 24)[0], struct.unpack_from(">I", moov, giris + 32)[0] >> 16
+                kanal, ornek = (k if 1 <= k <= 8 else 2), (o if 8000 <= o <= 192000 else 48000)
+        except (TypeError, ValueError, struct.error):
+            pass  # örnek girişi okunamazsa varsayılan: stereo, 48 kHz
+    return {"sure": sure, "fps": fps, "genislik": genislik, "yukseklik": yukseklik, "ses": b"soun" in izler, "kanal": kanal, "ornek": ornek}
+
+
+def arac_video_bilgi(yol: Path) -> dict[str, Any]:
+    """mp4/mov başlığından süre, kare hızı, boyut ve ses bilgisi. Videoyu çözmez, yalnız moov kutusunu okur. ValueError: okunamadı."""
+    with open(yol, "rb") as dosya:
+        toplam = os.fstat(dosya.fileno()).st_size
+        konum, moov = 0, None
+        while konum + 8 <= toplam:
+            dosya.seek(konum)
+            baslik = dosya.read(16)
+            boyut, tip = struct.unpack(">I4s", baslik[:8])
+            ust = 8
+            if boyut == 1:
+                if len(baslik) < 16:
+                    raise ValueError("başlık kutusu bozuk.")
+                boyut, ust = struct.unpack(">Q", baslik[8:16])[0], 16
+            elif boyut == 0:
+                boyut = toplam - konum
+            if boyut < ust or konum + boyut > toplam:
+                raise ValueError("başlık kutusu bozuk ya da dosya yarım.")
+            if tip == b"moov":
+                if boyut - ust > ARAC_VIDEO_BASLIK_MAX:
+                    raise ValueError("başlık kutusu çok büyük.")
+                dosya.seek(konum + ust)
+                moov = dosya.read(boyut - ust)
+                break
+            konum += boyut
+    if moov is None:
+        raise ValueError("mp4 ya da mov başlığı (moov) bulunamadı.")
+    try:
+        return _mp4_bilgi(moov)
+    except (TypeError, struct.error) as exc:  # eksik kutu ya da kısa içerik
+        raise ValueError("başlık okunamadı.") from exc
+
+
+def arac_kurgu_durum(a: dict[str, Any]) -> dict[str, Any]:
+    """Ücretsiz ve internetsiz: klasördeki videoların ad, süre, kare hızı ve boyutu. Tam yol hiçbir yerde yok."""
+    klasor = a.get("klasor") or ""
+    if not klasor or not Path(klasor).is_dir():
+        return {"hazir": False, "hata": "Çalışma klasörü seçilmemiş ya da yok. Videolar orada durur; Ayarlar, Araçlar bölümünden seç."}
+    kok = Path(klasor)
+    adlar = arac_tara(kok, konular.ARAC_VIDEO_UZANTI)
+    liste: list[str] = []
+    okunamayan: list[str] = []
+    for ad in adlar[:ARAC_KURGU_LISTE]:
+        try:
+            liste.append(f"{ad} ({konular.kurgu_bilgi_metni(arac_video_bilgi(kok / ad))})")
+        except (OSError, ValueError):
+            okunamayan.append(ad)
+    return {"hazir": True, "surum": "", "dosyalar": liste, "okunamayan": okunamayan[:10], "fazla": max(len(adlar) - ARAC_KURGU_LISTE, 0)}
+
+
+def arac_kurgu_hazirla(plan: dict[str, Any], klasor: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Plandaki videoları okur ve XML'i üretir; hiçbir şey yazmaz. ValueError: açık sebep (dosya yok, dışarıda, okunamadı, süreyi aşıyor)."""
+    bilgiler: dict[str, Any] = {}
+    yollar: dict[str, str] = {}
+    for adim in plan["adimlar"]:
+        if adim["islem"] != "klip" or adim["dosya"] in bilgiler:
+            continue
+        yol = arac_icinde(klasor, adim["dosya"])
+        try:
+            bilgiler[adim["dosya"]] = arac_video_bilgi(yol)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"{adim['dosya']} okunamadı: {exc}") from exc
+        yollar[adim["dosya"]] = str(yol)
+    return konular.kurgu_xml(plan, bilgiler, yollar), konular.kurgu_yerlestir(plan, bilgiler), bilgiler
+
+
+def arac_kurgu_ozet(plan: dict[str, Any], yer: dict[str, Any]) -> str:
+    isaret = f", {len(yer['isaretler'])} işaret" if yer["isaretler"] else ""
+    return (
+        f"Sıra: {plan['adimlar'][0]['ad']}, {konular.kurgu_fps_metni(yer['fps'])} fps, {yer['genislik']}x{yer['yukseklik']}, "
+        f"{len(yer['klipler'])} klip, toplam {yer['toplam'] / float(yer['fps']):.1f} sn{isaret}."
+    )
+
+
+def arac_kurgu_calistir(plan: dict[str, Any], a: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
+    klasor = a["klasor"]
+    try:
+        xml, yer, bilgiler = arac_kurgu_hazirla(plan, klasor)
+    except ValueError as exc:
+        return {"tamam": False, "hata": str(exc)}
+    taban = Path(klasor).resolve() / ARAC_CIKTI_KLASOR
+    stamp = f"{_arac_slug(plan['ad'])}_{time.strftime('%Y%m%d-%H%M%S')}"
+    cikti, sayac = taban / stamp, 1
+    while cikti.exists():
+        sayac += 1
+        cikti = taban / f"{stamp}-{sayac}"
+    try:
+        cikti.mkdir(parents=True)
+        (cikti / f"{_arac_slug(plan['adimlar'][0]['ad'])}.xml").write_text(xml, encoding="utf-8")
+    except OSError as exc:
+        return {"tamam": False, "hata": f"Kurgu dosyası yazılamadı: {exc}"}
+    farkli = sorted({k["dosya"] for k in yer["klipler"] if bilgiler[k["dosya"]]["fps"] != yer["fps"]})
+    uyarilar = []
+    if farkli:
+        ornekler = ", ".join(f"{d} ({konular.kurgu_fps_metni(bilgiler[d]['fps'])} fps)" for d in farkli[:3])
+        uyarilar.append(
+            f"Kare hızı sıradan ({konular.kurgu_fps_metni(yer['fps'])} fps) farklı: {ornekler}" + (f" ve {len(farkli) - 3} tane daha" if len(farkli) > 3 else "")
+            + ". Premiere kareleri uydurur, süre aynı kalır."
+        )
+    return {
+        "tamam": True, "adimlar": [], "cikti": f"{ARAC_CIKTI_KLASOR}/{cikti.name}", "dosyalar": [f"{p.name} ({max(p.stat().st_size // 1024, 1)} KB)" for p in sorted(cikti.iterdir())],
+        "uyarilar": uyarilar,
+        "satirlar": [arac_kurgu_ozet(plan, yer), "Premiere'de: File > Import (Cmd+I) ile aşağıdaki .xml dosyasını seç; sıra Project paneline gelir. Resolve'da: File > Import > Timeline."],
+    }
+
+
 ARAC_CALISTIRICI: dict[str, dict[str, Any]] = {
     "blender": {"kurulu": arac_blender_yol, "durum": arac_blender_durum, "calistir": arac_blender_calistir},
+    "kurgu": {"kurulu": lambda: "dahili", "durum": arac_kurgu_durum, "calistir": arac_kurgu_calistir},  # program ve internet gerekmez
     "higgsfield": {"kurulu": functools.partial(arac_api_kurulu, "higgsfield"), "durum": functools.partial(arac_api_durum, "higgsfield"), "calistir": arac_api_calistir},
     "magnific": {"kurulu": functools.partial(arac_api_kurulu, "magnific"), "durum": functools.partial(arac_api_durum, "magnific"), "calistir": arac_api_calistir},
 }
@@ -9284,8 +9484,8 @@ def arac_is_baslat(plan: dict[str, Any], a: dict[str, Any]) -> dict[str, Any]:
     return {"is": is_id, "toplam": len(plan["adimlar"])}
 
 
-def arac_plan_denetle(plan: dict[str, Any], a: dict[str, Any]) -> None:
-    """Çalıştırmadan önce dosyaların klasörde olduğunu doğrular (ValueError)."""
+def arac_plan_denetle(plan: dict[str, Any], a: dict[str, Any]) -> list[str]:
+    """Çalıştırmadan önce dosyaların klasörde olduğunu doğrular (ValueError). Önizlemeye eklenecek satırları verir."""
     if not a["klasor"]:
         raise ValueError("Araç klasörü seçilmemiş. Ayarlar, Araçlar bölümünden seç.")
     if plan["dosya"]:
@@ -9295,8 +9495,13 @@ def arac_plan_denetle(plan: dict[str, Any], a: dict[str, Any]) -> None:
         for alan, tur in islemler[adim["islem"]]["alanlar"].items():
             if tur[0] == "yol" and alan in adim:
                 arac_icinde(a["klasor"], adim[alan])
-    if konular.ARAC_KATALOG[plan["arac"]]["uc"] == "api":
+    uc = konular.ARAC_KATALOG[plan["arac"]]["uc"]
+    if uc == "api":
         arac_api_tavan_kontrol(plan, a)
+    if uc == "dosya":  # videolar okunur, süreyi aşan klip ve sıra dışı işaret şimdi (onaydan önce) reddedilir
+        _, yer, _ = arac_kurgu_hazirla(plan, a["klasor"])
+        return [arac_kurgu_ozet(plan, yer)]
+    return []
 
 
 def arac_islem(body: Any) -> dict[str, Any]:
@@ -9329,13 +9534,14 @@ def arac_islem(body: Any) -> dict[str, Any]:
     ad = konular.ARAC_KATALOG[plan["arac"]]["ad"]
     if not a["acik"]:
         raise ValueError(f"{ad} köprüsü kapalı. Ayarlar, Araçlar bölümünden aç.")
-    arac_plan_denetle(plan, a)
+    ekstra = arac_plan_denetle(plan, a)
     durum = arac_durum(plan["arac"], zorla=action == "uygula")
     if action == "onizle":
         ozet = konular.arac_plan_ozet(plan)
         api = konular.ARAC_KATALOG[plan["arac"]]["uc"] == "api"
         if api:
             ozet[3:3] = arac_api_onizleme(plan, a)  # başlık + internete çıkma + çıktı satırlarından sonra: istek sayısı, ücret, tavan
+        ozet[2:2] = ekstra  # kurgu listesi: sıranın toplam süresi (başlık ve "yalnız XML yazılır" satırından sonra)
         return {
             "arac": plan["arac"], "ad": plan["ad"], "ozet": ozet, "adim": len(plan["adimlar"]),
             "uyari": "" if durum.get("hazir") else str(durum.get("hata") or f"{ad} hazır değil."),

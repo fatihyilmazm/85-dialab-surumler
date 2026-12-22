@@ -222,6 +222,8 @@
         blok.kullanim.textContent = `Bugün ${a.bugun || 0}/${a.tavan} istek.`;
         if (document.activeElement !== blok.tavan) blok.tavan.value = String(a.tavan ?? "");
         if (document.activeElement !== blok.ucret) blok.ucret.value = String(a.ucret ?? 0);
+      } else if (blok.arac.uc === "dosya") {
+        blok.durum.textContent = "Program gerekmez; Dialab dosyayı kendisi yazar.";
       } else {
         blok.durum.textContent = guncel.kurulu ? "Program bulundu." : "Program bu bilgisayarda bulunamadı.";
       }
@@ -267,6 +269,8 @@
       const durum = data.durum || {};
       if (durum.hazir && arac.api) {
         not.textContent = `Hazır: bugün ${durum.bugun || 0}/${durum.tavan} istek.`;
+      } else if (durum.hazir && arac.uc === "dosya") {
+        not.textContent = `Hazır: ${(durum.dosyalar || []).length} video okundu.`;
       } else if (durum.hazir) {
         not.textContent = `Hazır: sürüm ${durum.surum || "?"}, ${(durum.dosyalar || []).length} dosya, ${(durum.modeller || []).length} model.`;
       } else {

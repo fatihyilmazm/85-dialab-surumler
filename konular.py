@@ -26,7 +26,10 @@ import shutil
 import time
 import unicodedata
 import uuid
+import xml.etree.ElementTree as ET
+from fractions import Fraction
 from pathlib import Path
+from urllib.parse import quote
 from typing import Any
 
 import belge
@@ -7453,6 +7456,32 @@ ARAC_BLENDER_DIL = """ARAÇ: blender (3B, animasyon, görsel efekt). Blender ark
 {"islem":"dis_aktar","ad":"model","bicim":"glb|fbx|obj|usd"}
 Sınır: modifier, animasyon anahtarı ve python yok. Render bilgisayarı yorar, yapay zekâ kredisi harcamaz; süreyi tahmin etme. Yazdığın sayı başlangıç değeridir; görmediğini 'denenmedi' diye yaz. Sonucu uygulama odaya Araç sonucu olarak yazar."""
 
+ARAC_VIDEO_UZANTI = (".mp4", ".mov", ".m4v")
+ARAC_KURGU_ADIM_MAX = 200
+KURGU_FPS = {
+    "23.976": Fraction(24000, 1001), "24": Fraction(24), "25": Fraction(25), "29.97": Fraction(30000, 1001),
+    "30": Fraction(30), "50": Fraction(50), "59.94": Fraction(60000, 1001), "60": Fraction(60),
+}
+KURGU_TOLERANS = 0.1  # modelin süreyi yuvarlaması (sn): bu kadar taşan bitiş video sonuna çekilir
+ARAC_KURGU_DIL = """ARAÇ: kurgu (kurgu listesi: Premiere Pro, DaVinci Resolve ve benzeri kurgu programlarına alınan XML). Dialab programı açmaz ve videolara hiç yazmaz: klasördeki videolardan yeni bir kurgu dosyası (XML) yazar. Kullanıcı onu Premiere'de File > Import ile açar (Resolve'da File > Import > Timeline). Videoların içini görmezsin: DURUM'daki ad, süre, kare hızı ve boyuta güven; süreyi aşan zaman yazma. İlk adım sira olsun, ardından en az bir klip. Klipler yazıldığı sırayla arka arkaya dizilir.
+{"islem":"sira","ad":"Teaser","fps":"25","cozunurluk":[1920,1080]} (ilk ve tek; fps: 23.976, 24, 25, 29.97, 30, 50, 59.94 ya da 60; cozunurluk boşsa ilk klibin boyutu)
+{"islem":"klip","dosya":"cekim/a.mp4","bas":1.5,"son":4,"ses":true} (saniye; bas boşsa 0, son boşsa videonun sonu, ses boşsa videoda ses varsa gelir; .mp4 .mov .m4v; klasöre göre göreli yol)
+{"islem":"isaret","zaman":2.5,"ad":"vurus"} (sıranın zamanında işaret; saniye)
+Sınır: yalnız düz kesme ve tek video izi; geçiş, efekt, renk, yazı, hız ve müzik yok, onları kurgucu programda yapar. En çok 200 adım. Plan seviyesinde "dosya" yazma. Premiere'de açıldığını görmediysen 'denenmedi' de."""
+
+
+def _arac_kurgu_kontrol(adim: dict) -> None:
+    if adim["islem"] == "klip" and "son" in adim and adim["son"] <= adim.get("bas", 0):
+        raise ValueError("son, bas'tan büyük olmalı.")
+
+
+def _arac_kurgu_plan_kontrol(adimlar: list[dict]) -> None:
+    if adimlar[0]["islem"] != "sira" or sum(1 for a in adimlar if a["islem"] == "sira") != 1:
+        raise ValueError("Plan tam bir sira adımıyla başlamalı (ve başka sira adımı olmamalı).")
+    if not any(a["islem"] == "klip" for a in adimlar):
+        raise ValueError("Planda en az bir klip adımı olmalı.")
+
+
 ARAC_GORSEL_UZANTI = (".png", ".jpg", ".jpeg", ".webp")
 ARAC_HIGGSFIELD_DIL = """ARAÇ: higgsfield (yapay zekâ görsel üretimi). İNTERNETE ÇIKAR: her istek kullanıcının Higgsfield hesabından ÜCRET düşer ve günlük bir tavanı vardır. En az sayıda adım yaz; denemelik fazladan istek yazma. Üretilen resimler çalışma klasörünün Dialab_Cikti altına yazılır.
 {"islem":"gorsel","istem":"tek satır, ayrıntılı, İngilizce önerilir","ad":"kapak"} (ad isteğe bağlı; her adım 1 ücretli istek)
@@ -7527,6 +7556,36 @@ ARAC_KATALOG: dict[str, dict] = {
             "dis_aktar": {
                 "etiket": "Model dışa aktar", "degistirir": False, "uretir": True,
                 "alanlar": {"ad": ("ad",), "bicim": ("secim", ("glb", "fbx", "obj", "usd"))}, "zorunlu": ("ad",),
+            },
+        },
+    },
+    # Kurgu listesi (0.45.0): program ve internet gerekmez; Dialab XML dosyasını kendisi yazar.
+    "kurgu": {
+        "ad": "Kurgu listesi",
+        "meslek": "Premiere, DaVinci Resolve ve benzeri programlara kurgu dosyası (XML)",
+        "uc": "dosya",
+        "dil": ARAC_KURGU_DIL,
+        "adim_max": ARAC_KURGU_ADIM_MAX,
+        "kontrol": _arac_kurgu_kontrol,
+        "plan_kontrol": _arac_kurgu_plan_kontrol,
+        "ozet_satiri": "Bu plan yalnız bir kurgu dosyası (XML) yazar; videolara hiçbir şey yazılmaz. Dosya çıktı klasöründe yeni bir alt klasöre konur.",
+        "durum_dosya": "Klasördeki videolar (dosya alanına yazılır; içlerini görmezsin, yalnız süre ve boyutlarını bilirsin): ",
+        "durum_bos": "Klasörde .mp4, .mov ya da .m4v video yok; kullanıcıdan videoları çalışma klasörüne koymasını iste.",
+        "islemler": {
+            "sira": {
+                "etiket": "Sıra", "degistirir": False, "uretir": True,
+                "alanlar": {"ad": ("metin", 60), "fps": ("secim", tuple(KURGU_FPS)), "cozunurluk": ("ikili", 16, 16384)},
+                "zorunlu": ("ad", "fps"),
+            },
+            "klip": {
+                "etiket": "Klip", "degistirir": False, "uretir": True,
+                "alanlar": {"dosya": ("yol", ARAC_VIDEO_UZANTI), "bas": ("sayi", 0, 86400), "son": ("sayi", 0, 86400), "ses": ("evet",)},
+                "zorunlu": ("dosya",),
+            },
+            "isaret": {
+                "etiket": "İşaret", "degistirir": False, "uretir": True,
+                "alanlar": {"zaman": ("sayi", 0, 86400), "ad": ("metin", 60)},
+                "zorunlu": ("zaman", "ad"),
             },
         },
     },
@@ -7630,6 +7689,8 @@ def _arac_deger(ad: str, tur: tuple, deger: Any) -> Any:
     if kind == "metin":
         return _resolve_temiz_satir(deger, ad, tur[1])
     if kind == "secim":
+        if isinstance(deger, (int, float)) and not isinstance(deger, bool):
+            deger = f"{deger:g}"  # fps: 25 ile "25" aynı şey
         secilen = deger.lower().strip() if isinstance(deger, str) else ""
         if secilen not in tur[1]:
             raise ValueError(f"{ad} şunlardan biri olmalı: {', '.join(tur[1])}.")
@@ -7692,9 +7753,12 @@ def arac_plan_dogrula(raw: Any) -> dict:
     ham = raw.get("adimlar")
     if not isinstance(ham, list) or not ham:
         raise ValueError("Planda en az bir adım olmalı.")
-    if len(ham) > ARAC_ADIM_MAX:
-        raise ValueError(f"Planda en çok {ARAC_ADIM_MAX} adım olabilir.")
+    en_cok = katalog.get("adim_max", ARAC_ADIM_MAX)
+    if len(ham) > en_cok:
+        raise ValueError(f"Planda en çok {en_cok} adım olabilir.")
     adimlar = [_arac_adim(katalog, i, a) for i, a in enumerate(ham, 1)]
+    if katalog.get("plan_kontrol"):
+        katalog["plan_kontrol"](adimlar)
     dosya = raw.get("dosya")
     if dosya in (None, ""):
         dosya = ""
@@ -7738,11 +7802,13 @@ def arac_plan_ozet(plan: dict) -> list[str]:
     if katalog["uc"] == "api":
         lines.append(f"Bu plan internete çıkar: {katalog['api']['host']} adresine gider. {katalog['api']['gider']}")
         lines.append("Sonuçlar çıktı klasöründe yeni bir alt klasöre yazılır; orijinal dosyalara hiçbir şey yazılmaz.")
+    elif katalog.get("ozet_satiri"):
+        lines.append(katalog["ozet_satiri"])
     elif plan["dosya"]:
         lines.append(f"Kaynak: {plan['dosya']}. Orijinal dosyaya hiçbir şey yazılmaz.")
     elif "dosya" in katalog:
         lines.append("Kaynak yok: programın varsayılan boş sahnesiyle başlanır.")
-    if katalog["uc"] != "api":
+    if katalog["uc"] not in ("api", "dosya"):
         if not degistirir and not uretir:
             lines.append("Bu plan yalnız okur: hiçbir dosya yazılmaz.")
         else:
@@ -7772,14 +7838,17 @@ def arac_durum_metni(arac_id: str, durum: Any) -> str:
     lines = [f"{BAS} (şimdi okundu): {katalog['ad']} {durum.get('surum', '')}".rstrip() + "."]
     dosyalar = durum.get("dosyalar") or []
     if dosyalar:
+        fazla = max(len(dosyalar) - 40, 0) + int(durum.get("fazla") or 0)
         lines.append(
             katalog.get("durum_dosya", "Klasördeki dosyalar (dosya alanına yazılır): ") + ", ".join(str(d) for d in dosyalar[:40])
-            + (f" … (+{len(dosyalar) - 40} dosya daha)" if len(dosyalar) > 40 else "")
+            + (f" … (+{fazla} dosya daha)" if fazla else "")
         )
     else:
         bos = katalog.get("durum_bos", "Klasörde .blend dosyası yok; dosya alanını boş bırakıp varsayılan sahneyle başlayabilirsin.")
         if bos:
             lines.append(bos)
+    if durum.get("okunamayan"):
+        lines.append("Okunamayan (kullanma): " + ", ".join(str(d) for d in durum["okunamayan"][:10]))
     if durum.get("tavan") is not None:
         lines.append(f"Her istek ücretlidir. Bugün {durum.get('bugun', 0)}/{durum['tavan']} istek kullanıldı (günlük tavan).")
     modeller = durum.get("modeller") or []
@@ -7789,6 +7858,196 @@ def arac_durum_metni(arac_id: str, durum: Any) -> str:
     if cikti:
         lines.append("Son çıktı klasörleri (çıktı klasörü içinde): " + ", ".join(str(d) for d in cikti[:6]))
     return "\n".join(lines)[:ARAC_DURUM_MAX]
+
+
+# ---- Kurgu listesi (0.45.0): FCP7 xmeml (Premiere Pro, DaVinci Resolve) ----
+# Saf işlevler: dosya okumaz, yazmaz. Videoların süre ve kare hızı `app.arac_video_bilgi`den gelir. Model metni yalnız
+# DEĞER olarak XML'e girer (ElementTree kaçırır); belge hiçbir varlık (entity) ya da dış başvuru içermez.
+def kurgu_zaman_tabani(fps: Any) -> tuple[int, bool]:
+    """(timebase, ntsc): 29.97 → (30, True), 25 → (25, False)."""
+    fps = Fraction(fps)
+    for ntsc in (Fraction(24000, 1001), Fraction(30000, 1001), Fraction(48000, 1001), Fraction(60000, 1001), Fraction(120000, 1001)):
+        if fps == ntsc:
+            return ntsc.numerator // 1000, True
+    return max(int(fps + Fraction(1, 2)), 1), False
+
+
+def kurgu_fps_metni(fps: Any) -> str:
+    fps = Fraction(fps)
+    if fps.denominator == 1:
+        return str(fps.numerator)
+    return f"{float(fps):.3f}".rstrip("0").rstrip(".")
+
+
+def kurgu_bilgi_metni(bilgi: dict) -> str:
+    return f"{bilgi['sure']:.1f} sn, {kurgu_fps_metni(bilgi['fps'])} fps, {bilgi['genislik']}x{bilgi['yukseklik']}, " + ("sesli" if bilgi["ses"] else "sessiz")
+
+
+def _kurgu_kare(saniye: float, fps: Any) -> int:
+    return int(saniye * float(fps) + 0.5)
+
+
+def kurgu_yerlestir(plan: dict, bilgiler: dict) -> dict:
+    """Klipleri sıraya dizer (arka arkaya, boşluksuz). Videonun dışına taşan klip ve sıranın dışındaki işaret ValueError verir."""
+    sira = plan["adimlar"][0]
+    fps = KURGU_FPS[sira["fps"]]
+    klipler: list[dict] = []
+    konum = 0
+    for no, adim in enumerate(plan["adimlar"], 1):
+        if adim["islem"] != "klip":
+            continue
+        bilgi = bilgiler[adim["dosya"]]
+        sure = float(bilgi["sure"])
+        bas = float(adim.get("bas", 0))
+        son = float(adim.get("son", sure))
+        if bas >= sure:
+            raise ValueError(f"{no}. adım: {adim['dosya']} videosu {sure:.1f} sn uzunluğunda; klip {bas:g}. saniyede başlayamaz.")
+        if son > sure + KURGU_TOLERANS:
+            raise ValueError(f"{no}. adım: {adim['dosya']} videosu {sure:.1f} sn uzunluğunda; klip {son:g}. saniyeye kadar istiyor.")
+        son = min(son, sure)
+        uzunluk = _kurgu_kare(son - bas, fps)
+        if uzunluk < 1:
+            raise ValueError(f"{no}. adım: {adim['dosya']} klibi bir kareden kısa.")
+        kaynak_in = _kurgu_kare(bas, bilgi["fps"])
+        kanal = min(int(bilgi.get("kanal", 2)), 2) if bilgi["ses"] and adim.get("ses", True) else 0
+        klipler.append({
+            "adim": no, "dosya": adim["dosya"], "bas": konum, "son": konum + uzunluk,
+            "kaynak_in": kaynak_in, "kaynak_out": max(_kurgu_kare(son, bilgi["fps"]), kaynak_in + 1), "kanal": kanal,
+        })
+        konum += uzunluk
+    isaretler = []
+    for no, adim in enumerate(plan["adimlar"], 1):
+        if adim["islem"] != "isaret":
+            continue
+        kare = _kurgu_kare(float(adim["zaman"]), fps)
+        if kare > konum:
+            raise ValueError(f"{no}. adım: işaret {adim['zaman']:g}. saniyede ama sıra {konum / float(fps):.1f} sn uzunluğunda.")
+        isaretler.append({"adim": no, "ad": adim["ad"], "kare": kare})
+    ilk = bilgiler[klipler[0]["dosya"]]
+    genislik, yukseklik = sira.get("cozunurluk") or [ilk["genislik"], ilk["yukseklik"]]
+    return {"fps": fps, "toplam": konum, "genislik": genislik, "yukseklik": yukseklik, "klipler": klipler, "isaretler": isaretler}
+
+
+_XML_YASAK = re.compile("[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _x(ebeveyn: ET.Element, ad: str, metin: Any = None, **ozellik: Any) -> ET.Element:
+    oge = ET.SubElement(ebeveyn, ad, {k: str(v) for k, v in ozellik.items()})
+    if metin is not None:
+        oge.text = _XML_YASAK.sub("", str(metin))
+    return oge
+
+
+def _x_rate(ebeveyn: ET.Element, fps: Any) -> None:
+    zaman, ntsc = kurgu_zaman_tabani(fps)
+    rate = _x(ebeveyn, "rate")
+    _x(rate, "timebase", zaman)
+    _x(rate, "ntsc", "TRUE" if ntsc else "FALSE")
+
+
+def _x_goruntu(ebeveyn: ET.Element, fps: Any, genislik: int, yukseklik: int) -> None:
+    _x_rate(ebeveyn, fps)
+    _x(ebeveyn, "width", genislik)
+    _x(ebeveyn, "height", yukseklik)
+    _x(ebeveyn, "anamorphic", "FALSE")
+    _x(ebeveyn, "pixelaspectratio", "square")
+    _x(ebeveyn, "fielddominance", "none")
+
+
+def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
+    """Planı FCP7 xmeml sürüm 4 belgesine çevirir (ValueError: klip videonun ya da işaret sıranın dışında).
+    bilgiler: dosya → {sure, fps, genislik, yukseklik, ses, kanal?, ornek?}; yollar: dosya → tam yol (yalnız file:// adresine girer)."""
+    yer = kurgu_yerlestir(plan, bilgiler)
+    sira, fps, klipler = plan["adimlar"][0], yer["fps"], yer["klipler"]
+    # Kimlikler ve bağlantılar: görüntü ve sesi aynı klipte olan öğeler birbirini (kendisi dahil) anar.
+    kimlik, dosya_no, ses_sayac = 0, {}, [0, 0]
+    for no, klip in enumerate(klipler, 1):
+        kimlik += 1
+        klip["video_id"], klip["ses_id"] = f"clipitem-{kimlik}", []
+        klip["baglar"] = [(klip["video_id"], "video", 1, no, None)]
+        for kanal in range(1, klip["kanal"] + 1):
+            kimlik += 1
+            ses_sayac[kanal - 1] += 1
+            klip["ses_id"].append(f"clipitem-{kimlik}")
+            klip["baglar"].append((klip["ses_id"][-1], "audio", kanal, ses_sayac[kanal - 1], 1))
+        dosya_no.setdefault(klip["dosya"], len(dosya_no) + 1)
+
+    kok = ET.Element("xmeml", {"version": "4"})
+    seq = _x(kok, "sequence", id="sequence-1")
+    _x(seq, "duration", yer["toplam"])
+    _x_rate(seq, fps)
+    _x(seq, "name", sira["ad"])
+    medya = _x(seq, "media")
+    video = _x(medya, "video")
+    _x_goruntu(_x(_x(video, "format"), "samplecharacteristics"), fps, yer["genislik"], yer["yukseklik"])
+
+    def klip_ogesi(iz: ET.Element, oge_id: str, klip: dict, tur: str, kanal: int, tam_dosya: bool) -> None:
+        bilgi, dosya = bilgiler[klip["dosya"]], klip["dosya"]
+        oge = _x(iz, "clipitem", id=oge_id)
+        _x(oge, "masterclipid", f"masterclip-{dosya_no[dosya]}")
+        _x(oge, "name", Path(dosya).name)
+        _x(oge, "enabled", "TRUE")
+        _x(oge, "duration", _kurgu_kare(bilgi["sure"], bilgi["fps"]))
+        _x_rate(oge, bilgi["fps"])
+        for alan, deger in (("start", klip["bas"]), ("end", klip["son"]), ("in", klip["kaynak_in"]), ("out", klip["kaynak_out"])):
+            _x(oge, alan, deger)
+        dosya_oge = _x(oge, "file", id=f"file-{dosya_no[dosya]}")
+        if tam_dosya:  # dosya ilk kullanıldığında tam tanımlanır, sonra yalnız anılır
+            _x(dosya_oge, "name", Path(dosya).name)
+            _x(dosya_oge, "pathurl", "file://localhost" + quote(yollar[dosya], safe="/"))
+            _x_rate(dosya_oge, bilgi["fps"])
+            _x(dosya_oge, "duration", _kurgu_kare(bilgi["sure"], bilgi["fps"]))
+            medya_oge = _x(dosya_oge, "media")
+            _x_goruntu(_x(_x(medya_oge, "video"), "samplecharacteristics"), bilgi["fps"], bilgi["genislik"], bilgi["yukseklik"])
+            if bilgi["ses"]:
+                ses = _x(medya_oge, "audio")
+                ornek = _x(ses, "samplecharacteristics")
+                _x(ornek, "depth", 16)
+                _x(ornek, "samplerate", int(bilgi.get("ornek", 48000)))
+                _x(ses, "channelcount", min(int(bilgi.get("kanal", 2)), 2))
+        kaynak = _x(oge, "sourcetrack")
+        _x(kaynak, "mediatype", tur)
+        _x(kaynak, "trackindex", kanal)
+        for ref, link_tur, iz_no, sira_no, grup in klip["baglar"]:
+            link = _x(oge, "link")
+            _x(link, "linkclipref", ref)
+            _x(link, "mediatype", link_tur)
+            _x(link, "trackindex", iz_no)
+            _x(link, "clipindex", sira_no)
+            if grup:
+                _x(link, "groupindex", grup)
+
+    video_iz, goruldu = _x(video, "track"), set()
+    for klip in klipler:
+        klip_ogesi(video_iz, klip["video_id"], klip, "video", 1, klip["dosya"] not in goruldu)
+        goruldu.add(klip["dosya"])
+    if any(k["kanal"] for k in klipler):
+        ses = _x(medya, "audio")
+        _x(ses, "numOutputChannels", 2)
+        ornek = _x(_x(ses, "format"), "samplecharacteristics")
+        _x(ornek, "depth", 16)
+        _x(ornek, "samplerate", 48000)
+        for kanal in (1, 2):
+            sahipler = [k for k in klipler if k["kanal"] >= kanal]
+            if not sahipler:
+                continue
+            iz = _x(ses, "track")
+            for klip in sahipler:
+                klip_ogesi(iz, klip["ses_id"][kanal - 1], klip, "audio", kanal, False)
+            _x(iz, "outputchannelindex", kanal)
+    zaman = _x(seq, "timecode")
+    _x_rate(zaman, fps)
+    _x(zaman, "string", "00:00:00:00")
+    _x(zaman, "frame", 0)
+    _x(zaman, "displayformat", "NDF")
+    for isaret in yer["isaretler"]:
+        im = _x(seq, "marker")
+        _x(im, "name", isaret["ad"])
+        _x(im, "comment", "")
+        _x(im, "in", isaret["kare"])
+        _x(im, "out", -1)
+    ET.indent(kok)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n' + ET.tostring(kok, encoding="unicode") + "\n"
 
 
 # Blender'ın kendi Python'unda çalışan betik. Uygulama bunu `blender -b --factory-startup --disable-autoexec --python` ile
