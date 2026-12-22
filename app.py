@@ -3897,6 +3897,10 @@ def run_job(
                         konular.ekran_gonderildi(KONULAR_DIR, room_now.konu, room_now.oda)
                 except (OSError, konular.TopicError):
                     pass
+        try:
+            resolve_oto(room_now)
+        except Exception as exc:  # otomatik adım akışı bozmasın
+            run_state.add_error(f"Resolve otomatik adımı: {exc}")
         if not PENDING:  # iş bitiyor: hata olduysa teknik eleman bakar, moderatör yazar (çağrısız)
             snap = run_state.snapshot()
             if snap.get("job_id") == job_id and not is_front(room_now.konu):
@@ -6989,6 +6993,8 @@ RESOLVE_ONBELLEK_SURE = 45  # saniye: aynı mesajın çağrıları Resolve'u yen
 RESOLVE_OKU_ZAMAN = 25
 RESOLVE_UYGULA_ZAMAN = 120
 RESOLVE_KILIT = threading.Lock()
+RESOLVE_ZINCIR_MAX = 12  # otomatik tur sayısının üst sınırı (her tur kendi çağrı sınırıyla çalışır)
+RESOLVE_ZINCIR_KISI = 4
 
 
 def resolve_ayar() -> dict[str, Any]:
@@ -6999,10 +7005,15 @@ def resolve_ayar() -> dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
     topics = [t for t in (raw.get("konular") or []) if isinstance(t, str)][:50]
     free = raw.get("serbest_proje")
+    chain = raw.get("zincir")
+    names = [n for n in (raw.get("kisiler") or []) if isinstance(n, str) and 0 < len(n) <= 60][:RESOLVE_ZINCIR_KISI]
     return {
         "acik": raw.get("acik") is True,
         "konular": topics,
         "serbest_proje": free if isinstance(free, str) and len(free) <= 80 else "",
+        "oto": raw.get("oto") is True,
+        "zincir": chain if isinstance(chain, int) and not isinstance(chain, bool) and 0 <= chain <= RESOLVE_ZINCIR_MAX else 0,
+        "kisiler": names,
     }
 
 
@@ -7019,6 +7030,22 @@ def resolve_ayar_yaz(body: Any) -> dict[str, Any]:
         if not isinstance(value, str) or len(value) > 80 or any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
             raise ValueError("Serbest proje adı en çok 80 karakterlik tek satır olmalı.")
         ayar["serbest_proje"] = value.strip()
+    if "oto" in body:
+        if not isinstance(body["oto"], bool):
+            raise ValueError("Otomatik uygulama ayarı açık/kapalı olmalı.")
+        ayar["oto"] = body["oto"]
+    if "zincir" in body:
+        value = body["zincir"]
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= RESOLVE_ZINCIR_MAX:
+            raise ValueError(f"Otomatik tur sayısı 0 ile {RESOLVE_ZINCIR_MAX} arasında bir tam sayı olmalı.")
+        ayar["zincir"] = value
+    if "kisiler" in body:
+        value = body["kisiler"]
+        if not isinstance(value, list) or len(value) > RESOLVE_ZINCIR_KISI or not all(
+            isinstance(n, str) and 0 < len(n.strip()) <= 60 and not any(unicodedata.category(c) in ("Cc", "Cf") for c in n) for n in value
+        ):
+            raise ValueError(f"Otomatik turda çağrılacak kişiler en çok {RESOLVE_ZINCIR_KISI} ad olmalı (her biri tek satır).")
+        ayar["kisiler"] = [n.strip() for n in value]
     if "bu_konu" in body:
         if not isinstance(body["bu_konu"], bool):
             raise ValueError("Konu ayarı açık/kapalı olmalı.")
@@ -7192,6 +7219,12 @@ def resolve_islem(body: Any) -> dict[str, Any]:
         }
     if body.get("onay") is not True:
         raise ValueError("Resolve'a yazmak için onayın gerekir.")
+    result, lines = resolve_plani_uygula(plan, ayar)
+    return {"sonuc": result, "ozet": lines}
+
+
+def resolve_plani_uygula(plan: dict[str, Any], ayar: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Doğrulanmış planı Resolve'a uygular; sonucu odaya "Resolve sonucu" olarak ve köprü klasörüne yazar."""
     result = resolve_calistir("uygula", plan, ayar["serbest_proje"])
     RESOLVE_ONBELLEK.update({"zaman": 0.0, "durum": None})
     lines = resolve_sonuc_satirlari(plan, result)
@@ -7201,7 +7234,56 @@ def resolve_islem(body: Any) -> dict[str, Any]:
     except (OSError, ValueError):
         pass
     kopru_yaz("resolve", f"Resolve sonucu: {plan['ad']}", text)
-    return {"sonuc": result, "ozet": lines}
+    return result, lines
+
+
+RESOLVE_ZINCIR_METNI = (
+    "Resolve sonucu yukarıda (otomatik tur, kalan {kalan}). Sonuca bakın ve sıradaki tek küçük adımı seçin; "
+    "Resolve ve Kod Mühendisi tek bir ```resolve planı yazsın. Bu proje serbest: kopya adımı koymayın, kullanıcının "
+    "ekranda gördüğü timeline'a yazın. Önce ve sonra ölçmek için olc adımını kullanın. Ölçülmemişi denenmedi yazın."
+)
+
+
+def resolve_oto(room: Oda) -> None:
+    """Bir mesajın akışı bitince: serbest projede yanıttaki son ```resolve planını kendiliğinden uygular, sonucu odaya
+    yazar ve (kalan tur varsa) bir sonraki turu sıraya koyar. Kapalıyken (varsayılan) hiçbir şey yapmaz."""
+    ayar = resolve_ayar()
+    if not (ayar["acik"] and ayar["oto"] and room.konu and room.konu in ayar["konular"]) or run_state.cancel_event.is_set():
+        return
+    with odada(room):
+        messages = parse_history()
+        start = 0
+        for n, message in enumerate(messages):
+            if message.get("actor") == "fatih" and message.get("label") != "Resolve sonucu":
+                start = n + 1
+        found = None
+        for message in messages[start:]:
+            if message.get("actor") != "fatih" and "```resolve" in (message.get("text") or ""):
+                found = message["text"]
+        if found is None:
+            return
+        run_state.update(notice="Resolve planı uygulanıyor…")
+        state = resolve_oku(zorla=True)
+        if not state.get("serbest"):
+            append_message("fatih", "Otomatik uygulama yalnız serbest projede çalışır; plan uygulanmadı. Elle uygulayabilirsin.", label="Resolve sonucu", olay={"tur": "resolve"})
+            return
+        try:
+            raw = konular.resolve_plan_ayikla(found)
+            if raw is None:
+                raise ValueError("planın JSON'u okunamadı.")
+            plan = konular.resolve_plan_dogrula(raw, True)
+        except ValueError as exc:
+            append_message("fatih", f"Resolve planı reddedildi, hiçbir şey yazılmadı: {exc}", label="Resolve sonucu", olay={"tur": "resolve"})
+        else:
+            resolve_plani_uygula(plan, ayar)
+        if ayar["zincir"] <= 0 or run_state.cancel_event.is_set():
+            return
+        left = ayar["zincir"] - 1
+        resolve_ayar_yaz({"zincir": left})
+        mentions = " ".join("@" + mention_token(name) for name in ayar["kisiler"])
+        text = (mentions + " " if mentions else "") + RESOLVE_ZINCIR_METNI.format(kalan=left)
+        append_message("fatih", text, label="Resolve zinciri", olay={"tur": "resolve"})
+    PENDING.append((room, text))
 
 
 # ---- Rapor köprüsü (0.30.0): oda raporları ve Resolve sonuçları Mac'te bir klasöre düşer, Claude projesi oradan okur ----

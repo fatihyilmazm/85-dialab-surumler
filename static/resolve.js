@@ -13,6 +13,10 @@
     konu: $("#resKonu"),
     serbest: $("#resSerbest"),
     serbestKaydet: $("#resSerbestKaydet"),
+    oto: $("#resOto"),
+    zincir: $("#resZincir"),
+    kisiler: $("#resKisiler"),
+    otoKaydet: $("#resOtoKaydet"),
     oku: $("#resOku"),
     durum: $("#resDurum"),
     kopruKlasor: $("#kopruKlasor"),
@@ -49,6 +53,9 @@
     el.konu.checked = Boolean(ayar.bu_konu);
     el.konu.disabled = !ayar.acik;
     if (document.activeElement !== el.serbest) el.serbest.value = ayar.serbest_proje || "";
+    el.oto.checked = Boolean(ayar.oto);
+    if (document.activeElement !== el.zincir) el.zincir.value = String(ayar.zincir || 0);
+    if (document.activeElement !== el.kisiler) el.kisiler.value = (ayar.kisiler || []).join(", ");
     if (document.activeElement !== el.kopruKlasor) el.kopruKlasor.value = kopru.klasor || "";
   }
 
@@ -204,6 +211,11 @@
   el.acik.addEventListener("change", () => ayarYaz({ acik: el.acik.checked }));
   el.konu.addEventListener("change", () => ayarYaz({ bu_konu: el.konu.checked }));
   el.serbestKaydet.addEventListener("click", () => ayarYaz({ serbest_proje: el.serbest.value }));
+  el.oto.addEventListener("change", () => ayarYaz({ oto: el.oto.checked }));
+  el.otoKaydet.addEventListener("click", () => {
+    const kisiler = el.kisiler.value.split(",").map((ad) => ad.trim()).filter(Boolean);
+    ayarYaz({ zincir: Number.parseInt(el.zincir.value || "0", 10) || 0, kisiler });
+  });
   el.oku.addEventListener("click", oku);
   el.kopruKaydet.addEventListener("click", async () => {
     if (await kopruYaz({ islem: "ayar", klasor: el.kopruKlasor.value })) ayarSay(kopru.klasor ? "Köprü klasörü kaydedildi." : "Rapor köprüsü kapatıldı.");

@@ -996,6 +996,14 @@
               <div><b>Serbest proje</b><small>Bu adlı Resolve projesinde kopya şartı yoktur, doğrudan yazılır. Boşsa her proje kopyada çalışır.</small></div>
               <span class="version-actions"><input id="resSerbest" class="as-input" type="text" maxlength="80" autocomplete="off" placeholder="Resolve proje adı" aria-label="Serbest proje adı" /> <button type="button" id="resSerbestKaydet" class="ghost-button small">Kaydet</button></span>
             </div>
+            <label class="as-row">
+              <div><b>Serbest projede kendiliğinden uygula</b><small>Açıkken yapay zekâ bir yanıta ```resolve planı yazınca, proje serbestse plan senin onayını beklemeden uygulanır; sonuç ekibe geri döner. Serbest olmayan projede hiçbir şey kendiliğinden yazılmaz. Varsayılan kapalı.</small></div>
+              <span class="check-line"><input id="resOto" type="checkbox" aria-label="Serbest projede kendiliğinden uygula" /> Açık</span>
+            </label>
+            <div class="as-row">
+              <div><b>Otomatik tur</b><small>Plan uygulanınca ekip sonuca bakıp en çok bu kadar tur daha kendiliğinden çalışır (her tur odanın çağrı sınırıyla çalışır, çağrı harcar). 0 kapalıdır. Kişiler boşsa moderatör seçer; yazarsan o kişiler sırayla çağrılır.</small></div>
+              <span class="version-actions"><input id="resZincir" class="as-input" type="number" min="0" max="12" step="1" aria-label="Otomatik tur sayısı" /> <input id="resKisiler" class="as-input" type="text" maxlength="200" autocomplete="off" placeholder="Kişiler, virgülle" aria-label="Otomatik turda çağrılacak kişiler" /> <button type="button" id="resOtoKaydet" class="ghost-button small">Kaydet</button></span>
+            </div>
             <div class="as-row">
               <div><b>Resolve'a bağlan ve oku</b><small id="resDurum" class="as-note"></small></div>
               <span class="version-actions"><button type="button" id="resOku" class="ghost-button small">Resolve'u oku</button></span>
