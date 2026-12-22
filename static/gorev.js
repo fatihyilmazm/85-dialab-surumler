@@ -19,6 +19,7 @@
     sablon: $("#gorevKart"),
     baglar: $("#gorevBaglar"),
     yonet: $("#gorevYonet"),
+    ayar: $("#gorevAyar"),
     gunluk: $("#gorevGunluk"),
     gunlukKaydet: $("#gorevGunlukKaydet"),
     otoDurum: $("#gorevOtoDurum"),
@@ -179,6 +180,8 @@
     if (!el.baglar) return;
     el.yonet.checked = Boolean(veri.yonet);
     el.yonet.disabled = !veri.klasor;
+    el.ayar.checked = Boolean(veri.ayar);
+    el.ayar.disabled = !veri.klasor;
     el.baglar.replaceChildren();
     otoCiz();
     if (!veri.klasor) {
@@ -268,7 +271,7 @@
   async function baglarKaydet() {
     const konular = [...el.baglar.querySelectorAll("input.gorev-bagli")].filter((k) => k.checked).map((k) => k.dataset.id);
     const oto = [...el.baglar.querySelectorAll("input.gorev-oto")].filter((k) => k.checked && konular.includes(k.dataset.id)).map((k) => k.dataset.id);
-    const govde = { islem: "baglar", konular, oto, yonet: el.yonet.checked };
+    const govde = { islem: "baglar", konular, oto, yonet: el.yonet.checked, ayar: el.ayar.checked };
     if (el.gunluk && el.gunluk.value !== "") {
       const gunluk = Number(el.gunluk.value);
       if (!Number.isInteger(gunluk) || gunluk < 0 || gunluk > 500) {
@@ -522,6 +525,7 @@
   el.kapat.addEventListener("click", paneliKapat);
   el.arka.addEventListener("click", paneliKapat);
   if (el.yonet) el.yonet.addEventListener("change", baglarKaydet);
+  if (el.ayar) el.ayar.addEventListener("change", baglarKaydet);
   if (bg.dugme) {
     bg.dugme.addEventListener("click", baglaAc);
     bg.claude.addEventListener("click", () => baglaSec("claude"));

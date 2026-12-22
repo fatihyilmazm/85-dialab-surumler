@@ -5650,7 +5650,8 @@ def toplanti_acilis(tur_id: Any, gundem: str, adlar: list[str]) -> str:
 KAPI_AD = "Moderatör"
 KAPI_GECMIS = 5000  # moderatöre giden son sohbet
 KAPI_YANIT_MAX = 2000
-KAPI_EYLEM_MAX = 6
+KAPI_EYLEM_MAX = 10
+YONET_ARG_MAX = 1500  # YONET satırındaki tek değerin en çok uzunluğu (profil metni kadar)
 KAPI_METIN_MAX = 600
 KAPI_KARSILAMA = (
     "Merhaba {ad}, ben Moderatör. Ne yapmak istediğini bana anlatman yeter: projeyi açarım, gereken "
@@ -5774,11 +5775,15 @@ HATA: sorunun kısa tarifi
   Teknik eleman hemen bakar, düzeltebildiğini düzeltir; düzeltemezse Geliştirme odasına ve teknik ekibe iletir.
 ÖNERİ: uygulamada değişmesini istediği şey
   Geliştirme odasına iletir (uygulamayı geliştirmek, eksik bir özellik).
-UYE: proje adı | oda adı (boşsa ana oda) | ekle, çıkar, aç ya da kapat | kişinin adı | claude, gpt ya da gemini (yalnız ekle) | görevi (yalnız ekle, kısa)
+UYE: proje adı | oda adı (boşsa ana oda) | ekle, çıkar, aç, kapat, rol, seviye, tetik ya da sonda | kişinin adı | claude, gpt ya da gemini (yalnız ekle) | görev metni (ekle, rol), guclu/dengeli/hizli (seviye), konu (tetik) ya da ac/kapat (sonda)
   Odanın kadrosunu sen düzenlersin; kullanıcıya "yapamıyorum" deme. Gemini, GPT ya da Claude'u odaya eklemek için adı olarak "Gemini", "GPT" ya da "Claude" yaz. Kapalı kişi çağrılmaz, kredi harcamaz; odadaki her açık kişi mesaj başına 1 çağrıdır.
-AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir ya da yonetici | değer
-  Odanın tur sayısını (1-10), çalışma şeklini (sirayla, bagimsiz, devir, otomatik), mesaj başına çağrı sınırını (0-50, 0 = sınırsız) ya da yöneticisini (ac, kapat) değiştirir.
+AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir, yonetici, yonetici_motor, yonetici_seviye, bilgi, seviye ya da rol | değer
+  Odanın tur sayısını (1-10), çalışma şeklini (sirayla, bagimsiz, devir, otomatik), mesaj başına çağrı sınırını (0-50, 0 = sınırsız), yöneticisini (ac, kapat; motoru claude/gpt/gemini; seviyesi), senaryo bilgisini (kartlar, cekirdek, kapali), bir yapay zekânın seviyesini (claude=dengeli) ya da rolünü (gpt=rol metni) değiştirir.
   UYE ve AYAR çağrıyı artırıyorsa, kişi çıkarıyorsa ya da sınırı gevşetiyorsa kullanıcıya onay kartı çıkar (yeni çağrı sayısı yazılı); gerisi hemen yapılır. Kartın çıkacağını yanıtında kısaca söyle.
+YONET: ad | değer | değer
+  Uygulamanın bütün ayarlarını ve araçlarını sen kullanırsın; kullanıcıya "Ayarlar'dan kendin yap" ya da "yapamıyorum" deme. ! işaretli olanlar (silme, kredi, yayın, yetki) kullanıcıya onay kartı çıkarır, gerisi hemen olur. Gizli anahtar ve jeton yazamazsın, sohbete de yazdırma.
+{durum.get('yonetim', '')}
+- Şu anki ayarlar: {durum.get('ayarlar', '')}
 
 KURALLAR
 - Ne istendiği belli değilse eylem yazma: en çok 2 kısa soru sor. Toplantıda önce nasıl bir toplantı gerektiğini anla (amaç, gündem, kimler); bilmiyorsan sor, sonra kişileri sen seç.
@@ -5803,7 +5808,10 @@ KULLANICININ YENİ MESAJI
 """
 
 
-UYE_ISLEMLER = {"ekle": "ekle", "cikar": "cikar", "sil": "cikar", "ac": "ac", "kapat": "kapat"}
+UYE_ISLEMLER = {
+    "ekle": "ekle", "cikar": "cikar", "sil": "cikar", "ac": "ac", "kapat": "kapat",
+    "rol": "rol", "gorev": "rol", "seviye": "seviye", "tetik": "tetik", "sonda": "sonda",
+}
 _MOTOR_ADLARI = {"gpt": "gpt", "chatgpt": "gpt", "codex": "gpt", "claude": "claude", "gemini": "gemini"}
 
 
@@ -5812,7 +5820,7 @@ def motor_bul(value: Any) -> str:
     return _MOTOR_ADLARI.get(_ad_anahtar(str(value or "")), "")
 
 
-_KAPI_ANAHTAR = re.compile(r"^\W*(yanit|cevap|konu|toplanti|gorev|git|oda|cozuldu|ekran|hata|oneri|uye|ayar)\s*[:：]\s*(.*)$")
+_KAPI_ANAHTAR = re.compile(r"^\W*(yanit|cevap|konu|toplanti|gorev|git|oda|cozuldu|ekran|hata|oneri|uye|ayar|yonet)\s*[:：]\s*(.*)$")
 
 
 def _kapi_parcalar(value: str, count: int) -> list[str]:
@@ -5822,7 +5830,7 @@ def _kapi_parcalar(value: str, count: int) -> list[str]:
     return parts + [""] * (count - len(parts))
 
 
-def kapi_coz(text: str) -> dict:
+def kapi_coz(text: str, en_cok: int = KAPI_EYLEM_MAX) -> dict:
     """Moderatörün YANIT'ını ve eylem satırlarını okur. Biçim dışı yanıt olduğu gibi YANIT sayılır."""
     reply: list[str] = []
     actions: list[dict] = []
@@ -5842,7 +5850,7 @@ def kapi_coz(text: str) -> dict:
         if in_reply:
             reply.append(value)
             continue
-        if len(actions) >= KAPI_EYLEM_MAX or bilgi_fold(value).strip(" .") in _YONETICI_BOS:
+        if len(actions) >= en_cok or bilgi_fold(value).strip(" .") in _YONETICI_BOS:
             continue
         if key == "konu":
             name, pack, job = _kapi_parcalar(value, 3)
@@ -5889,7 +5897,12 @@ def kapi_coz(text: str) -> dict:
         elif key == "ayar":
             topic, room, setting, setting_value = _kapi_parcalar(value, 4)
             if topic and setting:
-                actions.append({"tur": "ayar", "konu": topic[:60], "oda": room[:60], "ayar": setting[:20], "deger": setting_value[:40]})
+                actions.append({"tur": "ayar", "konu": topic[:60], "oda": room[:60], "ayar": setting[:20], "deger": setting_value[:KAPI_METIN_MAX]})
+        elif key == "yonet":
+            raw = [" ".join(p.split()) for p in value.split("|")]
+            name = re.sub(r"[^a-z0-9._]", "", bilgi_fold(raw[0]))
+            if name:
+                actions.append({"tur": "yonet", "anahtar": name[:60], "arg": [a[:YONET_ARG_MAX] for a in raw[1:9]]})
         elif key == "ekran":
             screen = _ad_anahtar(value.split("|")[0])
             if screen in KAPI_EKRANLAR:

@@ -1073,6 +1073,10 @@
               <div><b>Claude oda ve proje açabilsin</b><small>Açıkken Claude, köprü klasörüne bırakacağı dosyayla yeni oda ya da proje açabilir (ücretsiz, saatte en çok 6). Açtığı proje ona bağlanır. İş vermek bundan bağımsız olarak her zaman senin onayını ister. Varsayılan kapalı.</small></div>
               <span class="check-line"><input id="gorevYonet" type="checkbox" aria-label="Claude oda ve proje açabilsin" /> Açık</span>
             </label>
+            <label class="as-row">
+              <div><b>Claude ayarları değiştirebilsin</b><small>Açıkken Claude, köprü klasörüne bıraktığı dosyayla uygulamanın ayarlarını, odaları ve kişileri onay beklemeden yönetir (çağrı harcamaz). Silme, kredi harcayan, yayınlayan ve yetki genişleten işler yine kartta onayını bekler; gizli anahtar hiçbir zaman yazılamaz. Kapalıyken her istek karta düşer. Varsayılan kapalı.</small></div>
+              <span class="check-line"><input id="gorevAyar" type="checkbox" aria-label="Claude ayarları değiştirebilsin" /> Açık</span>
+            </label>
             <div class="as-row">
               <div><b>Görevler onaysız çalışsın</b><small>Sesle ya da yolda kart onaylayamadığında işe yarar. Yukarıda "Onaysız" işaretlediğin projelerde Claude'un görevi onay beklemeden hemen çalışır. Bir görev en çok 30 çağrı harcayabilir; günün toplamı aşağıdaki sınırı geçemez. Geçecekse ya da hesaplanamıyorsa görev yine kartta onayını bekler. Harcanan çağrı sayısı köprüdeki başladı ve yanıt kayıtlarında yazar, odada da her zamanki gibi görünür. Hiçbir proje işaretli değilse kapalıdır. 0 yazarsan hepsi kapanır.</small><small id="gorevOtoDurum" class="as-note"></small></div>
               <span class="version-actions"><input id="gorevGunluk" class="as-input" type="number" min="0" max="500" step="1" aria-label="Günlük onaysız çağrı sınırı" /> <button type="button" id="gorevGunlukKaydet" class="ghost-button small">Kaydet</button></span>

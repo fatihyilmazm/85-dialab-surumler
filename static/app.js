@@ -6294,6 +6294,7 @@ async function frontCardAction(card, islem) {
     renderFront(data);
     if (islem === "onayla") await refreshStatus();
     if (islem === "onayla" && card.tur === "kadro") await loadAll(); // kadro ya da ayar değişti: şerit, tahmin, sohbet tazelenir
+    if (islem === "onayla" && card.tur === "yonet") await loadAll();
   } catch (error) {
     ui.statusText.textContent = error.message;
   }
@@ -6316,6 +6317,16 @@ function lockCard(button, missing) {
   note.className = "front-lock";
   note.textContent = `Eksik: ${missing.join(", ")}. Onay kilitli; Vazgeç'e basıp Moderatör'den yeniden iste.`;
   return note;
+}
+
+// Moderatör'ün görünüm ya da ses değişikliği: yalnız bilinen iki yerel ayar yazılır.
+function applyScreenPref(change) {
+  if (change?.yer === "gorunum") {
+    writePref(LOOK_KEY, { ...readPref(LOOK_KEY), [change.alan]: change.deger });
+    applyLook();
+  } else if (change?.yer === "sesAyar") {
+    saveVoicePref(change.alan, change.deger);
+  }
 }
 
 function renderFrontCard(card) {
@@ -6343,6 +6354,22 @@ function renderFrontCard(card) {
     text.textContent = card.metin || "";
     if (waiting) {
       const apply = cardButton(`Uygula · çağrı ${card.once} → ${card.sonra}`, () => frontCardAction(card, "onayla"), true);
+      if (card.eksik && card.eksik.length) lockNote = lockCard(apply, card.eksik);
+      actions.append(apply, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
+    }
+  } else if (card.tur === "arayuz") {
+    title.textContent = card.baslik;
+    if (waiting && !SCREEN_OPENED.has(card.id) && isFrontActive()) {
+      SCREEN_OPENED.add(card.id); // Moderatör değiştirdi: bu tarayıcıda bir kez uygulanır
+      window.setTimeout(() => applyScreenPref(card.degisiklik), 0);
+      frontCardAction(card, "yapildi");
+    }
+    box.hidden = true;
+  } else if (card.tur === "yonet") {
+    title.textContent = card.kaynak === "kopru" ? "Claude'dan ayar isteği" : "Ayar: onayını bekliyor";
+    text.textContent = card.metin || "";
+    if (waiting) {
+      const apply = cardButton("Uygula", () => frontCardAction(card, "onayla"), true);
       if (card.eksik && card.eksik.length) lockNote = lockCard(apply, card.eksik);
       actions.append(apply, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
     }
