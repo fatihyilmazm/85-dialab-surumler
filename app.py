@@ -4668,6 +4668,11 @@ GELISTIRICI_ZAMAN = int(os.environ.get("AI_CHAT_GELISTIRICI_ZAMAN") or 1800)
 GELISTIRICI_SURUMLER_UZAK_VARSAYILAN = f"https://github.com/{guncelle.REPO}.git"
 GELISTIRICI_SURUMLER_UZAK = os.environ.get("AI_CHAT_GELISTIRICI_SURUMLER_UZAK") or GELISTIRICI_SURUMLER_UZAK_VARSAYILAN
 GELISTIRICI_KIMLIK = ["-c", "user.name=85 Dialab Geliştirici", "-c", "user.email=gelistirici@users.noreply.github.com"]
+# Yayından sonra doğrulama: önceki sürümün temiz kopyası gerçek güncelleyiciyle yeni sürüme çıkabiliyor mu?
+# raw.githubusercontent önbelleği birkaç dakika gecikir; bu yüzden her denemeden önce beklenir.
+GELISTIRICI_DOGRULA_BEKLE = int(os.environ.get("AI_CHAT_GELISTIRICI_DOGRULA_BEKLE") or 360)
+GELISTIRICI_DOGRULA_DENEME = 3
+GELISTIRICI_DOGRULA_GET = None  # deneme ortamı: dosyaları yerelden okur (None: gerçek güncelleyici indirmesi)
 GELISTIRICI_VARSAYILAN = {"acik": False, "motor": "gpt", "yayin": "elle"}
 GELISTIRICI_KOMUTLAR: dict[str, list[str]] = {
     # Codex: yalnız çalışma klasörüne yazar, internet yok. Claude: yalnız dosya ve python3 araçları, web yok.
@@ -5007,6 +5012,8 @@ def _gel_is_yap(job: dict[str, Any]) -> None:
     if code != 0:
         return stop("hata", f"Dal açılamadı: {out.strip()[-300:]}")
     _git(depo, "clean", "-fdq")
+    code, out = _git(depo, "rev-parse", "HEAD")
+    job["taban"] = out.strip() if code == 0 else ""  # yayın sonrası doğrulama önceki sürümü buradan kurar
     job["onceki_surum"] = (depo / "VERSION").read_text(encoding="utf-8").strip() if (depo / "VERSION").is_file() else ""
     if GEL["iptal"].is_set():
         return stop("iptal", "Durduruldu.")
@@ -5181,7 +5188,75 @@ def _gel_surumlere(job: dict[str, Any]) -> dict[str, Any]:
     job.pop("hata", None)
     _gel_adim(job, "yayinlandi", f"Yayınlandı: PR #{number} birleşti, sürüm {job['surum']} kullanıcılara gönderildi.")
     gelistirici_rapor(job)
+    gelistirici_dogrula_baslat(job)
     return job
+
+
+def gelistirici_dogrula_baslat(job: dict[str, Any]) -> None:
+    """Yayından sonra doğrulamayı arka planda başlatır (yayını beklettirmez, model çağrısı yok)."""
+    threading.Thread(target=gelistirici_dogrula_calistir, args=(job,), daemon=True, name="gelistirici-dogrula").start()
+
+
+def gelistirici_dogrula(job: dict[str, Any]) -> tuple[str, str]:
+    """Önceki sürümün temiz kopyasını gerçek güncelleyiciyle yeni sürüme çıkarır. (durum, açıklama):
+    "tamam" | "sorun" | "atlandi". Kullanıcının program klasörüne ve verisine dokunmaz: her şey geçici klasörde olur."""
+    taban = str(job.get("taban") or "")
+    depo = gelistirici_dir() / "depo"
+    if not re.fullmatch(r"[0-9a-f]{40}", taban) or not job.get("surum") or not (depo / ".git").is_dir():
+        return "atlandi", "önceki sürümün kopyası kayıtlı değil."
+    get = GELISTIRICI_DOGRULA_GET or guncelle.fetch
+    kok = Path(tempfile.mkdtemp(prefix="gelistirici-dogrula-"))
+    try:
+        paket = kok / "taban.tar"
+        code, out = _git(depo, "archive", "--format=tar", "-o", str(paket), taban, timeout=120)
+        if code != 0:
+            return "atlandi", f"önceki sürüm açılamadı: {out.strip()[-200:]}"
+        onceki = kok / "onceki"
+        onceki.mkdir()
+        with tarfile.open(paket) as tar:
+            uyeler = [m for m in tar.getmembers() if (m.isfile() or m.isdir()) and not m.name.startswith("/") and ".." not in Path(m.name).parts]
+            tar.extractall(onceki, members=uyeler, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+        son = ""
+        for _ in range(GELISTIRICI_DOGRULA_DENEME):
+            time.sleep(GELISTIRICI_DOGRULA_BEKLE)
+            try:
+                sonuc = guncelle.apply(onceki, get=get, veri=DATA_DIR)
+            except guncelle.UpdateError as exc:
+                son = str(exc)  # indirme eksik ya da eski kalmış olabilir: bekleyip yeniden dene
+                continue
+            if sonuc.get("guncellendi"):
+                gelen = guncelle.local_version(onceki)
+                if gelen == job["surum"]:
+                    return "tamam", f"{sonuc['yerel']} → {gelen}: gerçek güncelleyiciyle yüklendi ve açıldı ({len(sonuc['dosyalar'])} dosya)."
+                return "sorun", f"beklenen sürüm {job['surum']}, gelen {gelen}."
+            son = f"sürümler deposu henüz yeni sürümü göstermiyor (görünen {sonuc.get('uzak')})."
+        return "sorun", f"{son} ({GELISTIRICI_DOGRULA_DENEME} denemede)"
+    finally:
+        shutil.rmtree(kok, ignore_errors=True)
+
+
+def gelistirici_dogrula_calistir(job: dict[str, Any]) -> None:
+    """Doğrulamayı koşar, sonucu işe ve köprüye yazar; sorun varsa Claude'u uyandırır. Hiçbir zaman uygulamayı bozmaz."""
+    try:
+        durum, metin = gelistirici_dogrula(job)
+    except Exception as exc:  # doğrulama çökse de yayın ve uygulama etkilenmez
+        durum, metin = "sorun", f"doğrulama çalışmadı: {type(exc).__name__}: {exc}"
+    satir = {"tamam": "Doğrulandı: ", "sorun": "Doğrulanamadı: ", "atlandi": "Doğrulama atlandı: "}[durum] + metin
+    try:
+        with GEL["lock"]:
+            if GEL.get("is") is job:  # aradan yeni iş başladıysa onun kaydına dokunma
+                _gel_adim(job, job.get("durum") or "yayinlandi", satir)
+        if durum == "atlandi":
+            return
+        surum = job.get("surum") or "?"
+        if durum == "tamam":
+            kopru_yaz("rapor", f"Geliştirici yayını doğrulandı: sürüm {surum}", metin, yer="", uyandir=False)
+        else:
+            kopru_yaz("rapor", f"Geliştirici yayını doğrulanamadı: sürüm {surum}",
+                      f"{metin}\nSürüm yayında. Kullanıcıların güncelleyicisi açılmayan sürümü kendisi geri alır; PR'a ve sürümler deposuna bak.",
+                      yer="", uyandir=True)
+    except Exception:  # rapor yazılamasa da sessizce biter
+        pass
 
 
 def gelistirici_surumlere_isle(job: dict[str, Any]) -> str:
