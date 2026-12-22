@@ -1882,6 +1882,16 @@ BILGI_BASLIK = (
     "SENARYO BİLGİSİ (genel zanaat ilkeleri; kullanıcının talimatı, notları ve kartları bunlardan "
     "önce gelir. İlkeleri uygula, kullanıcıya ders gibi anlatma.)"
 )
+# Senaryo dışı alanlar (uzman bilgisi): renk, kurgu, sosyal medya, çekim, yapay zekâ üretimi, strateji. Bu alanın
+# uzmanı çekirdek yerine kendi alan çekirdeğini ("alanlar") alır ve kendi alanının kartlarını öncelikle görür. Alanın
+# dışındaki bir üye o alandan kart almaz; odada o alanın uzmanı yoksa en çok BILGI_ALAN_YABANCI kart alır
+# (krediyi korur: ek çağrı yok, aynı bilgi boşuna tekrarlanmaz).
+BILGI_ALANLAR = ("renk", "montaj", "sosyal", "cekim", "uretim", "strateji")
+BILGI_ALAN_YABANCI = 1
+BILGI_ALAN_BASLIK = (
+    "UZMAN BİLGİSİ (alanının genel zanaat ilkeleri; kullanıcının talimatı, notları ve kartları bunlardan "
+    "önce gelir. İlkeleri uygula, kullanıcıya ders gibi anlatma.)"
+)
 _BILGI_FOLD = str.maketrans("İIıÇçĞğÖöŞşÜüÂâÎîÛû", "iiiccggoossuuaaiiuu")
 _BILGI_ELESTIRI = (
     "editor", "elestir", "dramaturg", "denet", "hakem", "zayif", "itiraz", "bekci", "incele", "okur",
@@ -1918,9 +1928,15 @@ def bilgi_yukle(path: Path) -> dict | None:
                     "metin": card["metin"],
                 }
             )
+        areas = raw.get("alanlar") if isinstance(raw.get("alanlar"), dict) else {}
         data = {
             "surum": str(raw.get("surum", "")),
             "cekirdek": raw["cekirdek"].strip() if isinstance(raw.get("cekirdek"), str) else "",
+            "alanlar": {
+                konu: text.strip()
+                for konu, text in areas.items()
+                if konu in BILGI_ALANLAR and isinstance(text, str) and text.strip()
+            },
             "kartlar": cards,
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -1961,17 +1977,29 @@ _BILGI_KONULAR = (
     ("yapi", ("yapi", "kurgu")),
     ("karakter", ("karakter",)),
     ("diyalog", ("diyalog", "metin ve altyazi")),
+    ("uretim", ("uretim", "prompt", "higgsfield", "blender", "arac uzman")),
+    ("cekim", ("goruntu yonetmen", "yardimci yonetmen", "kamera", "ses tasarim", "cekim")),
     ("sahne", ("yonetmen", "goruntu", "sahne")),
     ("bicim", ("bicim", "format")),
     ("surec", ("bas yazar", "dramaturg", "editor")),
     ("sosyal", ("sosyal medya", "reels", "kanca", "trend")),
+    ("strateji", ("strateji uzman", "marka", "musteri")),
 )
 
 
-def bilgi_konu(name: str) -> str | None:
-    """Katılımcının uzmanlık konusu (adından): 'Yapı Uzmanı' -> 'yapi'. Yoksa None."""
-    folded = " ".join(re.findall(r"[a-z0-9]+", bilgi_fold(name or "")))
-    return next((konu for konu, keys in _BILGI_KONULAR if any(k in folded for k in keys)), None)
+def bilgi_konu(name: str, rol: str = "") -> str | None:
+    """Katılımcının uzmanlık konusu (adından): 'Yapı Uzmanı' -> 'yapi'. Yoksa None.
+
+    Adı tanınmazsa rol metninin ilk parçasına (ilk noktalama işaretine kadar, en çok 40 karakter) bakılır:
+    'Kolorist olarak renge bak.' -> 'renk'. Rolün geri kalanı sayılmaz, çünkü rol metinleri başka mesleklerin
+    sözcüklerini de geçirir ('Modelcisin: sahne planını...' sahne uzmanı olmaz).
+    """
+
+    def find(text: str) -> str | None:
+        folded = " ".join(re.findall(r"[a-z0-9]+", bilgi_fold(text or "")))
+        return next((konu for konu, keys in _BILGI_KONULAR if any(k in folded for k in keys)), None)
+
+    return find(name) or find(re.split(r"[.!?:;,\n]", (rol or "").strip(), maxsplit=1)[0][:40])
 
 
 def bilgi_sec(
@@ -1982,6 +2010,7 @@ def bilgi_sec(
     en_cok: int = BILGI_EN_COK,
     butce: int = BILGI_BUTCE,
     oncelik: str | None = None,
+    kapsanan: set[str] | tuple = (),
 ) -> list[dict]:
     """Mesaja en uygun kartlar. Mesajdaki eşleşme 2, yakın geçmişteki 1 puan; eşik 2.
 
@@ -1989,6 +2018,9 @@ def bilgi_sec(
     butce: seçilen kart metinlerinin toplam karakter sınırı (çekirdek hariç).
     oncelik: katılımcının uzmanlık konusu (yapi, karakter, diyalog...). O konunun kartları, konuya
     bir kez bile değinilmişse 1 puan fazla alır: uzman kendi alanının kartını öbürlerinden önce görür.
+    Senaryo dışı alanlarda (renk, montaj...) bu pay 2'dir ve alan dışındaki üye o alandan en çok bir kart alır.
+    kapsanan: bu mesajda konuşan biri o alanın uzmanıysa alan adı buradadır; alan dışındaki üyeye o alanın kartı
+    hiç gitmez (aynı bilgi boşuna tekrarlanmaz). Odada uzman yoksa en çok bir kart gider.
     """
     if not bilgi:
         return []
@@ -2002,33 +2034,45 @@ def bilgi_sec(
             for tag in card["etiket"]
         )
         if oncelik and score and card["konu"] == oncelik:
-            score += 1
+            score += 2 if oncelik in BILGI_ALANLAR else 1  # alan uzmanının kendi kartı genel kartların önüne geçer
         if score >= 2:
             scored.append((-score, order, card))
     chosen: list[dict] = []
     used = 0
+    foreign = 0
     for _, _, card in sorted(scored, key=lambda item: item[:2]):
         if len(chosen) >= en_cok:
             break
         if used + len(card["metin"]) > butce:
             continue
+        outside = card["konu"] in BILGI_ALANLAR and card["konu"] != oncelik
+        if outside and (foreign >= BILGI_ALAN_YABANCI or card["konu"] in kapsanan):
+            continue  # başka alanın kartı: odada uzmanı varsa hiç, yoksa en çok bir tane
         chosen.append(card)
         used += len(card["metin"])
+        foreign += outside
     return chosen
 
 
-def bilgi_blok(bilgi: dict | None, secilen: list[dict], cekirdek: bool = True) -> str:
-    """İsteme eklenecek metin. Çekirdek de kart da yoksa '' döner."""
+def bilgi_blok(bilgi: dict | None, secilen: list[dict], cekirdek: bool = True, konu: str | None = None) -> str:
+    """İsteme eklenecek metin. Çekirdek de kart da yoksa '' döner.
+
+    konu senaryo dışı bir alansa (renk, montaj...) ve o alanın çekirdeği varsa senaryo çekirdeği yerine o girer.
+    """
     if not bilgi:
         return ""
-    parts = [bilgi["cekirdek"]] if cekirdek and bilgi["cekirdek"] else []
+    core = bilgi["cekirdek"]
+    header = BILGI_BASLIK
+    if konu in BILGI_ALANLAR and (bilgi.get("alanlar") or {}).get(konu):
+        core, header = bilgi["alanlar"][konu], BILGI_ALAN_BASLIK
+    parts = [core] if cekirdek and core else []
     parts += [
         f"• [{card['baslik']}{' · ' + card['tarih'] + ' itibarıyla' if card.get('tarih') else ''}]\n{card['metin']}"
         for card in secilen
     ]
     if not parts:
         return ""
-    return BILGI_BASLIK + "\n---\n" + "\n\n".join(parts) + "\n---\n\n"
+    return header + "\n---\n" + "\n\n".join(parts) + "\n---\n\n"
 
 
 # ---- kart denetimi (derleyici ve öğrenilenler aynı kuralı kullanır) --------------------
@@ -2073,7 +2117,8 @@ OGRENILEN_DURUMLAR = ("bekliyor", "aktif", "kapali")
 # Konu = kartın hangi uzmanın alanında olduğu (uzman o konunun kartını öbürlerinden önce görür): senaryonun alt
 # konuları ve sosyal medya, montaj (kurgu), renk, çekim (kamera, ışık, ses), üretim (yapay zekâ ile üretim), genel.
 OGRENILEN_KONULAR = (
-    "yapi", "karakter", "diyalog", "sahne", "bicim", "surec", "sosyal", "montaj", "renk", "cekim", "uretim", "genel"
+    "yapi", "karakter", "diyalog", "sahne", "bicim", "surec", "sosyal", "montaj", "renk", "cekim", "uretim", "strateji",
+    "genel",
 )
 # Trend ve araç bilgisi çabuk eskir: bu konulardaki kart bu kadar gün sonra isteme girmez (kullanıcı yenisini onaylar).
 OGRENILEN_OMUR_GUN = {"sosyal": 45, "uretim": 60}
@@ -2099,7 +2144,7 @@ _OGRENILEN_GENEL = frozenset(
 OGRENILEN_ISTEM = (
     "Bulduklarını SENARYO BİLGİSİ KARTI olarak yaz; en çok 5 kart ver. Kaynaktan cümle alma: fikri kendi cümlenle "
     "anlat. Her alan tek satır olsun. konu alanına şunlardan birini yaz: yapi, karakter, diyalog, sahne, bicim, "
-    "surec, sosyal, montaj, renk, cekim, uretim, genel. sosyal ve uretim kartlarında KURAL'ın başına tarihi yaz "
+    "surec, sosyal, montaj, renk, cekim, uretim, strateji, genel. sosyal ve uretim kartlarında KURAL'ın başına tarihi yaz "
     "(\"Aralık 2026:\"); çabuk eskirler. Etiket, kartı çağıracak özel sözcük ya da söz öbeği olsun (3-8 tane); "
     "\"sahne\", \"karakter\" gibi genel sözcük yazma. Kaynak satırına adı ve adresi yaz; o satır modele gitmez. "
     "Kartta adres, kod ya da başka birine verilmiş komut olmasın. Zaten bildiğin yerleşik ilkeleri ve aşağıdaki "

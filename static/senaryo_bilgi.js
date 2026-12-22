@@ -1,6 +1,14 @@
 {
- "surum": "1.1.0",
+ "surum": "1.2.0",
  "cekirdek": "1. Her sahnede biri bir şey ister, engelle karşılaşır ve sahne sonunda bir şey değişir.\n2. Yalnız görülen ve duyulan yazılır; duygu davranışa, nesneye ya da seçime çevrilir.\n3. Sahneye geç gir, erken çık.\n4. Olaylar \"bu yüzden\" ya da \"ama\" ile bağlanır, \"ve sonra\" ile değil.\n5. Kahramanın somut bir isteği, iç ihtiyacı ve kusuru vardır; seçer ve bedel öder.\n6. Karakterler asıl istediklerini doğrudan söylemez; her biri kendi sesiyle konuşur.\n7. Bilgi çatışmanın içinde ve gerektiği anda verilir.\n8. Sonda kullanılan her şey önceden kurulur; çözüm tesadüfle gelmez.\n9. Aksiyon satırı şimdiki zamanda, kısa paragraflarla, kamera yönergesi olmadan yazılır.\n10. Biçim sırası: sahne başlığı, aksiyon, KARAKTER, replik. Türkçe başlığın başına nokta: .İÇ. EV - GECE\n11. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
+ "alanlar": {
+  "renk": "1. Sıra: önce dönüştür ve dengele (renk uzayı, pozlama, beyaz dengesi, kontrast), sonra klipleri birbirine uydur, en son look ver.\n2. Karar ölçüyle verilir: parade, waveform ve vektörskop gözün yanıldığı yeri gösterir; yalnız ekrana bakıp karar verme.\n3. Ten tonu ve nötr (gri, beyaz) alanlar ölçü noktasıdır; look bunları bozacaksa bilerek bozar.\n4. Look hikâyeye, türe ve teslim ortamına hizmet eder; \"sinematik\" tek başına gerekçe değildir.\n5. Teslim ortamında (telefon, TV, SDR ya da HDR) kontrol edilmeyen renk bitmemiştir.\n6. Yorumda gözlemi (ne görüyorsun), olası nedeni ve denenecek ayarı ayrı söyle; sayıyı \"başlangıç değeri\" diye ver.\n7. Ölçülmeyeni ölçülmüş gibi söyleme; sayı, işlev ya da sürüm bilgisi uydurma, emin değilsen \"denenmedi\" ya da \"doğrulanmalı\" yaz.\n8. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
+  "montaj": "1. Her kesmenin sebebi olsun: yeni bilgi, bakış, duygu ya da ritim. Sebebi yoksa kesme.\n2. Ritim içeriğe göre değişir; sabit hızda akan kurgu yorar. Önemli anın önünde bekle ya da boşluk bırak.\n3. Görüntü ve sesi ayrı düşün: ses kesmeyi taşıyabilir (görüntüden önce ya da sonra gelir). Kötü ses iyi görüntüyü bozar.\n4. Süreklilik korunur: bakış yönü, ekran yönü, eksen. Sevilen ama hikâyeye hizmet etmeyen plan kesilir.\n5. Aşamalı çalış: seç, kaba kurgu, ince kurgu, ses ve müzik, geçiş ve grafik. Yapı oturmadan cila yapma.\n6. Yorumda yeri göster (zaman damgası ya da plan numarası), gözlemi ve nedenini ayır, somut öneri ver: \"şu çıkar, şu öne gelsin\".\n7. Görmediğin görüntüyü görmüş gibi anlatma; süre ya da plan bilgisi uydurma, eksik malzemeyi iste.\n8. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
+  "sosyal": "1. İlk saniyeler kararı verir: ilk kare ve ilk cümle \"bu ne ve neden bana?\" sorusunu cevaplar.\n2. Bir video, tek fikir, tek eylem çağrısı.\n3. Sessiz izlenir: mesaj altyazı ve görselle de anlaşılır; kadraj dikeydir, yazı güvenli alandadır.\n4. Trend hazır bir formattır: yapısını al, mesajı ve marka sesini koy. Uymayan içeriği trende zorla sokma.\n5. Başarıyı izlenmeye değil tutma süresine, kaydetmeye ve paylaşmaya bak; düşüşün yerine göre (kanca, yapı, bitiş) düzelt.\n6. Yorumda gözlemi, çıkarımı ve öneriyi ayır. Platform kuralları, süre sınırları ve rakamlar çabuk değişir: verilmediyse uydurma, \"doğrulanmalı\" yaz.\n7. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
+  "cekim": "1. Çekimden önce kurguyu düşün: her planın bir işi olsun (kuran, gösteren, yoğunlaştıran, örten); kurgu için ara plan ve pay bırak.\n2. Işığın bir kaynağı ve yönü vardır; sertlik ve kontrast duyguya bağlanır. \"Güzel görünsün\" gerekçe değildir.\n3. Parlak bölgeyi koru: kırpılan beyaz geri gelmez. Kamerada ölçü aleti kullan, ekran parlaklığına güvenme.\n4. Lens ve kamera hareketi anlam taşır; gerekçesiz hareket kullanma.\n5. Ses çekimde belli olur: mekânın sesini dinle, mikrofonu konuşana yaklaştır, oda tonu al.\n6. Çekim sırası mekâna, ışığa ve oyuncuya göre kurulur; zamana pay ve B planı ekle.\n7. Yorumda gözlemi, olası nedeni ve öneriyi ayır. Görmediğin mekân ya da ekipman hakkında ayrıntı uydurma, eksik bilgiyi sor.\n8. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
+  "uretim": "1. Bir istem bir plandır: özne, eylem, mekân, ışık, kamera ve tarz somut yazılır; tek net hareket.\n2. Kısa planlar üret (birkaç saniye), kurguda birleştir; uzun tek istem kayar.\n3. Süreklilik için sabit tanım ve referans kullan; karakter ve mekân tarifi her istemde aynı kalır.\n4. Bilinen zayıflıkları (eller, yazı, kalabalık yüz, hızlı hareket, ağız eşleme) hesaba kat; riskli planı sade tasarla.\n5. Önce ucuz ve kısa deneme, sonra seçilen yönü tam kalitede üret; her denemede tek şeyi değiştir.\n6. Yorumda gözlemi, olası nedeni ve düzeltilmiş istemi ayır. Araç özellikleri çabuk değişir: emin olmadığın menü, ayar ya da özellik adını uydurma, \"kontrol et\" yaz.\n7. Gerçek kişi, marka ve telifli işi kullanıcının kararına bırak.\n8. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
+  "strateji": "1. Brief ile başla: hedef, kitle, tek mesaj, ton, kanal, ölçüt, kısıt.\n2. Gözlem (veride ne var), çıkarım (bu ne anlama gelir) ve öneri (ne yapılmalı) ayrı yazılır; her çıkarımın dayanağı bellidir.\n3. Kitle tek cümleyle tarif edilebilir: kim, hangi durumda, neden umursar.\n4. Marka sesi tutarlıdır; kurumsal iletişimde dil sade ve kapsayıcıdır.\n5. Rakipten kopya değil fark üret.\n6. Öneri sıralı, ölçülebilir ve maliyeti belli olur.\n7. Verilmeyen rakamı, kaynağı ya da araştırmayı uydurma; veri yoksa \"veri yok, şu alınmalı\" de.\n8. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir."
+ },
  "kartlar": [
   {
    "id": "fountain-temel",
@@ -94,6 +102,134 @@
     "hakem"
    ],
    "metin": "KURAL: 15–60 saniyelik videonun da başı, ortası, sonu olur; fark, kancanın ilk iki üç saniyede atılmasıdır.\nUYGULA: Üç parça: kanca (soru, çelişki ya da en güçlü görüntü), tek fikir (bir video bir şey söyler), kapanış (sonuç, ters köşe ya da çağrı). Metni görüntü listesi olarak yaz: her satır bir çekim ve üzerine gelecek yazı ya da söz. Sessiz izlenebilir olsun; söz ekran yazısıyla desteklensin. Müziğin vuruşuna kesilecekse satırları vuruşa göre planla.\nHATA: Uzun giriş ve logoyla başlamak; tek videoya üç fikir sığdırmak."
+  },
+  {
+   "id": "plan-gorevi",
+   "konu": "cekim",
+   "baslik": "Her planın bir işi var",
+   "etiket": [
+    "plan cesitliligi",
+    "plan turleri",
+    "hangi plan cekil",
+    "kadraj secimi",
+    "yakin plan",
+    "genis plan",
+    "plan buyuklugu"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Çekim listesi, her planın bir görevi olacak şekilde kurulur: kuran plan (mekân ve ilişki), gösteren plan (eylem), yoğunlaştıran plan (yüz ve duygu), örten plan (ayrıntı, ara plan). Her sahnede bir ana plan, birkaç kapanış planı ve kurguyu kurtaran ayrıntı planları bulunur.\nUYGULA: Sahne için önce \"izleyici ne görmeli, ne hissetmeli?\" sorusunu cevapla, plan sayısını buna göre seç. Aynı bilgiyi veren iki plan çekme; aynı hareketi iki farklı büyüklükte çek ki kesme noktası olsun. Her plana nedenini bir satırla yaz (neden yakın, neden yüksek açı).\nHATA: Hep aynı büyüklükte çekmek; yalnız \"güzel görünüyor\" diye plan eklemek; ara plan çekmeyip kurguda boşluk bırakmak."
+  },
+  {
+   "id": "isik-kurma",
+   "konu": "cekim",
+   "baslik": "Işık: kaynak, yön, kontrast",
+   "etiket": [
+    "isik kurulumu",
+    "isik kur",
+    "ana isik",
+    "dolgu isigi",
+    "ters isik",
+    "isik yonu",
+    "isik sert",
+    "isik yumusak",
+    "gun isigi",
+    "yumusak isik"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Işık hikâyenin havasını ve yüzün okunurluğunu belirler. Kaynağı bellidir (pencere, lamba, güneş); yön, sertlik ve kontrast oranı bu kaynağa uyar. Ana ışık biçim verir, dolgu gölgenin koyuluğunu ayarlar, ters ışık özneyi arka plandan ayırır.\nUYGULA: Önce ışığın nereden geldiğine karar ver, ana ışığı o yöne koy. Yumuşak ışık yüzü yumuşatır, sert ışık karakter ve gerilim verir. Dışarıda öğle güneşi yüzde sert gölge yapar: özneyi açık gölgeye al ya da yansıtıcı ve difüzyon kullan. Pencereye karşı çekiyorsan pozlamayı yüze göre ayarla, dışarının yanacağını bil; gerekirse ışık ekle. Kontrastı duygu belirler: yüksek kontrast gerilim, düşük kontrast sakinlik.\nHATA: Kaynağı belli olmayan ışık; her yeri eşit aydınlatıp derinliği silmek; gün ışığı değişen sahnede sürekliliği düşünmeden çekmek."
+  },
+  {
+   "id": "pozlama-kirpma",
+   "konu": "cekim",
+   "baslik": "Pozlama: parlak bölgeyi koru",
+   "etiket": [
+    "pozlama",
+    "ekspoz",
+    "histogram",
+    "kirpilma",
+    "yanik beyaz",
+    "beyaz kirp",
+    "iso ayari",
+    "diyafram",
+    "enstantane"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Kırpılan (yanan) parlak bölge geri getirilemez; karanlıktaki ayrıntı çoğunlukla kurtarılır ama gürültü getirir. Pozlama, sahnenin önemli parlak bölgesi kırpılmadan kaydedilsin diye seçilir.\nUYGULA: Kamerada ölçü aleti (histogram, waveform, zebra) kullan, ekran parlaklığına güvenme. Kameranın doğal (taban) ISO'sunda çekmek genellikle en az gürültüyü verir; başka ISO'yu bilerek kullan. Hareket bulanıklığı için enstantane süresini kare hızının yaklaşık iki katında tut (24 kare için 1/48–1/50); parlaklığı ND filtreyle azalt, enstantaneyle değil. Aynı sahnede kamera ayarlarını sürekli değiştirme: kurguda ve renkte klipler uymaz.\nHATA: Gün ışığında enstantaneyi hızlandırıp sert, kesik hareket yaratmak; kamera ekranına bakıp pozlamaya karar vermek."
+  },
+  {
+   "id": "lens-ve-hareket",
+   "konu": "cekim",
+   "baslik": "Lens ve kamera hareketi",
+   "etiket": [
+    "lens secimi",
+    "lens",
+    "genis aci",
+    "tele lens",
+    "kamera hareketi",
+    "travelling",
+    "el kamerasi",
+    "gimbal",
+    "yuz bozuluyor"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Lens mesafe ve perspektifi belirler: geniş açı mekânı ve hareketi büyütür ama yüze yaklaşınca yüzü bozar; uzun lens mesafeyi sıkıştırır ve özneyi arka plandan ayırır. Kamera hareketi bir anlam taşır: yaklaşma yoğunluk, uzaklaşma yalnızlık, el kamerası gerilim ya da gerçeklik.\nUYGULA: Yüz için normal ile hafif uzun arası lensi tercih et; mekân ve hareket için geniş lensi. Hareketi gerekçelendir: kamera neden hareket ediyor? Gerekçe yoksa sabit tut. Hareketli planın başında ve sonunda sabit bir pay bırak ki kurguda kesme noktası olsun. Aynı anda tek hareket: hem yaklaşıp hem dönmek karışık görünür.\nHATA: Yüz yakın planını çok geniş lensle çekmek; amaçsız sallantı; hareketli planı kurgu payı bırakmadan çekmek."
+  },
+  {
+   "id": "cekim-gunu-plani",
+   "konu": "cekim",
+   "baslik": "Çekim günü: sıra, süre, yedek",
+   "etiket": [
+    "cekim sirasi",
+    "cekim gunu",
+    "cekim takvimi",
+    "cekim programi",
+    "cekim plani",
+    "set programi",
+    "call sheet"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Çekim, hikâye sırasıyla değil mekâna, ışığa, oyuncuya ve ekipmana göre sıralanır. İyi plan, her mekânı ve ışığı bir kez kurup orada çekilebilecek her şeyi toplar; zor ve önemli planları günün taze saatlerine koyar.\nUYGULA: Sahneleri mekân ve gün ya da gece ışığına göre grupla; dış çekimde gün ışığının saatini hesaba kat. Her plana süre ver, üstüne yüzde yirmi otuz pay ekle. Gün sonunda \"kurgu için eksik var mı?\" kontrolü yap (ara plan, kapanış, ortam sesi). Yedek planı hazırla: yağmur, izin, gecikme.\nHATA: Aynı mekânı farklı günlerde defalarca kurmak; en zor planı günün sonuna bırakmak; ortam sesini ve ara planı unutmak."
+  },
+  {
+   "id": "ses-cekimde",
+   "konu": "cekim",
+   "baslik": "Ses çekimde belli olur",
+   "etiket": [
+    "ses kaydi",
+    "mikrofon",
+    "ortam sesi",
+    "oda tonu",
+    "set sesi",
+    "yaka mikrofon",
+    "dis ses kaydi",
+    "gurultulu cekim"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Kötü kaydedilmiş sesi sonradan düzeltmek zordur; diyalog net değilse görüntü ne kadar iyi olsa da izleyici kopar. Mikrofon konuşana mümkün olduğunca yakın, kayıt seviyesi kontrollü olmalı.\nUYGULA: Çekimden önce mekânın sesini dinle (klima, trafik, uğultu); mümkünse kaynağı kapat. Mikrofonu konuşana en yakın yere yerleştir (yaka ya da kısa tüfek); seviyeyi kulaklıkla kontrol et. Her mekânda 30–60 saniye \"oda tonu\" kaydet (kimse konuşmadan); kurguda boşlukları doldurmak için işe yarar. Kameranın sesi ile ayrı kaydı eşleştirmek için net bir işaret (el çırpma) kullan.\nHATA: Mekân gürültüsünü \"sonra temizleriz\" diye geçmek; yalnız kameranın kendi mikrofonuna güvenmek; oda tonunu almadan mekândan çıkmak."
   },
   {
    "id": "alt-metin",
@@ -389,6 +525,278 @@
    "metin": "KURAL: İzleyici kahramanı sevmek zorunda değildir; ona bağlanması için içinde insani bir çekirdek görmesi yeter: korku, merak, vefa, çaresizlik, bir şeyi çok istemek. Sempati karakter hoş olduğunda, empati karakter bizim gibi zorlandığında doğar. Güçlü hikâye ikincisine yaslanır.\nUYGULA: Sevimsiz kahraman yazıyorsan erken bir insani an ver: bir korku, bir zaaf, birine gösterdiği özen. Seyircinin bağlandığı şey iyilik değil çabadır. Bağ zayıfsa sor: seyirci bu kişinin hangi isteğini paylaşabiliyor? Rakibe de aynı insani çekirdeği vermek hikâyeyi derinleştirir.\nHATA: Kahramanı herkesin seveceği hâle getirip düzleştirmek; bağ kurmadan karakteri acımasız yapıp seyirciyi kaybetmek."
   },
   {
+   "id": "kesme-sebebi",
+   "konu": "montaj",
+   "baslik": "Her kesmenin bir sebebi olsun",
+   "etiket": [
+    "kesme noktasi",
+    "kesme yeri",
+    "kesme sebebi",
+    "kesme zamani",
+    "nerede kesmeli",
+    "nereden kesmeli",
+    "jump cut"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Kesme, izleyiciye yeni bir bilgi, bakış açısı, duygu ya da ritim verdiği için yapılır. Sebepsiz kesme dikkati dağıtır; sebepli kesme fark edilmez.\nUYGULA: Kesmeden önce sor: önceki plan işini bitirdi mi, sonraki plan ne ekliyor? Hareket ya da bakış sürerken kes (kapıyı açma, başı çevirme gibi); durağan karede kesmek daha sert ve daha belirgindir. Konuşmada tepki planını, konuşan bitirmeden önce de bitirdikten sonra da kullanabilirsin. Emin değilsen iki kesme noktasını yan yana dene, fark edileni at.\nHATA: \"Plan uzadı\" diye ya da \"hareket olsun\" diye kesmek; aynı kadrajda küçük atlamalarla (jump cut) tarz yaptığını sanmak, hikâye bunu istemiyorsa."
+  },
+  {
+   "id": "kurgu-ritmi",
+   "konu": "montaj",
+   "baslik": "Ritim içeriğe göre değişir",
+   "etiket": [
+    "kurgu ritmi",
+    "kurgu temposu",
+    "kurgu hizi",
+    "montaj ritmi",
+    "montaj temposu",
+    "montaj hizi",
+    "cok hizli kesiliyor",
+    "cok yavas kesiliyor"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Ritim, planların süresi ve kesme sıklığıdır; sabit hızda akan montaj yorar. Bilgi ya da duygu yoğunken plan uzar, enerji ve merak gerektiğinde kısalır; değişim dikkati taze tutar.\nUYGULA: Kurguyu bölümlere ayır ve her bölümün hissini yaz (sakin, gergin, hızlı). Bölümler arasında hız farkı olsun; en güçlü anın önünde kısa bir sessizlik ya da uzun bir plan işe yarar. Müziğe bağlıysan kesmeler vuruşa tam oturmak zorunda değil: biraz önce ya da sonra kesmek daha doğal olabilir. Kurguyu sesi kapalı da, yalnız sesle de dene.\nHATA: Bütün planları aynı süreye ayarlamak; her müzik vuruşunda kesmek (mekanik ve yorucu olur); ritmi anlamdan koparmak."
+  },
+  {
+   "id": "ses-ve-j-kesme",
+   "konu": "montaj",
+   "baslik": "Ses kurguyu taşır: J ve L kesme",
+   "etiket": [
+    "j kesme",
+    "l kesme",
+    "j cut",
+    "l cut",
+    "ses kesme",
+    "sesi once",
+    "ses kurgusu",
+    "diyalog kurgusu",
+    "ses gecisi"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Görüntü ile ses aynı anda kesilmek zorunda değil. Sesin görüntüden önce gelmesi (J kesme) ya da görüntü değişirken önceki sahnenin sesinin sürmesi (L kesme) geçişi pürüzsüz ve sürükleyici yapar. İyi ses zayıf görüntüyü taşır; kötü ses iyi görüntüyü bozar.\nUYGULA: Diyalogda kesmeleri ses akışını yumuşatacak şekilde kaydır; karşıdakinin tepkisini konuşma bitmeden göster. Sahne geçişinde yeni sahnenin ortam sesini birkaç kare önce başlatmayı dene. Sesi katmanlı tut (diyalog, ortam, müzik); müzik sözün altında kalsın. Ses boşluğu (sessizlik) bir araçtır: önemli anın önüne koy.\nHATA: Ses ve görüntüyü hep birlikte kesmek; ortam sesini her kesmede aniden kesmek; müziği diyalogun üstüne bindirmek."
+  },
+  {
+   "id": "sureklilik-ve-eksen",
+   "konu": "montaj",
+   "baslik": "Süreklilik, eksen ve bakış yönü",
+   "etiket": [
+    "180 derece",
+    "eksen kurali",
+    "eksen atlama",
+    "sureklilik hatasi",
+    "bakis yonu",
+    "ekran yonu",
+    "eslesen kesme",
+    "continuity"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: İzleyici mekânı zihninde kurabilsin diye kamera, iki karakter arasındaki hayali eksenin aynı tarafında kalır; bakış ve hareketin ekran yönü korunur. Kesmede nesne, el ve ışık sürekliliği bozulursa izleyici hikâyeden çıkar.\nUYGULA: Ardışık planlarda karakterlerin ekranın hangi yanında durduğunu ve nereye baktığını kontrol et. Eksen değişecekse nötr bir planla (tam karşıdan ya da hareketli geçişle) yumuşat. Bir hareketi iki plana bölerken ikinci planda hareketi, ilkinin bitişinden biraz önceden başlat. Bardak, telefon, kostüm gibi nesnelerin sürekliliğini kontrol et; hatalı olanın yerine başka plan bulmaya bak.\nHATA: Yüz yüze konuşan iki kişiyi ardışık planlarda aynı yöne bakar bırakmak; küçük süreklilik hatası yüzünden en iyi performansı atmak (genellikle izleyici küçük hatayı fark etmez, eksen karışıklığını fark eder)."
+  },
+  {
+   "id": "kaba-kurgu-sirasi",
+   "konu": "montaj",
+   "baslik": "Kurgu aşamaları: seç, kaba kes, ince ayar",
+   "etiket": [
+    "kaba kurgu",
+    "ince kurgu",
+    "kurgu asamalari",
+    "kurgu sirasi",
+    "secme planlar",
+    "ham goruntu",
+    "montaja baslarken",
+    "kurguya nereden"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Kurgu aşamalıdır: (1) ham görüntüyü izle ve en iyi planları işaretle, (2) kaba kurguda hikâyenin yapısını ve sırasını kur, (3) ince kurguda kesme noktalarını, ritmi ve sesi cilala, (4) en son müzik, geçiş, grafik ve renk. Yapı oturmadan cila yapmak zaman kaybıdır.\nUYGULA: Kaba kurguyu uzun tut, sonra sıkıştır; kısaltmak, eksik parçayı aramaktan kolaydır. Kurguyu baştan sona bir kez sessiz izleyip \"nerede sıkıldım?\" diye sor. Her aşama sonunda bir sürüm kaydet (v1, v2) ve neyin değiştiğini tek satır yaz. Reels gibi kısa işlerde aynı sırayı küçült: önce en iyi üç plan, sonra sıra, sonra kesme.\nHATA: İlk günden geçiş efekti ve müzik eklemek; sevdiği planı hikâyeye hizmet etmese de tutmak (sevilen plan çoğu zaman kesilmelidir)."
+  },
+  {
+   "id": "gecis-ve-b-roll",
+   "konu": "montaj",
+   "baslik": "Geçişler ve ara planlar (B-roll)",
+   "etiket": [
+    "gecis efekti",
+    "gecis ekle",
+    "b roll",
+    "broll",
+    "ara plan",
+    "ortu plan",
+    "cutaway",
+    "dissolve"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Çoğu kesme düz kesmedir (cut). Geçiş efekti (çözülme, perdeleme, kararma) zaman, mekân ya da ruh hâli değişimini söylemek için kullanılır, süslemek için değil. Ara plan (B-roll) konuşmayı ya da ana planı örter, kurgu hatasını gizler, anlamı zenginleştirir.\nUYGULA: Bir geçişi kullanacaksan neyi anlattığını tek cümleyle söyle; projede iki üç geçiş türü yeter ki dil tutarlı kalsın. Ara planı, anlatılan şeyi görselleştirmek için seç, boşluğu doldurmak için değil; ses sürerken plan değişsin. Söz ve görüntü aynı anda anlam taşısın: anlatılan şeyi görüntü tekrar etmesin, tamamlasın.\nHATA: Her kesmeye farklı geçiş koymak; aynı ara planı tekrar tekrar kullanmak; konuşmanın anlamıyla çelişen ara plan seçmek."
+  },
+  {
+   "id": "renk-sirasi",
+   "konu": "renk",
+   "baslik": "Renk işinin sırası: dönüştür, dengele, sonra look ver",
+   "etiket": [
+    "renk sirasi",
+    "node sirasi",
+    "renk akisi",
+    "renk duzeltme",
+    "renk duzelt",
+    "look ver",
+    "look kur",
+    "on duzeltme"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Renk işi sırayla ilerler: (1) kameranın log ve gamut verisini çalışma uzayına çevir, (2) pozlamayı, beyaz dengesini ve kontrastı oturt, (3) klipleri birbirine uydur, (4) en son look ve stil ver. Sırası bozulan işte look, düzeltme hatalarını gizlemeye çalışır.\nUYGULA: Her adımı ayrı node ya da grupta tut; biri bozulunca öbürlerine dokunmadan geri alırsın. Look'tan önce kareyi nötr ve dengeli haline getir, sonra bakışı hikâyeye göre seç. Bir klibe özgü sorunu o kliple sınırla, grup düzeltmesine koyma.\nHATA: Log görüntüye LUT basıp pozlama sorununu look'la örtmek; bütün işi tek node'a yığmak."
+  },
+  {
+   "id": "log-ve-renk-uzayi",
+   "konu": "renk",
+   "baslik": "Log görüntü ve renk uzayı dönüşümü",
+   "etiket": [
+    "log cekim",
+    "log goruntu",
+    "renk uzayi",
+    "renk donusum",
+    "gamut",
+    "cst",
+    "aces",
+    "rec709",
+    "rec 709"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Her kamera log eğrisini ve gamutunu kendine göre kodlar; görüntü, kameranın gerçek renk uzayından çalışma uzayına doğru dönüşümle açılır. Yanlış girdi etiketi, işin geri kalanını yanlış zemine kurar.\nUYGULA: Klibin hangi kameradan, hangi gamma ve gamut ayarıyla geldiğini ilk iş doğrula. Karışık kamerada her kamera kendi dönüşümüyle ortak uzaya girsin. Dönüşümü tek yerde (başta ve sonda) yap; arada ikinci bir dönüşüm ya da LUT olmasın. Çalışma uzayını ve teslim uzayını (örn. Rec.709) işin başında yaz.\nHATA: Kamera ayarını bilmeden \"doğru görünene kadar\" kaydırmak; aynı dönüşümü iki kez uygulamak (görüntü solgun ya da aşırı kontrastlı çıkar)."
+  },
+  {
+   "id": "olcu-aletleri",
+   "konu": "renk",
+   "baslik": "Ölçü aletlerini okuma: waveform, parade, vektörskop",
+   "etiket": [
+    "parade",
+    "waveform",
+    "vektorskop",
+    "vectorscope",
+    "histogram",
+    "olcu aleti",
+    "scope",
+    "ten cizgisi"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Göz ekrana, ortam ışığına ve yorgunluğa göre yanılır; ölçü aletleri yanılmaz ama bağlamsız okunursa yanıltır. Waveform parlaklık dağılımını, parade üç kanalın dengesini, vektörskop renk yönünü ve doygunluğu, histogram kırpılmayı gösterir.\nUYGULA: Sahnede nötr bir yüzey (gri, beyaz) varsa parade'de üç kanalın aynı hizada olması beklenir; bir kanal yukarıdaysa o renge kayma vardır. Ten, vektörskopta kırmızı ile sarı arasındaki ten çizgisinin civarında toplanmalı. Siyah ve beyazın sınırı aşıp aşmadığına bak. Yorumu üç parçayla yaz: ne görüyorsun, olası nedeni, denenecek ayar.\nHATA: Aletin gösterdiği her sapmayı hata saymak (sahne bilerek sıcak ya da mavi olabilir); aleti okumadan \"ten kırmızı\" demek."
+  },
+  {
+   "id": "ten-ve-renk-ayrimi",
+   "konu": "renk",
+   "baslik": "Ten tonu ve arka plan dengesi",
+   "etiket": [
+    "ten tonu",
+    "ten rengi",
+    "cilt tonu",
+    "ten kirmizi",
+    "ten sari",
+    "ten gri",
+    "renk ayrimi",
+    "arka plan rengi"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: İzleyici ten tonundaki küçük kaymayı bile fark eder; ten doğal kalırsa gerisini rahat kabul eder. Renk ayrımı (sıcak-soğuk, tamamlayıcı renkler), teni arka plandan ayırmak içindir; tene zarar vermek için değil.\nUYGULA: Önce beyaz dengesini oturt, ten ondan sonra ayarlanır. Teni seçerek (qualifier ya da maske) ayrı işle; arka planın rengini tenden bağımsız çek. Farklı klipte ve ışıkta ten aynı bölgede kalsın. Sahnenin paletini dar tut: birkaç ana renk, gerisi düşük doygunlukta.\nHATA: Look uğruna tenin turuncu, yeşilimsi ya da cansız gri kalması; bütün görüntüyü tek tonla boyayıp teni de boyamak."
+  },
+  {
+   "id": "klip-uydurma",
+   "konu": "renk",
+   "baslik": "Klipleri birbirine uydurma (shot matching)",
+   "etiket": [
+    "klip uydurma",
+    "klipler uymuyor",
+    "klipler farkli",
+    "shot matching",
+    "kamera uydurma",
+    "renk tutarlilik",
+    "renk tutarsiz"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Aynı sahnede peş peşe gelen klipler aynı dünyada görünmeli: parlaklık, beyaz dengesi ve doygunluk komşu klipten kopmamalı. Önce uyum, sonra stil.\nUYGULA: Bir referans klip seç (genelde sahnenin kurucu planı); öbürlerini ona yaklaştır. Sıra: parlaklık ve kontrast, beyaz dengesi, doygunluk. İki kareyi yan yana (split ekran) kıyasla ve komşu klipleri sırayla oynat; tek kareye bakıp karar verme. Farklı kameralarda önce her birinin girdi dönüşümünü doğru kur.\nHATA: Her klibi tek tek \"güzel\" yapıp birbirinden koparmak; gün içinde ışığı değişen sahnede klipleri aynı sayıya zorlamak (ışık değişimi hikâyenin parçası olabilir)."
+  },
+  {
+   "id": "look-ve-hikaye",
+   "konu": "renk",
+   "baslik": "Look hikâyeye hizmet eder",
+   "etiket": [
+    "look",
+    "looku",
+    "sinematik renk",
+    "sinematik gorunum",
+    "renk paleti",
+    "renk dili",
+    "duygu rengi"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Bir look, belli bir duygu ya da anlam taşır; \"sinematik\" tek başına hedef değildir. Her renk kararının (sıcak ya da soğuk, soluk ya da doygun, kontrast) bir nedeni vardır: sahnenin duygusu, karakterin durumu, zamanın ve mekânın havası, markanın dili.\nUYGULA: Look'u üç soruyla kur: ne hissettirmeli, kime, hangi ortamda izlenecek? Referans görüntüyü ad yerine parlaklık dağılımı, palet ve kontrasta çevirerek incele. Sahneler arası renk geçişini planla; sıcaktan soğuğa geçiş bir anlam taşıyabilir. Look'u bütün projeye yaymadan önce en zor iki klipte dene.\nHATA: Her projeye aynı LUT'u basmak; trend renge kapılıp markanın ya da filmin dilini bozmak; \"daha sinematik yap\" isteğini somut ayara çevirmeden denemek."
+  },
+  {
+   "id": "teslim-ve-seviye",
+   "konu": "renk",
+   "baslik": "Teslim: seviyeler, ekran ve hedef ortam",
+   "etiket": [
+    "teslim renk",
+    "teslim gama",
+    "yayin seviyesi",
+    "beyaz kirpma",
+    "siyah ezilme",
+    "hdr",
+    "sdr",
+    "telefon ekrani renk"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Renk, teslim edilen ortamda doğru görününceye kadar bitmez. Teslim uzayı (SDR Rec.709 ya da HDR), gama (2.4 ya da 2.2/sRGB) ve seviyeler (siyah ile beyaz sınırı) açıkça seçilir. Telefon ekranı parlaktır ve görüntüyü doygun gösterir.\nUYGULA: SDR teslimde siyah ve beyazı sınır içinde tut (0–100 IRE; 10 bitte 64–940); kırpılan beyaz ve ezilen siyah geri gelmez, ölçerek kontrol et. HDR'den SDR'ye çevirmeyi ayrı bir adım ve ayrı bir kontrol say. Reels ve web işini gerçek telefonda ve ikinci bir ekranda aç; oynatıcıya göre parlaklık değişiyorsa gama etiketine bak. Çıkan dosyada renk etiketlerinin (Rec.709 vb.) doğru yazıldığını kontrol et.\nHATA: Yalnız referans monitörde bakıp bırakmak; \"telefonda canlı olsun\" diye doygunluğu sınırsız artırmak (ten ve logo taşar); bakmadığı ortamı \"denenmedi\" demeden tamam saymak."
+  },
+  {
    "id": "sahne-amaci",
    "konu": "sahne",
    "baslik": "Sahnenin işi: istek, engel, değişim",
@@ -586,6 +994,248 @@
    "metin": "KURAL: Çalışmayan bir sahneyi onarmadan önce çöz: ne iş görüyor, nerede kırılıyor? Sekiz soru yeter: (1) Kimin isteği var? (2) Ona ne engel? (3) Açılış değeri ve yükü ne? (4) Vuruşlar neler, taktik değişiyor mu? (5) Dönüm vuruşu hangisi? (6) Beklenti ile sonuç arasında boşluk açılıyor mu? (7) Kapanış yükü ne, değişti mi? (8) Bu sahne çıkarılsa ne bozulur?\nUYGULA: Cevapları kısa yaz; tıkanan soru sorunu gösterir (istek yoksa sahne durağan, engel yoksa düz, dönüm yoksa ilerlemez). Tek bir kırığı seç ve yalnız onu onar. 8. soruda hiçbir şey bozulmuyorsa sahneyi kes ya da başka sahneyle birleştir.\nHATA: Sorunu diyaloğu parlatarak çözmeye çalışmak; analizi uzun rapora çevirmek; sahneyi hikâyeden koparıp tek başına yargılamak."
   },
   {
+   "id": "kanca-ilk-saniyeler",
+   "konu": "sosyal",
+   "baslik": "İlk saniyeler: kancanın türleri",
+   "etiket": [
+    "ilk saniye",
+    "ilk 3 saniye",
+    "acilis kancasi",
+    "kanca yok",
+    "kanca zayif",
+    "izleyiciyi tut",
+    "reels acilisi",
+    "videonun ilk"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Kısa videoda izleyici ilk saniyelerde kalıp kalmayacağına karar verir. İlk kare ile ilk cümle, \"bu videoda ne var ve neden bana?\" sorusunu cevaplamalı; kanca videonun vaadine sadık olmalı.\nUYGULA: Kancayı beş türden seç: merak (yarım bırakılan soru), vaat (ne kazanacağı), şaşırtma (beklenmedik iddia ya da görüntü), insan (yüz ve doğrudan konuşma), değişim (önce-sonra). Açılışa selamlama, logo ve hazırlık koyma; en güçlü anı öne al. Üç farklı kanca yaz, en güçlüsünü seç ve videonun geri kalanının onu tuttuğunu kontrol et.\nHATA: Ad ve logo açılışıyla başlamak; videonun vermediği şeyi vaat etmek (izleyici hemen bırakır); ilk kareyi donuk ve yazısız bırakmak."
+  },
+  {
+   "id": "sessiz-izleme-dikey",
+   "konu": "sosyal",
+   "baslik": "Sessiz izleme, altyazı ve dikey kadraj",
+   "etiket": [
+    "sessiz izleme",
+    "sessiz izlen",
+    "guvenli alan",
+    "dikey kadraj",
+    "dikey video",
+    "ekran yazisi",
+    "altyazi guvenli",
+    "9 16"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Sosyal videoların önemli bir kısmı sesi kapalı izlenir; mesaj ses olmadan da anlaşılmalı. Dikey ekranda platformun başlık, düğme ve açıklama alanları görüntünün bir kısmını örter.\nUYGULA: Konuşmaya altyazı koy; kısa ve okunur parçalara böl. Yazıyı ve ana öğeyi (yüz, ürün) ekranın üst ve alt şeridinden uzak, güvenli alanda tut. Kadrajı baştan 9:16 düşün: özne ortada, hareket dikey. Önemli bilgiyi yalnız sesle verme; görüntü ya da yazıyla da ver. Sonucu gerçek telefonda dene.\nHATA: Altyazıyı arayüzün arkasında bırakmak; yataydan dikeye kırpıp özneyi kesmek; sesle verilen bilgiyi görselsiz bırakmak."
+  },
+  {
+   "id": "tutma-ve-tek-eylem",
+   "konu": "sosyal",
+   "baslik": "İzleyiciyi sona kadar tutma ve tek eylem",
+   "etiket": [
+    "tutma suresi",
+    "izlenme suresi",
+    "izleyici tutma",
+    "sonunda ne yapsin",
+    "eylem cagrisi",
+    "cta",
+    "sonu basa bagla"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Kısa videoda en önemli sinyallerden biri izleyicinin videoyu ne kadar izlediğidir. Her bölüm bir sonrakini merak ettirmeli; sonda izleyiciden tek bir şey istenmeli.\nUYGULA: Videonun ortasına yeni bir değişim koy (görüntü, bilgi ya da ses); izleyiciyi sıkmadan taze tut. Sona gelene tek eylem söyle (kaydet, paylaş, etkinliğe gel). İstersen sonu başa bağla (döngü): son kare, ilk kareye anlamlı bağlansın. Asıl bilgi verildikten sonra hemen bitir.\nHATA: Sonu uzun teşekkür ve logoyla boşaltmak; aynı anda üç dört eylem (takip et, yorum yap, paylaş, linke bak) istemek."
+  },
+  {
+   "id": "trend-uyarlama",
+   "konu": "sosyal",
+   "baslik": "Trendi markaya ve mesaja uyarlama",
+   "etiket": [
+    "trend uyarla",
+    "trend ses",
+    "trende bin",
+    "trende binelim",
+    "viral",
+    "trend format",
+    "trend taklit",
+    "trend video"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Trend hazır bir formattır: yapısını, ritmini ve sesini al, kendi mesajını koy. Taklit değil uyarlama dikkat çeker; marka ya da kurum sesine uymayan trend zarar verir.\nUYGULA: Trende girmeden önce üç soru: bu format mesajımı taşıyor mu, marka sesine uyuyor mu, kimseyi küçük düşürmeden yapılabilir mi? Trend çabuk eskir; onay süreci uzunsa geç kalmış trendden uzak dur. Ticari hesapta kullanılabilen müzik ve ses sınırlı olabilir; kullanmadan önce doğrula. Kendi içeriğinde tekrarlanabilir bir format kur ki izleyici tanısın.\nHATA: Her trende girmek; trendi mesajla ilgisiz yere sokmak; müzik ve ses haklarını kontrol etmemek."
+  },
+  {
+   "id": "sosyal-olcum",
+   "konu": "sosyal",
+   "baslik": "Ne ölçülür, ne öğrenilir",
+   "etiket": [
+    "reels performans",
+    "performans analizi",
+    "izlenme dustu",
+    "etkilesim dustu",
+    "kaydetme sayisi",
+    "paylasim sayisi",
+    "neden izlenmedi",
+    "izlenmiyor"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Beğeni ve izlenme tek başına yön vermez. Tutma süresi (nerede bıraktılar), kaydetme ve paylaşma (değer buldular), yorum (tartışma yarattı) hangi fikrin işe yaradığını söyler. Platform kuralları ve rakamlar çabuk değişir; güncel değer kullanıcıdan ya da platformun güncel kaynağından doğrulanır.\nUYGULA: Her videoyu tek bir soruyla yayınla (\"kanca mı, konu mu, süre mi test ediliyor?\") ve her seferinde tek şeyi değiştir. Düşüşün yerine bak: ilk saniyede ise kanca, ortada ise yapı, sonda ise bitiş. Veri verilmediyse yorum yürütme; \"veri yok, şu ölçüm alınmalı\" de.\nHATA: Tek videodan genel kural çıkarmak; verilmeyen rakamı uydurmak; farklı kitleli hesapları birbiriyle doğrudan kıyaslamak."
+  },
+  {
+   "id": "icerik-serisi",
+   "konu": "sosyal",
+   "baslik": "İçerik serisi ve tekrarlanabilir format",
+   "etiket": [
+    "icerik serisi",
+    "seri format",
+    "tekrarlanan format",
+    "haftalik icerik",
+    "icerik hatti",
+    "icerik takvimi"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Tek tek videolar yerine tekrarlanabilir bir format, izleyicinin neyi bekleyeceğini öğrenmesini ve ekibin hızlı üretmesini sağlar. Seri; aynı başlık, aynı yapı ve aynı görsel imzayla tanınır, her bölümde içerik değişir.\nUYGULA: Önce formatın iskeletini yaz (kanca türü, bölüm sayısı, süre, kapanış cümlesi), sonra üç bölümlük deneme yap. Her seriye tek ana mesaj ver; bölümler arası geçişi planla (önceki ve sonraki bölüme gönderme). İş yükünü ölç: format tek kişiyle tekrar üretilebilmeli. Serinin tutup tutmadığını ilk beş bölümün tutma süresinden ve kaydetmeden anla.\nHATA: Her videoyu sıfırdan icat etmek (ekip yorulur, izleyici öğrenemez); seriyi bir bölüm tutmadı diye bırakmak ya da hiç tutmayan seriyi sürdürmek."
+  },
+  {
+   "id": "strateji-brief",
+   "konu": "strateji",
+   "baslik": "Brief: yazılmadan fikre geçilmez",
+   "etiket": [
+    "brief eksik",
+    "brief yaz",
+    "brief hazirla",
+    "brief yapisi",
+    "brief icin soru",
+    "hedef ve olcut",
+    "kampanya brief"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Hedef, kitle, tek mesaj, ton, kanal, ölçüt ve kısıtlar (bütçe, süre, yasaklar) yazılmadan fikir üretimine geçilmez. Eksik brief ile üretilen fikir çoğu zaman baştan yapılır.\nUYGULA: Brief eksikse en çok üç kısa soru sor ve eksikleri açıkça listele; varsayım yaptıysan \"varsayım\" diye işaretle. Brief tek sayfa olsun: ne istiyoruz (hedef), kime, hangi tek mesaj, hangi tonda, nerede yayınlanacak, başarıyı neyle anlarız, neyi yapmayacağız. Onaylanan brief sonraki aşamaların ölçüsüdür: fikir geldikçe briefe uyuyor mu diye geri dönüp kontrol et.\nHATA: Brief'siz fikir üretmek; \"her şeyi anlatalım\" demek (tek mesaj yok); kısıtı (bütçe, yasak, takvim) sona bırakmak."
+  },
+  {
+   "id": "hedef-kitle-tarifi",
+   "konu": "strateji",
+   "baslik": "Hedef kitleyi tarif etme",
+   "etiket": [
+    "hedef kitle",
+    "kitleyi tarif",
+    "kitle kim",
+    "kitle analizi",
+    "persona",
+    "kime sesleniyoruz",
+    "kitle icgoru"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: \"Herkes\" bir hedef kitle değildir. İyi kitle tarifi, kim olduğunu, hangi durumda olduğunu, neyi umursadığını ve neye çekindiğini söyler; içerik o kişiye konuşur.\nUYGULA: Kitleyi tek cümleyle yaz: \"[kim], [durum] içinde, [şunu] umursar ve [şundan] çekinir.\" İkincil kitleyi ayrı yaz, ama bir içeriğe tek ana kitle ver. Kitle bilgisini kullanıcının verdiği veriden ve gözlemden çıkar; veri yoksa \"varsayım\" diye işaretle. Kitlenin kullandığı dili ve platformu not et; içerik onların dilini konuşsun.\nHATA: \"18–65 arası herkes\" gibi tarif; kitleyi kendi zevkine göre kurmak; kitle bilgisini kanıtsız yazmak."
+  },
+  {
+   "id": "marka-sesi",
+   "konu": "strateji",
+   "baslik": "Marka sesi ve ton",
+   "etiket": [
+    "marka sesi",
+    "marka dili",
+    "ton tutarli",
+    "kurumsal dil",
+    "kurum dili",
+    "marka tonu",
+    "ses tonu marka"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Marka sesi, markanın nasıl konuştuğunun tutarlı hâlidir: kelime seçimi, cümle uzunluğu, mizah payı, resmîlik. Ton duruma göre değişebilir ama ses aynı kalır. Kurumsal iletişimde dil sade, saygılı ve kapsayıcıdır.\nUYGULA: Markanın sesini üç dört sıfatla ve \"şöyle söyler, şöyle söylemez\" örnek cümleleriyle yaz. Her yeni içeriği bu cümlelerle sına: bu markadan çıkar mı? Mizahı ve trendi markanın izin verdiği ölçüde kullan; hizmet, duyuru ve kriz gibi ciddi konularda tonu ciddileştir. Ses kuralı yoksa mevcut içeriklerden çıkar ve kullanıcıya onaylat.\nHATA: Her platformda başka bir marka gibi konuşmak; ciddi bir konuda şaka yapmak; markanın hiç kullanmadığı bir üslubu \"yenilik\" diye zorlamak."
+  },
+  {
+   "id": "rakip-ve-fark",
+   "konu": "strateji",
+   "baslik": "Rakip ve fark",
+   "etiket": [
+    "rakip analizi",
+    "rakip incele",
+    "farklilasma",
+    "farklilasiriz",
+    "pozisyonlama",
+    "benzer markalar",
+    "rakiplerden"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Rakip incelemesi kopya için değil fark bulmak içindir: rakipler neyi söylüyor, neyi söylemiyor, hangi biçimi tekrar ediyor? Boş kalan alan, markaya özgü gerçek bir güçle birleştiğinde fark olur.\nUYGULA: Rakipleri ve benzer markaları (en çok üç beş) tablo gibi karşılaştır: ne söylüyor, hangi biçim, hangi ton, neyi eksik bırakıyor. Sonra markanın gerçekten sahip olduğu ve rakibin söyleyemeyeceği bir şeyi bul. Veri kullanıcının verdiği bilgi ve gözlemdir; kendi incelemenin onunla sınırlı olduğunu belirt.\nHATA: Rakibin başarılı içeriğini aynen taklit etmek; markada olmayan bir farkı uydurmak; tek rakibe bakıp genelleme yapmak."
+  },
+  {
+   "id": "gozlem-cikarim-oneri",
+   "konu": "strateji",
+   "baslik": "Gözlem, çıkarım, öneri",
+   "etiket": [
+    "gozlem cikarim",
+    "kanita dayan",
+    "kanit yok",
+    "veriye dayan",
+    "dayanagi ne",
+    "yorum mu veri mi"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Stratejik yorum üç katmandan oluşur: gözlem (veride ne var), çıkarım (bu ne anlama gelir), öneri (ne yapılmalı). Katmanlar karışırsa tahmin kesin bilgi gibi görünür.\nUYGULA: Her önemli iddiayı \"Gözlem: ... Çıkarım: ... Öneri: ...\" diye yaz ve çıkarımın hangi gözleme dayandığını göster. Dayanağı olmayan çıkarımı \"varsayım\" diye işaretle ve nasıl doğrulanacağını yaz. Rakam ve kaynak yoksa uydurma. Birden çok yoruma açık veriyi tek yorumla sunma; alternatifini de yaz.\nHATA: Tek örnekten genel kural çıkarmak; varsayımı bulgu gibi sunmak; veri vermeden \"kitle bunu seviyor\" demek."
+  },
+  {
+   "id": "kampanya-hatti",
+   "konu": "strateji",
+   "baslik": "Kampanya: içerik hatları ve ölçüt",
+   "etiket": [
+    "kampanya plani",
+    "kampanya hatti",
+    "icerik hatti",
+    "kampanya fikri",
+    "icerik yonu",
+    "kampanya olcut",
+    "kampanya takvim"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Kampanya, tek bir büyük fikir ve ona bağlı üç beş içerik hattından oluşur. Her hattın amacı, biçimi ve ölçütü bellidir; hatlar birbirini tamamlar, tekrar etmez.\nUYGULA: Önce tek cümlelik kampanya fikrini yaz, sonra hatları çıkar (örn. bilgi, hikâye, katılım, hizmet). Her hat için amaç, biçim, kaç içerik, nerede yayın ve başarı ölçütünü yaz. Toplam iş yükünü ve maliyeti (çağrı ve üretim) ilk planda söyle; kısıtları (takvim, yasaklar) planın başında yaz. Başlamadan önce kullanıcının onayını al.\nHATA: Hatsız, tek tek fikirlerden oluşan liste; her içeriğe aynı mesajı koymak; ölçütsüz kampanya; maliyeti sona bırakmak."
+  },
+  {
    "id": "yazim-sirasi",
    "konu": "surec",
    "baslik": "Yazım sırası: fikirden taslağa",
@@ -721,6 +1371,133 @@
     "hakem"
    ],
    "metin": "KURAL: Bu yaklaşımda hikâye olaylar dizisi değil, yaşam değerlerinin yük değiştirdiği anlar zinciridir: her sahne, sekans ve bütün hikâye bir değeri olumludan olumsuza ya da tersine çevirir. Yapı bu değişimin düzenidir; kalıp değil seçimdir.\nUYGULA: Bir metni bu gözle incelerken sırayla sor: (1) Kontrol eden fikir ne? (2) Hangi değer sarsılıyor? (3) Sahnelerde yük değişiyor mu? (4) Çatışma tırmanıp geri dönülmez noktaya varıyor mu? (5) Kriz gerçek bir ikilem mi, doruk bu seçimin eylemi mi? (6) Karakter baskı altında seçimle açılıyor mu, alt metin var mı? (7) Tür sözü tutuluyor mu? Eksik halka için ilgili ilkeyi kullan; hepsini tek mesajda yığma.\nHATA: Yaklaşımı formül gibi uygulamak; her metni klasik yapıya zorlamak; kullanıcıya kitap adıyla ders vermek."
+  },
+  {
+   "id": "uretim-prompt-yapisi",
+   "konu": "uretim",
+   "baslik": "İstem yapısı: bir istem, bir plan",
+   "etiket": [
+    "video prompt",
+    "gorsel prompt",
+    "prompt yaz",
+    "prompt yapisi",
+    "istem yaz",
+    "yapay zeka video",
+    "yapay zeka gorsel",
+    "ai video"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: İyi bir üretim istemi tek bir planı somut anlatır: özne, eylem, mekân, ışık, kamera (kadraj ve hareket), tarz ve istenmeyenler. Soyut sıfat (\"etkileyici\", \"epik\") yerine görülen şey yazılır. Bir istemde tek net hareket olur.\nUYGULA: İstemi sırayla kur: kim ya da ne, ne yapıyor, nerede ve hangi ışıkta, kamera nerede ve nasıl hareket ediyor, genel tarz. Kamera dili için gerçek terimler kullan (yakın plan, yavaş yaklaşma, sabit kadraj). İstenmeyenleri ayrı satırda yaz (örn. yazı, logo, fazladan parmak). Araç İngilizce isteği daha iyi anlıyorsa istemi İngilizce yaz, yanına tek cümle Türkçe açıklama koy.\nHATA: Tek istemde üç ayrı hareket ve iki ayrı mekân istemek; \"sinematik, epik, muhteşem\" gibi içeriksiz sıfatlarla doldurmak."
+  },
+  {
+   "id": "uretim-kisa-planlar",
+   "konu": "uretim",
+   "baslik": "Kısa planlar üret, kurguda birleştir",
+   "etiket": [
+    "kisa planlar",
+    "kisa klip",
+    "uzun sahneyi bol",
+    "5 saniyelik",
+    "klipleri birlestir",
+    "plan plan uret",
+    "plana bol"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Yapay zekâ video araçları kısa sürede en tutarlı sonucu verir; süre uzadıkça özne bozulur, hareket kayar ve mantık dağılır. Uzun bir sahne, kısa ve bağımsız planlara bölünüp kurguda birleştirilir.\nUYGULA: Sahneyi birkaç saniyelik planlara böl (her plan tek eylem); her planın başlangıç ve bitiş durumunu yaz ki planlar birbirine bağlansın. Araç ilk ve son kareyi ya da referans görseli destekliyorsa kullan. Planlar arasındaki kesmeyi kurguda çöz (hareket üstünde kes, ses köprüsü kur). Üretilen klibin ilk ve son birkaç karesini kurguya pay olarak at.\nHATA: Bütün sahneyi tek uzun istemle üretmeye çalışmak; planların başlangıç ve bitiş durumunu belirlemeden üretmek (bağlanmazlar)."
+  },
+  {
+   "id": "uretim-tutarlilik",
+   "konu": "uretim",
+   "baslik": "Karakter, mekân ve stil tutarlılığı",
+   "etiket": [
+    "karakter tutarlilik",
+    "tutarlilik",
+    "her klipte yuz",
+    "yuz degisiyor",
+    "referans gorsel",
+    "ayni karakter",
+    "mekan tutarlilik",
+    "stil tutarlilik"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Tutarlılık yapay zekâ üretiminin en zor yanıdır: her üretim yeniden başlar ve yüz, kıyafet ve mekân kayabilir. Tutarlılık, sabit bir tanım ve görsel referansla zorlanır, şansa bırakılmaz.\nUYGULA: Karakter ve mekân için bir \"sabit tanım\" yaz (yüz, saç, kıyafet, renkler, ışık) ve her istemde kelimesi kelimesine aynen kullan. Mümkünse aynı referans görseli (ya da aynı karakter referansını) her planda ver. Önce karakteri ve mekânı ayrı üret, onaylanan görselden planlara geç. Tutarlılık zayıfsa planı yakından uzaklaştır: siluet, arkadan ya da ayrıntı planı tutarlılık gerektirmez. Aracın bu konudaki özelliklerini güncel belgeden doğrula.\nHATA: Her istemde karakteri farklı sözcüklerle tarif etmek; tutarlılığı araçtan beklemek ve kontrol etmemek."
+  },
+  {
+   "id": "uretim-zayif-noktalar",
+   "konu": "uretim",
+   "baslik": "Bilinen zayıflıklar: eller, yazı, kalabalık, hızlı hareket",
+   "etiket": [
+    "eller bozuk",
+    "el bozuk",
+    "parmak",
+    "yazi bozuk",
+    "yazi cikmiyor",
+    "kalabalik yuz",
+    "hizli hareket bozuk",
+    "agiz eslesme",
+    "dudak senkron",
+    "bozuk cikiyor"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Üretim modelleri belli yerlerde sık hata yapar: eller ve parmaklar, görüntü içindeki yazı ve logo, kalabalıktaki yüzler, hızlı karmaşık hareket, ağız ve dudak eşleşmesi, fiziksel temas ve nesne etkileşimi. Plan, bu yerleri yan geçecek şekilde tasarlanır; araçlar zamanla düzelir, bu yüzden güncel durumu kısa denemeyle ölç.\nUYGULA: Riskli ayrıntıyı kadrajdan çıkar ya da küçült (arkadan, siluet, uzaktan). Yazı ve logoyu üretime bırakma; kurguda üstüne ekle. Konuşan yüz gerekiyorsa sesi ve dudağı ayrı bir adımda çöz (kısa, sabit yakın plan). Hızlı hareketi yavaşlat, tek bir şeyin hareket etmesini iste. Bir planı üçüncü denemede tutturamadıysan planı basitleştir.\nHATA: Aynı bozuk planı sonsuza kadar yeniden üretmek (kredi yer); logoyu ve yazıyı modele çizdirmek."
+  },
+  {
+   "id": "uretim-kredi-ve-deneme",
+   "konu": "uretim",
+   "baslik": "Kredi: önce ucuz deneme, sonra tam kalite",
+   "etiket": [
+    "uretim kredisi",
+    "kredi bitiyor",
+    "kredi harca",
+    "deneme plani",
+    "ucuz deneme",
+    "ilk deneme",
+    "kac deneme",
+    "iterasyon",
+    "tam kalite uret"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Üretim araçlarında her deneme kredi yer. Önce kısa ve ucuz denemeyle yönü seç, sonra beğenilen yönü tam kalitede üret. Her denemede tek şey değişir; böylece neyin işe yaradığı bilinir.\nUYGULA: Üretimden önce toplam plan sayısını ve plan başına deneme bütçesini yaz (örn. plan başına en çok üç deneme). Önce en zor planı dene; o çalışmıyorsa kalanı üretmeye başlama. Her denemede neyi değiştirdiğini bir satırla not et (istem, referans, süre). Beğenileni hemen kaydet ve adlandır (plan numarası ve sürüm). Bütçe ve araç kredisi kullanıcının kararıdır: pahalı işten önce maliyeti söyle.\nHATA: Tam kalitede başlayıp ilk denemeleri pahalıya yapmak; birden çok şeyi aynı anda değiştirip sebebi bulamamak; bütçe yazmadan üretmek."
+  },
+  {
+   "id": "uretim-guvenli-kullanim",
+   "konu": "uretim",
+   "baslik": "Gerçek kişi, marka ve telif",
+   "etiket": [
+    "gercek kisi",
+    "telif hakki",
+    "marka logosu",
+    "yapay zeka etik",
+    "yapay zeka ile uretildi",
+    "uretildigini belirt",
+    "izinsiz"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Yapay zekâ ile üretilen işte gerçek kişinin yüzü ve sesi, bir markanın logosu ya da telifli bir eserin tarzı hassas konudur. Bu kararlar yapay zekâya bırakılmaz; izin, lisans ve platform kuralları kullanıcının sorumluluğundadır ve araçlara göre değişir.\nUYGULA: Gerçek kişiyi (kamu görevlisi dahil) ya da markayı üretmeden önce izin gerekip gerekmediğini kullanıcıya sor ve cevap gelmeden gerçek kişiyi canlandıran plan üretme. Logo ve yazıyı üretim yerine kurguda gerçek dosyadan ekle. Platformlar yapay zekâ ile üretilmiş işe etiket isteyebilir; güncel kuralı kullanıcıyla doğrula. Emin olmadığın hukuki konuda tahmin yürütme, \"doğrulanmalı\" yaz.\nHATA: Bir kişiyi ya da markayı izinsiz canlandırmak; hukuki durumu bildiğini varsaymak; bilmediği kuralı uydurmak."
   },
   {
    "id": "uc-perde",

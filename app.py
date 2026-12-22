@@ -2888,9 +2888,16 @@ BILGI_FILE = STATIC_DIR / konular.BILGI_DOSYA
 
 
 def knowledge_for(
-    config: dict[str, Any], person: dict[str, Any], message: str, history_tail: str
+    config: dict[str, Any],
+    person: dict[str, Any],
+    message: str,
+    history_tail: str,
+    kadro: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[str]]:
-    """Bu katılımcıya gidecek senaryo bilgisi: (isteme eklenecek blok, giden kart başlıkları)."""
+    """Bu katılımcıya gidecek uzman bilgisi: (isteme eklenecek blok, giden kart başlıkları).
+
+    kadro: bu mesajda konuşacak kişiler. Biri bir alanın (renk, kurgu...) uzmanıysa o alanın kartı başkasına gitmez.
+    """
     mode = config.get("bilgi", DEFAULT_CONFIG["bilgi"])
     if mode == "kapali":
         return "", []
@@ -2898,18 +2905,21 @@ def knowledge_for(
     if not data:
         return "", []
     data = konular.bilgi_birlestir(data, ogrenilen_aktif())  # kullanıcının onayladığı öğrenilenler
+    area = konular.bilgi_konu(person["ad"], person["rol"])  # uzmanlık alanı: kartlar ve çekirdek ona göre
+    covered = {a for p in kadro or [] if (a := konular.bilgi_konu(p["ad"], p["rol"])) in konular.BILGI_ALANLAR}
     chosen = (
         konular.bilgi_sec(
             data,
             message,
             history_tail[-BILGI_CONTEXT_CHARS:],
             rol=konular.bilgi_rol(f"{person['ad']} {person['rol']}", person["hakem"]),
-            oncelik=konular.bilgi_konu(person["ad"]),
+            oncelik=area,
+            kapsanan=covered,
         )
         if mode == "kartlar"
         else []
     )
-    return konular.bilgi_blok(data, chosen), [card["baslik"] for card in chosen]
+    return konular.bilgi_blok(data, chosen, konu=area), [card["baslik"] for card in chosen]
 
 
 def current_cards() -> list[dict]:
@@ -3375,8 +3385,9 @@ def knowledge_estimate(
     mode = config.get("bilgi", DEFAULT_CONFIG["bilgi"])
     titles: list[str] = []
     longest = 0
-    for person in {id(p): p for names in info["per_round"] for p in names}.values():
-        block, names = knowledge_for(config, person, message, history_tail)
+    people = list({id(p): p for names in info["per_round"] for p in names}.values())
+    for person in people:
+        block, names = knowledge_for(config, person, message, history_tail, people)
         longest = max(longest, len(block))
         titles += [name for name in names if name not in titles]
     return {"mod": mode if longest or mode == "kapali" else "yok", "kartlar": titles, "karakter": longest}
@@ -3746,7 +3757,7 @@ def run_speakers(
         cards_block = konular.cards_format(
             konular.cards_select(cards, user_message + "\n" + history[-CARD_CONTEXT_CHARS:])
         )
-        knowledge_block, _ = knowledge_for(config, person, user_message, history)
+        knowledge_block, _ = knowledge_for(config, person, user_message, history, info["plan"])
         prompt = build_prompt(
             engine,
             person["rol"],

@@ -16,7 +16,7 @@ Mac'te yerel olarak çalışan, Claude, Codex/ChatGPT ve Gemini komut satırı a
 - **Rol kütüphanesi ve hazır kadrolar**: yapım öncesinden sonrasına 34 rol (yazım, yapım, görüntü ve sanat, yapım sonrası, yapay zekâ ile üretim, Reels ve ajans, araştırma ve analiz) ve Reels / ajans kampanyası, araştırma masası, çekim hazırlığı, yapay zekâ ile üretim kadroları. Uzmanlar "gerekince" konuşur: ek katılımcının `tetik` sözcüklerinden biri mesajda geçince (model çağırmadan, sözcük eşleşmesiyle) ya da `@adı` ile. Bir role `.md`/`.txt` dosyasından uzmanlık (skill) metni yüklenebilir.
 - **Tür / stil** (odaya özel kısa tür kuralları) ve **çalışma şekli**: otomatik (varsayılan; mesaja göre, yönetici açıksa onun seçimiyle), sırayla, önce bağımsız sonra ortak karar, adım adım devir. Çağrı sayısı aynıdır; değişen, kimin kimin cevabını gördüğüdür. Otomatik seçim model çağırmaz: fikir/seçenek isteyen mesajda (en sonda toparlayan biri varsa) önce bağımsız, "adım adım", plan, üretim gibi işlerde devir, öbür durumlarda sırayla.
 - Roller yarış için değil birlikte daha iyisini çıkarmak için yazılmıştır: üreten ile itiraz eden farklı yapay zekâdır, her itiraz bir öneriyle gelir, en sonda konuşan kimin hangi fikrinden yararlandığını anar.
-- **Senaryo bilgisi**: `bilgi/` klasöründeki çekirdek ilkeler her çağrıya, 57 konu kartından mesajla ilgili olanlar (en çok 3) o çağrıya eklenir; Ayarlar'dan "yalnız çekirdek" ya da "kapalı" yapılır. Kartları değiştirince `python3 bilgi_yap.py` çalıştırın (`static/senaryo_bilgi.js` üretir).
+- **Uzman bilgisi**: her üye kendi alanının bilgisini alır. `bilgi/` klasöründeki senaryo çekirdeği (senaryo üyeleri) ya da `bilgi/alanlar.md` içindeki alan çekirdeği (renk, kurgu, sosyal medya, çekim, yapay zekâ üretimi, strateji uzmanları) her çağrıya, 94 konu kartından mesajla ilgili olanlar (en çok 3; alanı dışındaki karttan en çok 1) o çağrıya eklenir. Alan, üyenin adından (adı tanınmazsa rol metninin ilk parçasından) çıkarılır (`konular.bilgi_konu`). Ek çağrı yoktur. Ayarlar'dan "yalnız çekirdek" ya da "kapalı" yapılır. Kartları değiştirince `python3 bilgi_yap.py` çalıştırın (`static/senaryo_bilgi.js` üretir; kart dosyasının adı konusudur).
 - **Öğrenilenler**: haftalık takip ya da yapıştırılan kartlar `senaryo_ogrenilen.json` (veri klasöründe) içinde önce "bekliyor" olur; kullanıcı onaylarsa yerleşik kartlarla birleşir. Takip turunda GPT yalnız o turda `codex --search` ile canlı arar (kişisel not gitmez). Ayrıntı OKU.md.
 - Her eleştiride somut bir zayıflık ve uygulanabilir bir öneri istemesini model talimatına ekler.
 - Model yanıtlarını farklı renklerde, sade bir yerel web arayüzünde gösterir.
@@ -115,7 +115,7 @@ Bu yöntemle başlattıysanız sunucuyu kapatmak için Terminal'de `Control-C` t
 - `Yazı Odası.app`: Terminal açmadan başlatan ve sayfayı açan Dock uygulaması
 - `Yazı Odası Durdur.app`: Sunucuyu güvenli biçimde durduran yardımcı uygulama
 - `launcher/`: Yerel Swift başlatıcının, güvenli durdurucunun ve simgelerin kaynakları
-- `bilgi/`, `bilgi_yap.py`, `static/senaryo_bilgi.js`: Senaryo bilgisi kartlarının kaynağı, derleyicisi ve derlenmiş hâli (uzantısı .js ama içi düz JSON; eski güncelleyiciler de alabilsin diye)
+- `bilgi/`, `bilgi_yap.py`, `static/senaryo_bilgi.js`: Uzman bilgisi (senaryo ve diğer alanlar) kartlarının ve alan çekirdeklerinin kaynağı, derleyicisi ve derlenmiş hâli (uzantısı .js ama içi düz JSON; eski güncelleyiciler de alabilsin diye)
 - `belge.py`: Belge yükleme, PDF/metin okuma, bölümleme ve ilgili bölümü seçme
 - `konular.py`: Konu ve oda düzeni (oluşturma, seçme, ad değiştirme, arşivleme), oda ağacı, harita matematiği, genel akış ve katkı ölçümü
 - `static/harita.js`: Harita düzenleyici, verimlilik kartları ve geri oynatma
@@ -188,7 +188,7 @@ Mesaj kutusunun üstündeki **📎 Belge ekle** düğmesiyle bir senaryo ya da m
 ## Uygulama ayarları ve oda ayarları
 
 - **Uygulama ayarları** sol alttaki ad satırından açılır (Claude'un ayar ekranına benzer: solda arama + bölümler, sağda satırlar; `#appSettings`). Profil ve Kişiselleştirme sunucuda `profil.json`'a yazılır (`GET/POST /api/genel`, `islem: "profil"`); doluysa ve "gönder" açıksa her istemin başına `KULLANICI HAKKINDA` notu eklenir (moderatöre yalnız hitap, iş ve hakkında). Bildirim ve model adları (`GENERAL_ONLY`) `islem: "ayar"` ile genel ayara yazılır, oda ayarına dokunmaz. Görünüm (yazı boyutu, mesaj aralığı, sağ panel), ses (kiminle başlasın, susma süresi, okuma hızı ve sesi) ve profil rengi tarayıcıda saklanır. **Dil** (Profil bölümü): Türkçe varsayılan, İngilizce seçilebilir; seçim `profil.json`'da `dil` alanında durur. Arayüz metinleri çalışma anında `static/dil.js` ile `static/dil_en.js` sözlüğünden çevrilir; İngilizcede modellere her çağrıda yanıtı İngilizce yazmaları söylenir (biçim etiketleri YANIT:, GOREV: vb. Türkçe kalır, ek çağrı yok). Modellere giden uzun istemler, 57 senaryo bilgi kartı ve eski sohbetler Türkçe kalır. Gizlilik bölümünde veri klasörü gösterilir, Mac'te Finder'da açılır (`islem: "klasor"`).
-- **Oda ayarları** üstteki ⚙: roller, tur, çalışma şekli, senaryo bilgisi, yönetici ve çağrı sınırı, katılım, ek katılımcılar (genel ya da yalnız bu oda).
+- **Oda ayarları** üstteki ⚙: roller, tur, çalışma şekli, uzman bilgisi, yönetici ve çağrı sınırı, katılım, ek katılımcılar (genel ya da yalnız bu oda).
 
 ## Dikte ve sesli okuma
 

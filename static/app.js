@@ -413,7 +413,7 @@ function renderCost() {
   if (lastEstimate.kartlar && lastEstimate.kartlar.length) text += ` · kartlar: ${lastEstimate.kartlar.join(", ")}`;
   const knowledge = lastEstimate.bilgi;
   if (knowledge && lastEstimate.toplam && (knowledge.mod === "kartlar" || knowledge.mod === "cekirdek")) {
-    text += knowledge.kartlar.length ? ` · senaryo bilgisi: ${knowledge.kartlar.join(", ")}` : " · senaryo bilgisi: çekirdek ilkeler";
+    text += knowledge.kartlar.length ? ` · uzman bilgisi: ${knowledge.kartlar.join(", ")}` : " · uzman bilgisi: çekirdek ilkeler";
   }
   text += realCallsText();
   ui.costLine.textContent = text;
