@@ -47,7 +47,11 @@ BACKUP_DIR = ".yedek"
 # Güncellemenin yeni eklediği dosyalar (önceki sürüme dönülürken silinir).
 NEW_LIST = "_yeni.json"
 SMOKE_TIMEOUT = 30
-
+# Konu denemesi: yeni sürüm kullanıcının konularıyla açılıyor mu? Yalnız bu YAPI dosyaları geçici klasöre kopyalanır;
+# sohbet, not, belge, kart ve senaryo hiçbir zaman kopyalanmaz.
+YAPI_DOSYALARI = ("konu.json", "oda.json", "kadro.json", "yol.json")
+YAPI_BOYUT = 1_000_000
+YAPI_EN_COK = 4000
 
 class UpdateError(Exception):
     """Kullanıcıya olduğu gibi gösterilebilecek Türkçe hata."""
@@ -196,11 +200,12 @@ def check(root: Path, get: Fetcher = fetch) -> dict:
     }
 
 
-def apply(root: Path, get: Fetcher = fetch) -> dict:
+def apply(root: Path, get: Fetcher = fetch, veri: Path | None = None) -> dict:
     """Yeni sürümü indirir, doğrular, yedekler ve yerine koyar.
 
     Her şey doğrulanmadan hiçbir dosya değiştirilmez; yazma sırasında hata olursa
-    eskiler geri konur.
+    eskiler geri konur. `veri` verilirse yeni sürüm, o klasördeki konuların yapı
+    dosyalarının geçici bir kopyasıyla da denenir (bkz. smoke_check); açılmazsa eskisi geri konur.
     """
     manifest = _load_manifest(get)
     local = local_version(root)
@@ -245,7 +250,7 @@ def apply(root: Path, get: Fetcher = fetch) -> dict:
             done.append(rel)
         backup.mkdir(parents=True, exist_ok=True)
         (backup / NEW_LIST).write_text(json.dumps(added), encoding="utf-8")
-        problem = smoke_check(root)
+        problem = smoke_check(root, veri)
         if problem:
             raise UpdateError(f"Yeni sürüm açılmadı ({problem})")
     except Exception as exc:
@@ -275,33 +280,108 @@ def _restore(root: Path, backup: Path, done: list[str]) -> None:
             pass
 
 
-def smoke_check(root: Path) -> str:
-    """Yeni program dosyaları gerçekten açılıyor mu? Boş bir veri klasörüyle `import app` dener.
+IMPORT_KODU = "import sys; sys.path.insert(0, sys.argv[1]); import app"
+# Açılışın yaptığı iş (startup, port 0) ve ekranın ilk açılışta istediği yükler; hangisi düşerse adı söylenir.
+KONU_KODU = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import app
 
-    Sunucuyu başlatmaz, kullanıcı verisine dokunmaz. Sorun yoksa "" döner, varsa kısa neden.
+
+def dene(ad, islev):
+    try:
+        return islev()
+    except Exception as exc:
+        sys.exit(f"mevcut konuların yapısı açılamadı: {ad}: {type(exc).__name__}: {exc}")
+
+
+dene("startup", app.startup).server_close()
+for ad in ("topics_payload", "kadro_payload", "yol_payload", "project_payload", "front_payload"):
+    dene(ad, getattr(app, ad))
+"""
+
+
+def _yapi_kopyala(veri: Path, hedef: Path) -> int:
+    """Konuların yalnız yapı dosyalarını `hedef` altına kopyalar; kaç dosya kopyalandığını döner.
+
+    Kopyalananlar: konular/aktif.json, her konuda konu.json ve yol.json, her odada oda.json ve kadro.json.
+    Sohbet, not, belge, kart, senaryo, ekran karesi kopyalanmaz. Kısayol (symlink), büyük dosya ve
+    `_` ile başlayan (arşiv) klasörler atlanır. `veri` yalnız okunur.
     """
-    if os.environ.get("AI_CHAT_NO_SMOKE") == "1" or not (root / "app.py").is_file():
-        return ""
-    with tempfile.TemporaryDirectory(prefix="yazi-odasi-deneme-") as data:
-        env = dict(os.environ, AI_CHAT_DATA_DIR=data, AI_CHAT_NO_UPDATE="1", PYTHONDONTWRITEBYTECODE="1")
-        code = "import sys; sys.path.insert(0, sys.argv[1]); import app"
+    kaynak = Path(veri) / "konular"
+    sayi = 0
+
+    def al(klasor: Path, adlar: tuple[str, ...], oradan: Path) -> None:
+        nonlocal sayi
+        for ad in adlar:
+            dosya = klasor / ad
+            try:
+                if sayi >= YAPI_EN_COK or dosya.is_symlink() or not dosya.is_file() or dosya.stat().st_size > YAPI_BOYUT:
+                    continue
+                hedef_dosya = hedef / oradan / ad
+                hedef_dosya.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(dosya, hedef_dosya)
+            except OSError:
+                continue
+            sayi += 1
+
+    def klasorler(taban: Path) -> list[Path]:
         try:
-            result = subprocess.run(
-                [sys.executable, "-c", code, str(root)],
-                cwd=data,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=SMOKE_TIMEOUT,
-            )
-        except subprocess.TimeoutExpired:
-            return "açılış çok uzun sürdü"
-        except OSError as exc:
-            return f"denenemedi: {exc}"
+            return sorted(p for p in taban.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith("_"))
+        except OSError:
+            return []
+
+    al(kaynak, ("aktif.json",), Path("konular"))
+    for konu in klasorler(kaynak):
+        yer = Path("konular") / konu.name
+        al(konu, ("konu.json", "yol.json"), yer)
+        for oda in klasorler(konu / "odalar"):
+            al(oda, ("oda.json", "kadro.json"), yer / "odalar" / oda.name)
+    return sayi
+
+
+def _deneme(root: Path, data: str, code: str) -> str:
+    """`code`'u yeni program dosyalarıyla, `data` veri klasörüyle ayrı süreçte koşar. Sorun yoksa "", varsa kısa neden."""
+    env = dict(
+        os.environ, AI_CHAT_DATA_DIR=data, AI_CHAT_NO_UPDATE="1", AI_CHAT_PORT="0", PYTHONDONTWRITEBYTECODE="1"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(root)],
+            cwd=data,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=SMOKE_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return "açılış çok uzun sürdü"
+    except OSError as exc:
+        return f"denenemedi: {exc}"
     if result.returncode == 0:
         return ""
     lines = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
     return (lines[-1] if lines else f"çıkış kodu {result.returncode}")[:200]
+
+
+def smoke_check(root: Path, veri: Path | None = None) -> str:
+    """Yeni program dosyaları gerçekten açılıyor mu?
+
+    1) Boş bir veri klasörüyle `import app` dener. 2) `veri` verildiyse ve içinde konu varsa, konuların YAPI
+    dosyalarını geçici klasöre kopyalayıp yeni kodla açılışı (startup) ve ilk ekran yüklerini dener.
+    Sunucuyu gerçekten başlatmaz, gerçek veri klasörüne hiçbir şey yazmaz, sohbet ve belgeleri kopyalamaz.
+    Sorun yoksa "" döner, varsa kısa neden.
+    """
+    if os.environ.get("AI_CHAT_NO_SMOKE") == "1" or not (root / "app.py").is_file():
+        return ""
+    with tempfile.TemporaryDirectory(prefix="yazi-odasi-deneme-") as data:
+        problem = _deneme(root, data, IMPORT_KODU)
+    if problem or veri is None:
+        return problem
+    with tempfile.TemporaryDirectory(prefix="yazi-odasi-konu-denemesi-") as data:
+        if not _yapi_kopyala(Path(veri), Path(data)):
+            return ""
+        return _deneme(root, data, KONU_KODU)
 
 
 # ---- önceki sürüme dönüş -------------------------------------------------

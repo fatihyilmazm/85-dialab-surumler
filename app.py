@@ -6672,7 +6672,7 @@ def _guncelle_uygula(args, kaynak):
             raise ValueError("Bir iş sürerken güncellenemez.")
         restarting = False
         try:
-            result = guncelle.apply(ROOT)
+            result = guncelle.apply(ROOT, veri=DATA_DIR)
             restarting = bool(result["guncellendi"])
         except guncelle.UpdateError as exc:
             raise ValueError(str(exc)) from None
@@ -7881,7 +7881,7 @@ def auto_update_step(now: float | None = None) -> str:
         return "bakildi"
     run_state.update(phase="update", notice=f"Yeni sürüm {found.get('uzak')} kuruluyor…")
     try:
-        result = guncelle.apply(ROOT)
+        result = guncelle.apply(ROOT, veri=DATA_DIR)
     except Exception as exc:  # doğrulama, açılış denemesi ya da yazma hatası: eskisi yerinde kaldı
         OTO_DURUM.update(atla=found.get("uzak", ""), hata=str(exc)[:300])
         hata_kaydet("güncelleme", f"{found.get('uzak')} kendiliğinden kurulamadı: {exc}")
@@ -12321,7 +12321,7 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         run_state.update(phase="update", notice="Güncelleniyor…")
         try:
-            result = guncelle.apply(ROOT)
+            result = guncelle.apply(ROOT, veri=DATA_DIR)
         except guncelle.UpdateError as exc:
             run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
             self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
