@@ -266,12 +266,13 @@
             <div id="baglaProjeler" hidden>
               <p>Hangi projeler bağlansın? Bağlı olanlar işaretli görünür ve yanlarında son çalışma yazar; istediğin zaman kesebilirsin.</p>
               <div id="baglaListe" class="bagla-liste"></div>
+              <label class="check-line bagla-paylas"><input id="baglaPaylas" type="checkbox" /> Yeni bağladığım projelerde sohbeti de paylaş (her tur sonunda kısa özet; istenince son mesajlar; belgeler gitmez)</label>
               <div class="approval-actions">
                 <button id="baglaOnay" type="button" class="update-now">Bağla ve talimatı kopyala</button>
                 <button id="baglaVazgec" type="button" class="ghost-button small">Geri</button>
               </div>
             </div>
-            <p>Bağlayınca kısa bir talimat kopyalanır; onu bağlamak istediğin Claude ya da Codex projesine yapıştır. Proje oda ve kişi adlarını görür, sohbetlerin ve belgelerin gitmez. Claude'a anında haber gidebilir (Ayarlar'da uyandırma kuruluysa); Codex'e anında haber gitmez, sen sorunca bakar.</p>
+            <p>Bağlayınca kısa bir talimat kopyalanır; onu bağlamak istediğin Claude ya da Codex projesine yapıştır. Proje oda ve kişi adlarını görür; sohbetin yalnız yukarıdaki kutuyu işaretlersen gider, belgelerin hiçbir zaman gitmez. Claude'a anında haber gidebilir (Ayarlar'da uyandırma kuruluysa); Codex'e anında haber gitmez, sen sorunca bakar.</p>
             <textarea id="baglaMetin" rows="7" readonly hidden aria-label="Kopyalanacak talimat"></textarea>
             <div class="approval-actions">
               <button id="baglaKapat" type="button" class="ghost-button small">Kapat</button>
@@ -1058,7 +1059,7 @@
               <span class="version-actions"><button type="button" id="resOku" class="ghost-button small">Resolve'u oku</button></span>
             </div>
             <div class="as-row">
-              <div><b>Rapor köprüsü klasörü</b><small>"Raporla bitir" raporları, Resolve sonuçları ve yanıtın altında "Claude'a gönder" dediğin metinler bu klasöre dosya olarak yazılır; Claude projesi oradan okur. Sohbet geçmişin ve belgelerin yazılmaz. Boşsa kapalıdır.</small></div>
+              <div><b>Rapor köprüsü klasörü</b><small>"Raporla bitir" raporları, Resolve sonuçları ve yanıtın altında "Claude'a gönder" dediğin metinler bu klasöre dosya olarak yazılır; Claude projesi oradan okur. Sohbet geçmişin yalnız bir projede "Sohbeti paylaş"ı açarsan (kısa tur özeti ve istenen son mesajlar) yazılır, belgelerin hiçbir zaman yazılmaz. Boşsa kapalıdır.</small></div>
               <span class="version-actions"><input id="kopruKlasor" class="as-input" type="text" maxlength="300" autocomplete="off" placeholder="/Users/ad/Downloads/CLAUDE/Dialab_Koprusu" aria-label="Rapor köprüsü klasörü" /> <button type="button" id="kopruKaydet" class="ghost-button small">Kaydet</button></span>
             </div>
             <div class="as-row">
@@ -1066,7 +1067,7 @@
               <span class="version-actions"><button type="button" id="genelBaglaClaude" class="ghost-button small">Claude'uma bağla</button> <button type="button" id="genelBaglaCodex" class="ghost-button small">Codex'ime bağla</button></span>
             </div>
             <div class="as-row">
-              <div><b>Claude'a bağlı projeler</b><small>Claude projesi yalnız işaretlediğin projelere iş bırakabilir; o projelerin oda ve kişi adlarını görür. Sohbetlerin ve belgelerin gitmez. Moderatör ve Geliştirme odası bağlanamaz. Hiçbiri işaretli değilse Claude hiçbir projeye iş veremez.</small></div>
+              <div><b>Claude'a bağlı projeler</b><small>Claude projesi yalnız işaretlediğin projelere iş bırakabilir; o projelerin oda ve kişi adlarını görür. Sohbetlerin ve belgelerin gitmez; yalnız "Sohbeti paylaş"ı işaretlediğin projede her tur sonunda kısa bir özet köprüye yazılır ve Claude son mesajları isteyebilir (belgeler yine gitmez; kapatınca o kayıtlar silinir). Geliştirme odası bağlanabilir ama oraya bırakılan görev hep onayını bekler; Moderatör bağlanamaz. Hiçbiri işaretli değilse Claude hiçbir projeye iş veremez.</small></div>
               <div id="gorevBaglar" class="gorev-baglar"></div>
             </div>
             <label class="as-row">

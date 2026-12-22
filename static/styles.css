@@ -565,6 +565,7 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .bagla-isik[hidden] { display: none; }
 .bagla-isik.on { background: var(--gpt); opacity: 1; box-shadow: 0 0 0 3px rgba(115, 217, 160, 0.18); }
 .bagla-box .approval-actions { margin-bottom: 8px; }
+.bring-box .bagla-paylas { margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .bagla-liste { display: grid; gap: 6px; margin: 0 0 10px; }
 .bagla-satir { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; font-size: 13px; }
 .bagla-satir .bagla-isik { margin-right: -2px; }
@@ -1301,7 +1302,8 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .gorev-baglar { display: grid; gap: 6px; min-width: 170px; max-width: 280px; }
 .gorev-baglar:has(.gorev-proje) { min-width: 250px; max-width: 320px; }
 .gorev-baglar .check-line { font-size: 13px; font-weight: 500; }
-.gorev-proje { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.gorev-proje { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: center; gap: 4px 16px; padding: 4px 0; }
+.gorev-proje > .check-line:first-child { grid-column: 1 / -1; }
 .gorev-oto-etiket { color: var(--muted); }
 .gorev-oto-not { color: #e0b265; }
 .gorev-yanit-satir { font-size: 13px; font-weight: 500; }

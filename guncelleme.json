@@ -1,28 +1,28 @@
 {
-  "surum": "0.42.0",
-  "notlar": "Moderatör artık uygulamanın ayarlarını kendisi yönetir: bildirim, dil, profil, görünüm, ses, odalar, kişiler, zamanlı turlar, Resolve, Blender ve Claude köprüsü; silme, kredi harcayan, yayınlayan ve yetki genişleten işler onayını bekler, gizli anahtarı yalnız sen girersin. Bağladığın Claude ya da Codex de aynı işleri köprü klasöründen yapabilir (Ayarlar > \"Claude ayarları değiştirebilsin\"). Çağrı sayısı değişmez.",
+  "surum": "0.43.0",
+  "notlar": "Claude artık Dialab'daki sohbeti de görebilir, ama yalnız senin izninle: her projede yeni \"Sohbeti paylaş\" seçeneği var (varsayılan kapalı; Ayarlar › Resolve köprüsü'nde ya da Bağla menüsünde). Açınca her tur bitince köprüye kısa bir tur özeti yazılır (kim konuştu, kaç çağrı harcandı, son söz; model çağrısı yok, Claude'u uyandırmaz). Claude son mesajları ücretsiz de isteyebilir (en çok 60 mesaj, saatte 30 istek). Belgeler hiçbir zaman gitmez; paylaşımı kapatınca o projenin kayıtları silinir. Geliştirme odası artık Claude'a bağlanabilir (Moderatör bağlanamaz); oraya bırakılan görev hiçbir zaman onaysız çalışmaz, hep kartta onayını bekler. Moderatör ve köprü \"kopru.sohbet\" ayarıyla paylaşımı yönetebilir; açmak her zaman onay kartı ister.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "b91d59f4d2ab456599da48b92a8a3cc99f87ca7a10aa036c9406e6ee001b6cc0",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "6c17554dba43398fe2fba3e3c6fa2dac4695faa18b6e61aa72342cdc56fe7852",
-    "app.py": "b52527b5e607c473caf7ed98735694a4fd67c1d084c65b7447173276ae6520d9",
+    "VERSION": "45cf252eabfb9874cf77978f8074fddb21798cd05a2ba646116b3999024fd35d",
+    "app.py": "f186a7c6365f8907f4d2221f4ec466cba91df136d30fc9ce5bdd7126e01c40f0",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "96940b3a62e0e96a7dd142f9a19c85674032bc7b96bbfb485535b3be714a0f1c",
     "konular.py": "361077922d5ee7c07df0bd56c3e2d3eee95b4fbf83b88561ddec352f356de319",
     "static/app.js": "4048a291fbfaf9aa97e8be4bd32715c2474412aa14db259618b8efe96b169df4",
     "static/arac.js": "bfb2556b328b12130c98e0bea6fc7680829b9022b40867cfb246169f4da55622",
-    "static/degisiklikler.js": "7317ed0957056229694458a4976db89003cdcb60667f1a99552e4a2c08fea57f",
+    "static/degisiklikler.js": "1d3dfc73fb4e38b18b0fa51c1afadaebdcb0bede927c54934ca13865499046ab",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "1f28c59a4eb9d60ab29a36a832e029eda9103f9d6e92cd94300771a2ced57c27",
-    "static/gorev.js": "ae279f1e99612dcf405883b0c85550a8c3c35b666750f343cf3ebb4bd864caf3",
+    "static/dil_en.js": "01fe0b2d774d78192c2a7eec47e3b1a6cb2dfd58ae3159b0d92515a658b64caa",
+    "static/gorev.js": "bdbc9b3769279b18372bc7d8b2f3f91682d5859b8619a22fcd35142c224f7721",
     "static/harita.js": "fd9231e99191f80be218aee34a87c87cfbfee3f52717130da4badd82a76ba35e",
-    "static/index.html": "697ef4ad7096aa560498640d678f0ef3002471f51da5f9030f4e2354a0af1b3b",
+    "static/index.html": "8ded720d40f344a3887563e635b0238652e37280bc60c738e0c5422da5294506",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/resolve.js": "686389234e8d33b0ed0d664de65127635e9bb9f14b962e18375076826d808927",
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "732a772af461c18bdbe48ce86c156c13238386e11775bef1f947370294e15ec4",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "532fd29a54b9722b0c3e67c5f8b924dbd0055bda19585738d3e1547bd7c532f5"
+    "static/styles.css": "8833689040f7c442484c4676230d2ff050a43d7b4f5baf966d8fde7c47e604f7"
   }
 }

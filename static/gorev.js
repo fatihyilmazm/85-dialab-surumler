@@ -208,18 +208,36 @@
       otoKutu.type = "checkbox";
       otoKutu.className = "gorev-oto";
       otoKutu.checked = Boolean(proje.bagli && proje.oto);
-      otoKutu.disabled = !proje.bagli;
+      otoKutu.disabled = !proje.bagli || proje.gelistirme;
       otoKutu.dataset.id = proje.id;
       const otoYazi = document.createElement("span");
       otoYazi.textContent = "Onaysız";
+      if (proje.gelistirme) otoEtiket.title = "Geliştirme odası uygulamayı ve kodu yönetir: görevleri hep senin onayını bekler.";
       otoEtiket.append(otoKutu, otoYazi);
+      const sohbetEtiket = document.createElement("label");
+      sohbetEtiket.className = "check-line gorev-oto-etiket";
+      sohbetEtiket.title = "Açıkken her tur sonunda köprüye kısa bir özet düşer ve Claude son mesajları isteyebilir. Belgeler gitmez.";
+      const sohbetKutu = document.createElement("input");
+      sohbetKutu.type = "checkbox";
+      sohbetKutu.className = "gorev-sohbet";
+      sohbetKutu.checked = Boolean(proje.bagli && proje.sohbet);
+      sohbetKutu.disabled = !proje.bagli;
+      sohbetKutu.dataset.id = proje.id;
+      const sohbetYazi = document.createElement("span");
+      sohbetYazi.textContent = "Sohbeti paylaş";
+      sohbetEtiket.append(sohbetKutu, sohbetYazi);
       kutu.addEventListener("change", () => {
-        otoKutu.disabled = !kutu.checked;
-        if (!kutu.checked) otoKutu.checked = false;
+        otoKutu.disabled = !kutu.checked || Boolean(proje.gelistirme);
+        sohbetKutu.disabled = !kutu.checked;
+        if (!kutu.checked) {
+          otoKutu.checked = false;
+          sohbetKutu.checked = false;
+        }
         baglarKaydet();
       });
       otoKutu.addEventListener("change", baglarKaydet);
-      satir.append(etiket, otoEtiket);
+      sohbetKutu.addEventListener("change", baglarKaydet);
+      satir.append(etiket, otoEtiket, sohbetEtiket);
       el.baglar.append(satir);
     }
   }
@@ -271,7 +289,8 @@
   async function baglarKaydet() {
     const konular = [...el.baglar.querySelectorAll("input.gorev-bagli")].filter((k) => k.checked).map((k) => k.dataset.id);
     const oto = [...el.baglar.querySelectorAll("input.gorev-oto")].filter((k) => k.checked && konular.includes(k.dataset.id)).map((k) => k.dataset.id);
-    const govde = { islem: "baglar", konular, oto, yonet: el.yonet.checked, ayar: el.ayar.checked };
+    const sohbet = [...el.baglar.querySelectorAll("input.gorev-sohbet")].filter((k) => k.checked && konular.includes(k.dataset.id)).map((k) => k.dataset.id);
+    const govde = { islem: "baglar", konular, oto, sohbet, yonet: el.yonet.checked, ayar: el.ayar.checked };
     if (el.gunluk && el.gunluk.value !== "") {
       const gunluk = Number(el.gunluk.value);
       if (!Number.isInteger(gunluk) || gunluk < 0 || gunluk > 500) {
@@ -303,6 +322,7 @@
     projeler: $("#baglaProjeler"),
     liste: $("#baglaListe"),
     onay: $("#baglaOnay"),
+    paylas: $("#baglaPaylas"),
     geri: $("#baglaVazgec"),
     kapat: $("#baglaKapat"),
     metin: $("#baglaMetin"),
@@ -352,7 +372,7 @@
       bg.not.textContent = "Önce Ayarlar › Resolve köprüsü'nde köprü klasörünü seç.";
       kapali = true;
     } else if (!secilebilir) {
-      bg.not.textContent = "Bağlanabilecek proje yok: Moderatör ve Geliştirme odası uygulamayı ve kodu yönettiği için bağlanmaz.";
+      bg.not.textContent = "Bağlanabilecek proje yok: Moderatör uygulamayı yönettiği için bağlanmaz.";
       kapali = true;
     }
     bg.claude.disabled = kapali;
@@ -382,7 +402,7 @@
     ad.textContent = proje.ad;
     const son = document.createElement("small");
     son.className = "bagla-son";
-    son.textContent = proje.bagli ? sonYazisi(proje) : "Bağlı değil";
+    son.textContent = proje.bagli ? sonYazisi(proje) + (proje.sohbet ? " · sohbet paylaşılıyor" : "") : "Bağlı değil";
     satir.append(kutu, isik, ad, son);
     if (proje.bagli) {
       const kes = document.createElement("button");
@@ -429,7 +449,9 @@
     }
     bg.onay.disabled = true;
     try {
-      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "bagla", konular: secili, kim: bgKim, ac: true }) });
+      const govde = { islem: "bagla", konular: secili, kim: bgKim, ac: true };
+      if (bg.paylas.checked) govde.sohbet = true;
+      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify(govde) });
       listeCiz();
       baglarCiz();
       let kopyalandi = false;
