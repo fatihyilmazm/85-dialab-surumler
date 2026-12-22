@@ -236,7 +236,8 @@
             <input id="docInput" type="file" accept=".pdf,.txt,.md,.markdown,.fountain" hidden />
             <button id="docAttach" class="attach-button" type="button">📎 Belge ekle</button>
             <button id="bringButton" class="attach-button" type="button" title="Başka bir yapay zekâdaki bilgilerini ve brief'ini getirmek için hazır prompt'u kopyalar. Model çağırmaz.">📋 Bilgilerimi getir</button>
-            <button id="baglaButton" class="attach-button" type="button" aria-controls="baglaBox" aria-expanded="false" title="Bu projeyi kendi Claude'una ya da Codex'ine bağlar ve onlara yapıştıracağın kısa talimatı kopyalar. Model çağırmaz.">🔗 Bağla</button>
+            <button id="baglaButton" class="attach-button" type="button" aria-controls="baglaBox" aria-expanded="false" title="Projelerini kendi Claude'una ya da Codex'ine bağlar ve onlara yapıştıracağın kısa talimatı kopyalar. Model çağırmaz.">🔗 Bağla</button>
+            <span id="baglaDurum" class="bagla-isik" role="img" hidden></span>
             <span id="dictStatus" class="doc-hint" role="status"></span>
             <span id="docChip" class="doc-chip" hidden>
               <span id="docName" class="doc-name"></span>
@@ -256,16 +257,23 @@
             </div>
           </div>
           <div id="baglaBox" class="bring-box bagla-box" hidden>
-            <p class="bagla-baslik">Bu projeyi kendi yapay zekâna bağla</p>
+            <p class="bagla-baslik">Projelerini kendi yapay zekâna bağla</p>
             <p id="baglaNot" role="status"></p>
-            <div class="bagla-secenek">
+            <div id="baglaAdim" class="bagla-secenek">
               <button id="baglaClaude" type="button" class="update-now">Claude'uma bağla</button>
               <button id="baglaCodex" type="button" class="update-now">Codex'ime bağla</button>
+            </div>
+            <div id="baglaProjeler" hidden>
+              <p>Hangi projeler bağlansın? Bağlı olanlar işaretli görünür ve yanlarında son çalışma yazar; istediğin zaman kesebilirsin.</p>
+              <div id="baglaListe" class="bagla-liste"></div>
+              <div class="approval-actions">
+                <button id="baglaOnay" type="button" class="update-now">Bağla ve talimatı kopyala</button>
+                <button id="baglaVazgec" type="button" class="ghost-button small">Geri</button>
+              </div>
             </div>
             <p>Bağlayınca kısa bir talimat kopyalanır; onu bağlamak istediğin Claude ya da Codex projesine yapıştır. Proje oda ve kişi adlarını görür, sohbetlerin ve belgelerin gitmez. Claude'a anında haber gidebilir (Ayarlar'da uyandırma kuruluysa); Codex'e anında haber gitmez, sen sorunca bakar.</p>
             <textarea id="baglaMetin" rows="7" readonly hidden aria-label="Kopyalanacak talimat"></textarea>
             <div class="approval-actions">
-              <button id="baglaKaldir" type="button" class="ghost-button small" hidden>Bağlantıyı kaldır</button>
               <button id="baglaKapat" type="button" class="ghost-button small">Kapat</button>
             </div>
           </div>
@@ -1052,6 +1060,10 @@
             <div class="as-row">
               <div><b>Rapor köprüsü klasörü</b><small>"Raporla bitir" raporları, Resolve sonuçları ve yanıtın altında "Claude'a gönder" dediğin metinler bu klasöre dosya olarak yazılır; Claude projesi oradan okur. Sohbet geçmişin ve belgelerin yazılmaz. Boşsa kapalıdır.</small></div>
               <span class="version-actions"><input id="kopruKlasor" class="as-input" type="text" maxlength="300" autocomplete="off" placeholder="/Users/ad/Downloads/CLAUDE/Dialab_Koprusu" aria-label="Rapor köprüsü klasörü" /> <button type="button" id="kopruKaydet" class="ghost-button small">Kaydet</button></span>
+            </div>
+            <div class="as-row">
+              <div><b>Dialab'ı kendi yapay zekâna bağla</b><small>Claude ya da Codex'in köprü klasörünü okuyup iş bırakabilmesi için kısa bir talimat kopyalar; hiçbir projeyi kendiliğinden bağlamaz. Hangi projelere iş verilebileceğini aşağıdan ya da sohbetin altındaki Bağla düğmesinden seçersin. Model çağırmaz.</small><small id="genelBaglaNot" class="as-note" role="status"></small><small id="genelBaglaMetin" class="as-note bagla-pre" hidden></small></div>
+              <span class="version-actions"><button type="button" id="genelBaglaClaude" class="ghost-button small">Claude'uma bağla</button> <button type="button" id="genelBaglaCodex" class="ghost-button small">Codex'ime bağla</button></span>
             </div>
             <div class="as-row">
               <div><b>Claude'a bağlı projeler</b><small>Claude projesi yalnız işaretlediğin projelere iş bırakabilir; o projelerin oda ve kişi adlarını görür. Sohbetlerin ve belgelerin gitmez. Moderatör ve Geliştirme odası bağlanamaz. Hiçbiri işaretli değilse Claude hiçbir projeye iş veremez.</small></div>

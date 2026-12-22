@@ -32,6 +32,7 @@
 
   const TUR = { gorev: "Görev", oda_ac: "Oda aç", proje_ac: "Proje aç" };
   const YOKLAMA_MS = 2000;
+  const ISIK_YENILE = 15; // her 15 yoklamada (30 sn) bağlı projeler ve son çalışma yeniden okunur; ücretsiz
   let say = 0;
   let veri = { gorevler: [], projeler: [], yonet: false, klasor: "" };
 
@@ -287,37 +288,116 @@
     }
   }
 
-  // ---- sohbetin altındaki "Bağla" menüsü: bu projeyi Claude'una ya da Codex'ine bağlar, talimatı kopyalar -------------
+  // ---- sohbetin altındaki "Bağla" menüsü: Claude mu Codex mi → projeler → bağla ve talimatı kopyala; durum ışığı -------------
   const bg = {
     dugme: $("#baglaButton"),
+    isik: $("#baglaDurum"),
     kutu: $("#baglaBox"),
     not: $("#baglaNot"),
+    adim: $("#baglaAdim"),
     claude: $("#baglaClaude"),
     codex: $("#baglaCodex"),
-    kaldir: $("#baglaKaldir"),
+    projeler: $("#baglaProjeler"),
+    liste: $("#baglaListe"),
+    onay: $("#baglaOnay"),
+    geri: $("#baglaVazgec"),
     kapat: $("#baglaKapat"),
     metin: $("#baglaMetin"),
   };
+  let bgKim = null;
+  let kesBekleyen = null;
 
   function aktifKonu() {
     return typeof topicsState === "object" && topicsState && topicsState.aktif ? topicsState.aktif.konu : null;
   }
 
-  function baglaCiz() {
+  function zamanYazisi(saniye) {
+    const tag = typeof DIL === "object" && DIL && typeof DIL.tag === "function" ? DIL.tag() : "tr-TR";
+    return new Date(saniye * 1000).toLocaleString(tag, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
+
+  function sonYazisi(proje) {
+    return proje.son ? `Son çalışma: ${zamanYazisi(proje.son.t)}` : "Henüz çalışmadı";
+  }
+
+  // Düğmenin yanındaki küçük ışık: bu proje bağlı mı, son ne zaman çalıştı. Moderatör ve Geliştirme odasında görünmez.
+  function isikCiz() {
+    if (!bg.isik) return;
     const proje = veri.projeler.find((p) => p.id === aktifKonu());
+    bg.isik.hidden = !proje || !veri.klasor;
+    if (bg.isik.hidden) return;
+    bg.isik.classList.toggle("on", proje.bagli);
+    const yazi = proje.bagli ? (proje.son ? `Bu proje bağlı. Son çalışma: ${zamanYazisi(proje.son.t)}` : "Bu proje bağlı. Henüz çalışmadı.") : "Bu proje bağlı değil.";
+    bg.isik.title = yazi;
+    bg.isik.setAttribute("aria-label", yazi);
+  }
+
+  async function isikYenile() {
+    try {
+      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "liste" }) });
+      isikCiz();
+    } catch {
+      /* sunucu yeniden başlıyor olabilir */
+    }
+  }
+
+  function baglaCiz() {
+    isikCiz();
+    const secilebilir = veri.projeler.length > 0;
     let kapali = false;
     if (!veri.klasor) {
       bg.not.textContent = "Önce Ayarlar › Resolve köprüsü'nde köprü klasörünü seç.";
       kapali = true;
-    } else if (!proje) {
-      bg.not.textContent = "Bu proje bağlanamaz: Moderatör ve Geliştirme odası uygulamayı ve kodu yönettiği için bağlanmaz. Öbür projelerde dene.";
+    } else if (!secilebilir) {
+      bg.not.textContent = "Bağlanabilecek proje yok: Moderatör ve Geliştirme odası uygulamayı ve kodu yönettiği için bağlanmaz.";
       kapali = true;
-    } else {
-      bg.not.textContent = proje.bagli ? "Bu proje bağlı. Talimatı başka bir projene de kopyalayabilirsin." : "Bu proje henüz bağlı değil.";
     }
     bg.claude.disabled = kapali;
     bg.codex.disabled = kapali;
-    bg.kaldir.hidden = !(proje && proje.bagli);
+  }
+
+  function baglaAdimaDon() {
+    bgKim = null;
+    kesBekleyen = null;
+    bg.projeler.hidden = true;
+    bg.adim.hidden = false;
+    bg.metin.hidden = true;
+  }
+
+  function satirKur(proje, aktif) {
+    const satir = document.createElement("label");
+    satir.className = "bagla-satir";
+    const kutu = document.createElement("input");
+    kutu.type = "checkbox";
+    kutu.dataset.id = proje.id;
+    kutu.checked = proje.bagli || proje.id === aktif;
+    kutu.disabled = proje.bagli;
+    const isik = document.createElement("span");
+    isik.className = "bagla-isik" + (proje.bagli ? " on" : "");
+    const ad = document.createElement("span");
+    ad.className = "bagla-ad";
+    ad.textContent = proje.ad;
+    const son = document.createElement("small");
+    son.className = "bagla-son";
+    son.textContent = proje.bagli ? sonYazisi(proje) : "Bağlı değil";
+    satir.append(kutu, isik, ad, son);
+    if (proje.bagli) {
+      const kes = document.createElement("button");
+      kes.type = "button";
+      kes.className = "ghost-button small bagla-kes";
+      kes.textContent = "Bağlantıyı kes";
+      kes.addEventListener("click", (event) => {
+        event.preventDefault();
+        baglaKes(proje.id, kes);
+      });
+      satir.append(kes);
+    }
+    return satir;
+  }
+
+  function listeKur() {
+    const aktif = aktifKonu();
+    bg.liste.replaceChildren(...veri.projeler.map((p) => satirKur(p, aktif)));
   }
 
   async function baglaAc() {
@@ -325,16 +405,28 @@
     bg.kutu.hidden = !acik;
     bg.dugme.setAttribute("aria-expanded", String(acik));
     if (!acik) return;
-    bg.metin.hidden = true;
+    baglaAdimaDon();
     await yukle();
     baglaCiz();
   }
 
-  async function baglaYap(kim) {
-    bg.claude.disabled = true;
-    bg.codex.disabled = true;
+  function baglaSec(kim) {
+    bgKim = kim;
+    bg.not.textContent = "";
+    listeKur();
+    bg.adim.hidden = true;
+    bg.projeler.hidden = false;
+  }
+
+  async function baglaYap() {
+    const secili = [...bg.liste.querySelectorAll("input[type=checkbox]")].filter((k) => k.checked).map((k) => k.dataset.id);
+    if (!secili.length) {
+      bg.not.textContent = "En az bir proje seç.";
+      return;
+    }
+    bg.onay.disabled = true;
     try {
-      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "bagla", konu: aktifKonu(), kim, ac: true }) });
+      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "bagla", konular: secili, kim: bgKim, ac: true }) });
       listeCiz();
       baglarCiz();
       let kopyalandi = false;
@@ -344,41 +436,75 @@
       } catch {
         kopyalandi = false;
       }
+      const kim = bgKim;
       bg.metin.value = veri.talimat;
-      bg.metin.hidden = kopyalandi;
+      listeKur();
       baglaCiz();
       if (kopyalandi) {
+        bg.metin.hidden = true;
         bg.not.textContent = kim === "codex" ? "Bağlandı. Talimat kopyalandı: bağlamak istediğin Codex projesine yapıştır." : "Bağlandı. Talimat kopyalandı: bağlamak istediğin Claude projesine yapıştır.";
       } else {
+        bg.metin.hidden = false;
         bg.not.textContent = "Bağlandı. Talimat kopyalanamadı: aşağıdakini seçip kopyala (⌘C), sonra projene yapıştır.";
         bg.metin.select();
       }
     } catch (error) {
       bg.not.textContent = error.message;
-      bg.claude.disabled = false;
-      bg.codex.disabled = false;
+    } finally {
+      bg.onay.disabled = false;
     }
   }
 
-  async function baglaKaldir() {
-    bg.kaldir.disabled = true;
+  // Kesmek tek tıkla olmaz: ilk tıkta düğme "Emin misin? Kes" olur, ikinci tıkta keser.
+  async function baglaKes(id, dugme) {
+    if (kesBekleyen !== id) {
+      kesBekleyen = id;
+      dugme.textContent = "Emin misin? Kes";
+      return;
+    }
+    dugme.disabled = true;
     try {
-      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "bagla", konu: aktifKonu(), ac: false }) });
+      veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "bagla", konular: [id], ac: false }) });
+      kesBekleyen = null;
       listeCiz();
       baglarCiz();
-      bg.metin.hidden = true;
+      listeKur();
       baglaCiz();
+      bg.metin.hidden = true;
       bg.not.textContent = "Bağlantı kaldırıldı.";
     } catch (error) {
       bg.not.textContent = error.message;
-    } finally {
-      bg.kaldir.disabled = false;
+      dugme.disabled = false;
+    }
+  }
+
+  // Ayarlar'daki genel bağlama: hiçbir projeyi bağlamaz, yalnız talimatı kopyalar.
+  const genel = { claude: $("#genelBaglaClaude"), codex: $("#genelBaglaCodex"), not: $("#genelBaglaNot"), metin: $("#genelBaglaMetin") };
+
+  async function genelBagla(kim) {
+    genel.metin.hidden = true;
+    genel.not.textContent = "";
+    try {
+      const sonuc = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "talimat", kim }) });
+      try {
+        await navigator.clipboard.writeText(sonuc.talimat);
+        genel.not.textContent = kim === "codex" ? "Talimat kopyalandı: Codex projene yapıştır." : "Talimat kopyalandı: Claude projene yapıştır.";
+      } catch {
+        genel.not.textContent = "Talimat kopyalanamadı: aşağıdakini seçip kopyala (⌘C), sonra projene yapıştır.";
+        genel.metin.textContent = sonuc.talimat;
+        genel.metin.hidden = false;
+      }
+    } catch (error) {
+      genel.not.textContent = error.message;
     }
   }
 
   // ---- kenar çubuğu uyarısı: birkaç saniyede bir sayıya bakar (ücretsiz) -------------------------------
+  let yoklaSayi = 0;
   async function yokla() {
     if (document.hidden) return;
+    isikCiz();
+    if (yoklaSayi++ % ISIK_YENILE === 0) isikYenile();
     try {
       const durum = await api("/api/gelen");
       if (durum.say !== say) {
@@ -398,14 +524,20 @@
   if (el.yonet) el.yonet.addEventListener("change", baglarKaydet);
   if (bg.dugme) {
     bg.dugme.addEventListener("click", baglaAc);
-    bg.claude.addEventListener("click", () => baglaYap("claude"));
-    bg.codex.addEventListener("click", () => baglaYap("codex"));
-    bg.kaldir.addEventListener("click", baglaKaldir);
+    bg.claude.addEventListener("click", () => baglaSec("claude"));
+    bg.codex.addEventListener("click", () => baglaSec("codex"));
+    bg.onay.addEventListener("click", baglaYap);
+    bg.geri.addEventListener("click", () => {
+      baglaAdimaDon();
+      baglaCiz();
+    });
     bg.kapat.addEventListener("click", () => {
       bg.kutu.hidden = true;
       bg.dugme.setAttribute("aria-expanded", "false");
     });
   }
+  if (genel.claude) genel.claude.addEventListener("click", () => genelBagla("claude"));
+  if (genel.codex) genel.codex.addEventListener("click", () => genelBagla("codex"));
   if (el.gunlukKaydet) el.gunlukKaydet.addEventListener("click", baglarKaydet);
   if (el.uyKaydet) el.uyKaydet.addEventListener("click", uyandirKaydet);
   if (el.uyDene) el.uyDene.addEventListener("click", uyandirDene);

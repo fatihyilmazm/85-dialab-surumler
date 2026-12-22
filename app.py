@@ -8804,12 +8804,14 @@ def gelen_liste() -> dict[str, Any]:
                 row["tahmin"] = gelen_tahmin(item)
                 row["kime_var"] = row["tahmin"]["kime_var"]
             rows.append(row)
+        last = gelen_son()
         projects = [
             {
                 "id": t["id"],
                 "ad": t["name"],
                 "bagli": t["id"] in state["baglar"],
                 "oto": t["id"] in state["oto"],
+                "son": last.get(t["name"]),
                 "odalar": [r["name"] for r in t["rooms"]],
             }
             for t in konular.list_all(KONULAR_DIR)
@@ -8878,14 +8880,22 @@ def gelen_gonder(item: dict[str, Any], yanit: bool) -> None:
     ).start()
 
 
-def gelen_talimat(kim: str, proje_ad: str) -> str:
-    """Sohbetin altındaki "Claude'uma / Codex'ime bağla" menüsü için: kullanıcının kendi Claude ya da Codex projesine
-    yapıştıracağı kısa talimat. Yalnız köprü klasörünün yolu, dosya adları ve kurallar; adres, jeton, sohbet ve belge yok."""
+def gelen_talimat(kim: str, adlar: list[str]) -> str:
+    """Sohbetin altındaki "Claude'uma / Codex'ime bağla" menüsü ve Ayarlar'daki genel bağlama için: kullanıcının kendi Claude ya da
+    Codex projesine yapıştıracağı kısa talimat. Yalnız köprü klasörünün yolu, dosya adları ve kurallar; adres, jeton, sohbet ve belge yok.
+    adlar boşsa genel bağlamadır: projeleri DURUM.md söyler."""
     folder = kopru_ayar()["klasor"]
+    names = [gelen_deger(n, 80) for n in adlar if isinstance(n, str) and n.strip()]
+    if not names:
+        project_line = "Bağlı projeler: DURUM.md'de listelenir; yalnız onlara iş verilir."
+    elif len(names) == 1:
+        project_line = f"Bağlı proje: {names[0]}"
+    else:
+        project_line = "Bağlı projeler: " + ", ".join(names)
     lines = [
         "Dialab köprüsü (85 Dialab: kullanıcının kendi Mac'inde çalışan ortak çalışma odası).",
         f"Köprü klasörü: {folder}",
-        f"Bağlı proje: {gelen_deger(proje_ad, 80)}",
+        project_line,
         "",
         "1. Önce DURUM.md'yi oku: bağlı projeleri, odaları ve kişi adlarını listeler. Sohbetler ve belgeler bu klasöre hiç yazılmaz.",
         "2. SON.md en yeni kayıtların listesidir. Raporlar, görev yanıtları ve sonuçlar aynı klasörde .md dosyalarıdır.",
@@ -8901,37 +8911,72 @@ def gelen_talimat(kim: str, proje_ad: str) -> str:
 
 
 def gelen_bagla(body: dict[str, Any]) -> dict[str, Any]:
-    """Tek bir projeyi Claude'a / Codex'e bağlar ya da bağlantısını kaldırır; öbür projeleri ve ayarları olduğu gibi bırakır.
-    Bağlayınca kopyalanacak talimat da döner. Model çağırmaz."""
-    topic_id, connect = body.get("konu"), body.get("ac")
-    if not isinstance(topic_id, str) or not topic_id:
-        raise ValueError("Proje seçilmedi.")
+    """Seçilen projeleri (konular, ya da tek konu) Claude'a / Codex'e bağlar ya da bağlantılarını kaldırır; öbür projeleri ve
+    ayarları olduğu gibi bırakır. Biri geçersizse hiçbiri değişmez. Bağlayınca kopyalanacak talimat da döner. Model çağırmaz."""
+    connect = body.get("ac")
     if not isinstance(connect, bool):
         raise ValueError("Bağlamak mı kaldırmak mı belli değil.")
+    ids = body.get("konular") if "konular" in body else [body.get("konu")]
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i for i in ids):
+        raise ValueError("Proje seçilmedi.")
+    ids = list(dict.fromkeys(ids))
     kim = body.get("kim")
     if connect and kim not in ("claude", "codex"):
         raise ValueError("Claude'a mı Codex'e mi bağlanacak?")
-    topic = next((t for t in konular.list_all(KONULAR_DIR) if t["id"] == topic_id), None)
+    topics = {t["id"]: t for t in konular.list_all(KONULAR_DIR)}
     state = kopru_baglar()
     if connect:
         if not kopru_ayar()["klasor"]:
             raise ValueError("Önce Ayarlar › Resolve köprüsü'nde köprü klasörünü seç.")
-        if topic is None:
-            raise ValueError("Bu proje bulunamadı.")
-        if not gelen_baglanabilir(topic):
-            raise ValueError("Moderatör ve Geliştirme odası bağlanamaz: ikisi uygulamayı ve kodu yönetir.")
-        ids, auto = list(dict.fromkeys([*state["baglar"], topic_id])), state["oto"]
+        for topic_id in ids:
+            if topic_id not in topics:
+                raise ValueError("Bu proje bulunamadı.")
+            if not gelen_baglanabilir(topics[topic_id]):
+                raise ValueError("Moderatör ve Geliştirme odası bağlanamaz: ikisi uygulamayı ve kodu yönetir.")
+        bound, auto = list(dict.fromkeys([*state["baglar"], *ids])), state["oto"]
     else:
-        ids, auto = [i for i in state["baglar"] if i != topic_id], [i for i in state["oto"] if i != topic_id]
-    kopru_baglar_yaz({"konular": ids, "oto": auto, "yonet": state["yonet"], "gunluk": state["gunluk"]})
+        bound, auto = [i for i in state["baglar"] if i not in ids], [i for i in state["oto"] if i not in ids]
+    kopru_baglar_yaz({"konular": bound, "oto": auto, "yonet": state["yonet"], "gunluk": state["gunluk"]})
     result = gelen_liste()
-    if connect and topic is not None:
-        result["talimat"] = gelen_talimat(kim, topic["name"])
+    if connect:
+        result["talimat"] = gelen_talimat(kim, [topics[i]["name"] for i in ids])
     return result
 
 
+def gelen_genel_talimat(body: dict[str, Any]) -> dict[str, Any]:
+    """Ayarlar'daki genel bağlama: hiçbir projeyi bağlamadan, kullanıcının kendi Claude ya da Codex'ine yapıştıracağı talimat."""
+    if body.get("kim") not in ("claude", "codex"):
+        raise ValueError("Claude'a mı Codex'e mi bağlanacak?")
+    if not kopru_ayar()["klasor"]:
+        raise ValueError("Önce köprü klasörünü seç.")
+    return {"talimat": gelen_talimat(body["kim"], [])}
+
+
+def gelen_son() -> dict[str, dict[str, Any]]:
+    """Durum ışığı: proje adına göre köprüdeki en son çalışma (görev yanıtı ya da işlem kaydı) için zaman ve tür.
+    Kayıt metni okunmaz, yalnız "- Proje:" satırı; raporlar ve notlar çalışma sayılmaz."""
+    folder_text = kopru_ayar()["klasor"]
+    if not folder_text:
+        return {}
+    last: dict[str, dict[str, Any]] = {}
+    try:
+        files = sorted(
+            (p for p in Path(folder_text).iterdir() if p.is_file() and KOPRU_AD_RE.match(p.name) and p.name.endswith(("-yanit.md", "-islem.md"))),
+            key=lambda p: p.name,
+        )
+        for path in files:
+            with path.open("r", encoding="utf-8", errors="replace") as handle:
+                head = handle.read(600)
+            match = re.search(r"^- Proje: (.+)$", head, re.M)
+            if match:
+                last[match.group(1).strip()] = {"t": int(path.stat().st_mtime), "tur": "yanit" if path.name.endswith("-yanit.md") else "islem"}
+    except OSError:
+        return last
+    return last
+
+
 def gelen_islem(body: Any) -> dict[str, Any]:
-    """POST /api/gelen: liste | baglar {konular, yonet, oto, gunluk} | bagla {konu, ac, kim} | uyandir {url, jeton} | uyandir_dene | onayla {id, ozet, yanit} | reddet {id}."""
+    """POST /api/gelen: liste | baglar {konular, yonet, oto, gunluk} | bagla {konular (ya da konu), ac, kim} | talimat {kim} | uyandir {url, jeton} | uyandir_dene | onayla {id, ozet, yanit} | reddet {id}."""
     if not isinstance(body, dict):
         raise ValueError("Geçersiz istek.")
     action = body.get("islem")
@@ -8942,6 +8987,8 @@ def gelen_islem(body: Any) -> dict[str, Any]:
         return gelen_liste()
     if action == "bagla":
         return gelen_bagla(body)
+    if action == "talimat":
+        return gelen_genel_talimat(body)
     if action == "uyandir":
         kopru_uyandir_yaz(body)
         return gelen_liste()
