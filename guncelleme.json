@@ -1,26 +1,26 @@
 {
-  "surum": "0.30.1",
-  "notlar": "Resolve köprüsü gerçek Resolve'da okuma denemesinden geçti: görünmez karakterler ve ._ dosyaları temizlendi, durum özeti kısaldı.",
+  "surum": "0.31.0",
+  "notlar": "Moderatör odaya kişi ekleyip çıkarabilir, açıp kapatabilir; tur sayısı, çalışma şekli, çağrı sınırı ve yönetici ayarını değiştirebilir. Çağrıyı artıran, kişi silen ya da sınırı gevşeten her değişiklik, yeni çağrı sayısı yazılı tek dokunuşluk onay kartı bekler; gerisi hemen yapılır. Kadro ekranında odada olmayan Gemini, GPT ve Claude artık görünür ve tek tıkla odaya alınır, rol kütüphanesine Gemini rolleri (Dış Göz, Belge Okuyucu) girdi, toplantı ekranı 8 yerine 15 kişiye kadar izin verir.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "9782430074aa8689fe45c3b2609359f04415f5a457ad1d45a7119cd2b0f2e164",
     "README.md": "4fe48e9d89caa6e90a9925e862fd13bb3f78c776f7449324438b65855a16e9f7",
-    "VERSION": "3b2234b65d3aa488b122baba61669c187293385c0c348b8c80a775459ccea55e",
-    "app.py": "e423eefcf1b409acc5320bd8f2da93e8e57521425cd51f137b6a34cd6a3c2aa3",
+    "VERSION": "8c4f709e958791f38fd4d06c953c9182f61a05abbc45508e281b907f08b52210",
+    "app.py": "02d87f2e521edf85ca683532a138ade3e8fdea77afbfb86d0d8475031ca18791",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "96940b3a62e0e96a7dd142f9a19c85674032bc7b96bbfb485535b3be714a0f1c",
-    "konular.py": "8ff1bcde02331345dc07e76917cc438f368266cf3ae4a81ac8586ffc849eca59",
-    "static/app.js": "0c98236e2053c30f279ce40e3f5337173cb20ae32cc83c3674d03fc44249ff95",
-    "static/degisiklikler.js": "4cb3d47f96ec34c66eada71d1c09a2cfdf0bdac718ca5b9a622f6ef8354d7cf9",
+    "konular.py": "f15dd0afccfae831bf1276301aa810c7aa17c77eabea83b2f66f0cbfe2339f43",
+    "static/app.js": "a1bdaf585c52b23f30f03ec0e259885f1f5567f4f2353ef51daf694e221c03fc",
+    "static/degisiklikler.js": "d699d9c67c3ed8175973b7552a94ad4fbfeeb854d63a3274912d790aaaa27f95",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "52341dfcd265ddb5711ed6f612b35477fdf099be3a386ee8ee7b75043eb39906",
+    "static/dil_en.js": "82dadedd818b5f4f5bdb8e0f18f246b70a384e845e205ba0e902114a6401fa1c",
     "static/harita.js": "fd9231e99191f80be218aee34a87c87cfbfee3f52717130da4badd82a76ba35e",
-    "static/index.html": "91a83cae4650fcc76d87036245c69ec6b35bb0b01c0e5958816b415b8afe5686",
+    "static/index.html": "6fa5538755c8a746a0fc20c81a8f27a8f3c7c438d74bc8039ed6624cbdb22fef",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/resolve.js": "548e132cd6c2a7b1ec7db86835cf586e8e32147dfb7314527738e51a31092e77",
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "0c4c3cefea8433052cc8e1d3fe7ce97ecf7b4a156af400ac1fd45d1c8f86ca74",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "d0f713b996615b7681508af1bc5e88dc6c3d59332834f3bd3a672345986be0e0"
+    "static/styles.css": "c0167f11ede15366babee0c9fabf9ea3129fdbff47c80ebd455ee00d110aff83"
   }
 }

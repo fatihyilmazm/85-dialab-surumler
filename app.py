@@ -229,6 +229,12 @@ def _validate_extras(raw_extras: Any) -> list[dict[str, Any]]:
         if not name or not token:
             raise ValueError("Ek katılımcının adı boş olamaz (harf ya da rakam içermeli).")
         if token in reserved:
+            main_model = next((m for m in MODEL_ORDER if mention_token(DISPLAY_NAMES[m]) == token), None)
+            if main_model:  # "Gemini" adıyla ek kişi olmaz: ana Gemini üyesi kadroda "Odada" kutusuyla açılır
+                raise ValueError(
+                    f"'{name}' adı ana {DISPLAY_NAMES[main_model]} üyesine ayrılmış: onu Kadro'da 'Odada' kutusuyla aç "
+                    "ya da bu kişiye başka bir ad ver."
+                )
             raise ValueError(f"'{name}' adı zaten kullanılıyor; başka bir ad seçin.")
         reserved.add(token)
         engine = item.get("motor")
@@ -5795,7 +5801,7 @@ def destek_payload(with_checks: bool = True) -> dict[str, Any]:
 FRONT: dict[str, str | None] = {"konu": None, "oda": None}
 KAPI_KART_DOSYA = "kapi.json"
 KAPI_KART_MAX = 40
-KAPI_KART_TURLERI = ("gorev", "gelistirme", "rapor", "oneri", "git", "ekran", "toplanti")
+KAPI_KART_TURLERI = ("gorev", "gelistirme", "rapor", "oneri", "git", "ekran", "toplanti", "kadro")
 KAPI_HATA_TEKRAR = 6 * 3600  # aynı hata bu süre içinde yeniden bildirilmez
 KAPI_HATA_GORULEN: dict[str, float] = {}
 SON_IS_KONU: dict[str, str | None] = {"konu": None}  # moderatör dışında en son çalışılan konu
@@ -6112,6 +6118,152 @@ def front_report(text: str, kind: str = "hata", where: str = "", escalate: bool 
     return lines
 
 
+# ---- Moderatör: odanın kadrosu ve ayarı -------------------------------------------------------------
+# Ekip "yapamıyorum" demesin: kişi ekleme/çıkarma/açma/kapama ve tur, çalışma şekli, çağrı sınırı,
+# yönetici ayarı Moderatör satırlarıyla yapılır. Model çağrılmaz; uygulama doğrular. Çağrıyı artıran,
+# kişi silen ya da çağrı sınırını gevşeten değişiklik tek dokunuşluk onay kartı bekler (yeni çağrı
+# sayısı kartta yazar); geri kalanı hemen yapılır.
+ANA_ADLAR = {"gpt": "gpt", "chatgpt": "gpt", "claude": "claude", "gemini": "gemini"}
+AYAR_ANAHTARLARI = {
+    "tur": "rounds", "turlar": "rounds", "tursayisi": "rounds", "calisma": "calisma", "calismasekli": "calisma",
+    "sinir": "sinir", "cagrisiniri": "sinir", "yonetici": "yonetici",
+}
+VARSAYILAN_UYE_ROLU = "Odanın bir üyesisin. İstenen işe kendi uzmanlığından kısa, somut katkı ver; başkasının yazdığını tekrarlama."
+
+
+def _config_calls(config: dict[str, Any]) -> int:
+    """Bir mesajın en çok çağrısı (kadro ekranındaki tahminle aynı mantık): açık herkes + yönetici."""
+    people = [p for p in participants(config) if p["acik"]]
+    judges = sum(1 for p in people if p["hakem"])
+    calls = (len(people) - judges) * config.get("rounds", 1) + judges
+    return (max(calls, 1) if people else 0) + (1 if config["yonetici"]["acik"] else 0)
+
+
+def _tam_sayi(value: Any, low: int, high: int, what: str) -> int:
+    try:
+        number = int(str(value).strip())
+    except ValueError:
+        raise ValueError(f"{what} {low} ile {high} arasında bir sayı olmalı.") from None
+    if not low <= number <= high:
+        raise ValueError(f"{what} {low} ile {high} arasında bir sayı olmalı.")
+    return number
+
+
+def front_room_change(config: dict[str, Any], action: dict[str, Any]) -> tuple[dict[str, Any], str, bool]:
+    """Moderatörün kadro/ayar eylemini odanın ayarına uygular: (yeni ayar, açıklama, onay gerekir mi).
+    Ayarı yerinde değiştirmez. Olmaz diyorsa ValueError."""
+    new = json.loads(json.dumps(config))
+    destructive = False
+    if action["tur"] == "ayar":
+        key = AYAR_ANAHTARLARI.get(konular._ad_anahtar(action["ayar"]))
+        value = action["deger"].strip()
+        if key == "rounds":
+            new["rounds"] = _tam_sayi(value, 1, 10, "Tur sayısı")
+            text = f"tur sayısı {new['rounds']}"
+        elif key == "calisma":
+            mode = konular._ad_anahtar(value)
+            if mode not in konular.CALISMA_IDS:
+                raise ValueError("Çalışma şekli sirayla, bagimsiz, devir ya da otomatik olmalı.")
+            new["calisma"] = mode
+            text = f"çalışma şekli {konular.calisma_ad(mode)}"
+        elif key == "sinir":
+            new["sinir"] = _tam_sayi(value, 0, MAX_CALL_CAP, "Çağrı sınırı")
+            text = f"mesaj başına çağrı sınırı {new['sinir'] or 'yok'}"
+        elif key == "yonetici":
+            word = konular._ad_anahtar(value)
+            if word not in ("ac", "acik", "evet", "kapat", "kapali", "hayir"):
+                raise ValueError("Yönetici için 'ac' ya da 'kapat' yaz.")
+            new["yonetici"]["acik"] = word in ("ac", "acik", "evet")
+            text = "yönetici " + ("açık" if new["yonetici"]["acik"] else "kapalı")
+        else:
+            raise ValueError(f"'{action['ayar']}' ayarını tanımıyorum (tur, calisma, sinir, yonetici).")
+    else:
+        how = action["islem"]
+        name = action["ad"].strip()
+        token = mention_token(name)
+        main = ANA_ADLAR.get(token)
+        extra = next((e for e in new["ekstra"] if mention_token(e["ad"]) == token), None)
+        shown = DISPLAY_NAMES[main] if main else name
+        if how == "ekle":
+            if main:
+                if action.get("motor") and action["motor"] != main:
+                    raise ValueError(f"'{name}' adı {DISPLAY_NAMES[main]} için ayrılmış; başka bir ad seç.")
+                if new["katilim"][main]:
+                    raise ValueError(f"{shown} zaten odada.")
+                new["katilim"][main] = True
+            else:
+                if not action.get("motor"):
+                    raise ValueError(f"'{name}' için Claude, GPT ya da Gemini'den hangisi olacağını yaz.")
+                if extra:
+                    raise ValueError(f"{shown} zaten odada.")
+                if len(new["ekstra"]) >= MAX_EXTRAS:
+                    raise ValueError(f"Odada en çok {MAX_EXTRAS} adlı kişi olabilir; önce birini çıkar.")
+                new["ekstra"].append(
+                    {
+                        "ad": name, "motor": action["motor"], "rol": action.get("rol") or VARSAYILAN_UYE_ROLU,
+                        "acik": True, "son": action["motor"] == "gemini", "tetik": "", "seviye": "",
+                    }
+                )
+            text = f"{shown} odaya eklensin ({DISPLAY_NAMES[main or action['motor']]})"
+        elif main or extra:
+            if how == "cikar" and extra:
+                new["ekstra"].remove(next(e for e in new["ekstra"] if mention_token(e["ad"]) == token))
+                destructive = True
+                text = f"{shown} odadan çıkarılsın"
+            else:  # ana yapay zekâ çıkarılmaz, kapatılır; kapatmak ve açmak kişiyi silmez
+                opened = how == "ac"
+                if main:
+                    new["katilim"][main] = opened
+                else:
+                    extra_new = next(e for e in new["ekstra"] if mention_token(e["ad"]) == token)
+                    extra_new["acik"] = opened
+                text = f"{shown} " + ("odada" if opened else "kapatıldı (çağrılmaz)")
+        else:
+            raise ValueError(f"Odada '{name}' adında kimseyi bulamadım.")
+    new = validate_config(new)
+    before, after = _config_calls(config), _config_calls(new)
+    old_cap, new_cap = config.get("sinir", 0), new.get("sinir", 0)
+    loosened = old_cap > 0 and (new_cap == 0 or new_cap > old_cap)
+    return new, text, after > before or loosened or destructive
+
+
+def front_change_room(topic_id: str, room_id: str, action: dict[str, Any], approved: bool = False) -> str:
+    """UYE/AYAR eylemi: onay gerekmiyorsa (ya da verildiyse) yapar, gerekiyorsa kart açar. Sohbet satırı döner."""
+    entry = topic_entry(topic_id) or {"name": ""}
+    where = f"{entry['name']} › {room_name(topic_id, room_id)}"
+    config = room_config_for(room_ctx(topic_id, room_id))
+    new, text, wants_tap = front_room_change(config, action)
+    if new == config:
+        return f"• {where}: {text}; değişen bir şey yok."
+    if wants_tap and not approved:
+        before, after = _config_calls(config), _config_calls(new)
+        add_front_card("kadro", where, metin=text, konu=topic_id, oda=room_id, degisiklik=action, once=before, sonra=after)
+        return f"• {where}: {text}. Mesaj başına en çok {before} → {after} çağrı olur; onayını bekliyorum."
+    with file_lock:
+        konular.set_room_config(KONULAR_DIR, topic_id, room_id, new)
+    line = f"✓ {where}: {text}."
+    available = command_availability()
+    missing = [m for m in gereken_araclar(new) if m not in gereken_araclar(config) and not available[m]["available"]]
+    if missing:
+        line += " " + ", ".join(DISPLAY_NAMES[m] for m in missing) + " bu Mac'te bağlı değil; bağlanana kadar o kişi atlanır."
+        add_front_card("ekran", konular.KAPI_EKRANLAR["baglantilar"], ekran="baglantilar")
+    return line
+
+
+def front_kadro_uygula(card: dict[str, Any]) -> str:
+    """Onaylanan kadro/ayar kartı: değişikliği şimdi yeniden doğrulayıp yapar, sonucu Moderatör'e yazar."""
+    try:
+        if not _room_exists(card.get("konu", ""), card.get("oda", "")):
+            raise ValueError("Odası artık yok (arşivlenmiş olabilir).")
+        line = front_change_room(card["konu"], card["oda"], card["degisiklik"], approved=True)
+        set_front_card(card["id"], "yapildi")
+    except (ValueError, RuntimeError, OSError, konular.TopicError) as exc:
+        line = f"• Yapamadım: {temiz_hata(exc)}"
+        set_front_card(card["id"], "yapildi")
+    front_post(line)
+    return line
+
+
 def front_actions(actions: list[dict[str, Any]]) -> list[str]:
     """Moderatörün eylemlerini doğrulayıp yapar. Dönen: sohbete yazılacak kısa sonuç satırları."""
     lines: list[str] = []
@@ -6125,7 +6277,7 @@ def front_actions(actions: list[dict[str, Any]]) -> list[str]:
                 lines.append(line)
             elif kind == "toplanti":
                 lines.append(front_meeting(action, made))
-            elif kind in ("gorev", "git", "oda", "cozuldu"):
+            elif kind in ("gorev", "git", "oda", "cozuldu", "uye", "ayar"):
                 topic = _find_topic(action["konu"], made)
                 if topic is None:
                     lines.append(f"• \"{action['konu']}\" adında bir proje bulamadım.")
@@ -6143,7 +6295,9 @@ def front_actions(actions: list[dict[str, Any]]) -> list[str]:
                 if room is None:
                     lines.append(f"• {topic['name']} içinde \"{action.get('oda')}\" odasını bulamadım.")
                     continue
-                if kind == "git":
+                if kind in ("uye", "ayar"):
+                    lines.append(front_change_room(topic["id"], room, action))
+                elif kind == "git":
                     go_to(topic["id"], room)
                     lines.append(f"✓ Seni {topic['name']} › {room_name(topic['id'], room)} odasına götürüyorum.")
                 elif kind == "cozuldu":
@@ -7533,6 +7687,13 @@ class AppHandler(BaseHTTPRequestHandler):
         if action in ("vazgec", "yapildi"):
             set_front_card(card["id"], "vazgecildi" if action == "vazgec" else "yapildi")
             self.send_json(front_payload())
+            return
+        if card["tur"] == "kadro" and card.get("durum") == "bekliyor":  # çağrı çıkmaz: yalnız ayar yazılır
+            if run_state.snapshot()["running"]:
+                self.send_json({"error": "Bir iş sürüyor; bitince onayla."}, HTTPStatus.CONFLICT)
+                return
+            line = front_kadro_uygula(card)
+            self.send_json({**front_payload(), "not": line})
             return
         if card["tur"] not in ("gorev", "gelistirme") or card.get("durum") != "bekliyor":
             self.send_json({"error": "Bu kart onay beklemiyor."}, HTTPStatus.BAD_REQUEST)

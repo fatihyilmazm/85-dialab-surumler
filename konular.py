@@ -5157,6 +5157,32 @@ ROLLER.update(
 )
 ROL_GRUPLARI.append(("toplanti", "Toplantı", ["fikir-uretici", "planlayici", "karar-yazari", "toparlayici"]))
 
+# Gemini ile çalışan roller (ücretsiz Google hesabı yeter): kısa dış hakem ve uzun belge okuma. Kadro ekranında
+# ve toplantı ekranındaki ＋ seçicisinde Gemini'yi eklemenin görünür yolu.
+ROLLER.update(
+    {
+        "dis-goz": {
+            **_rol(
+                "Dış Göz", "gemini",
+                "Dış gözsün: odanın dışından bakan kısa ve tarafsız hakem. Herkesin söylediğini oku; en az bir somut "
+                "zayıflığı ve uygulanabilir bir öneriyi yaz. Kimseyi puanlama, kazanan ilan etme, metni yeniden yazma. "
+                "En çok 5 cümle.",
+                "Son turda kısa, tarafsız bir dış bakış.",
+            ),
+            "son": True,
+        },
+        "belge-okuyucu": _rol(
+            "Belge Okuyucu", "gemini",
+            "Belge okuyucusun. Odaya yüklenen uzun metinleri, brief'leri ve raporları oku; ekibin ihtiyacı olan kısmı "
+            "çıkar: ana noktalar, sayılar, tarihler, çelişkiler ve eksik bilgi. Belgede olmayanı uydurma; emin "
+            "değilsen 'belgede yok' yaz. En çok 8 madde.",
+            "Uzun belgeleri okuyup özetlemek için.",
+            "belge, dosya, oku, ozet, ozetle, rapor, brief, sozlesme, pdf",
+        ),
+    }
+)
+ROL_GRUPLARI.append(("gemini", "Gemini ile", ["dis-goz", "belge-okuyucu"]))
+
 # Kişiler: kütüphane kimlikleri; sonuncusu toparlar (en sonda konuşur). Moderatör türü ve kişileri
 # işe göre seçer; kullanıcı toplantı ekranından kişi ekler ya da çıkarır.
 TOPLANTI_TURLERI: list[dict] = [
@@ -5435,6 +5461,11 @@ HATA: sorunun kısa tarifi
   Teknik eleman hemen bakar, düzeltebildiğini düzeltir; düzeltemezse Geliştirme odasına ve teknik ekibe iletir.
 ÖNERİ: uygulamada değişmesini istediği şey
   Geliştirme odasına iletir (uygulamayı geliştirmek, eksik bir özellik).
+UYE: proje adı | oda adı (boşsa ana oda) | ekle, çıkar, aç ya da kapat | kişinin adı | claude, gpt ya da gemini (yalnız ekle) | görevi (yalnız ekle, kısa)
+  Odanın kadrosunu sen düzenlersin; kullanıcıya "yapamıyorum" deme. Gemini, GPT ya da Claude'u odaya eklemek için adı olarak "Gemini", "GPT" ya da "Claude" yaz. Kapalı kişi çağrılmaz, kredi harcamaz; odadaki her açık kişi mesaj başına 1 çağrıdır.
+AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir ya da yonetici | değer
+  Odanın tur sayısını (1-10), çalışma şeklini (sirayla, bagimsiz, devir, otomatik), mesaj başına çağrı sınırını (0-50, 0 = sınırsız) ya da yöneticisini (ac, kapat) değiştirir.
+  UYE ve AYAR çağrıyı artırıyorsa, kişi çıkarıyorsa ya da sınırı gevşetiyorsa kullanıcıya onay kartı çıkar (yeni çağrı sayısı yazılı); gerisi hemen yapılır. Kartın çıkacağını yanıtında kısaca söyle.
 
 KURALLAR
 - Ne istendiği belli değilse eylem yazma: en çok 2 kısa soru sor. Toplantıda önce nasıl bir toplantı gerektiğini anla (amaç, gündem, kimler); bilmiyorsan sor, sonra kişileri sen seç.
@@ -5459,7 +5490,16 @@ KULLANICININ YENİ MESAJI
 """
 
 
-_KAPI_ANAHTAR = re.compile(r"^\W*(yanit|cevap|konu|toplanti|gorev|git|oda|cozuldu|ekran|hata|oneri)\s*[:：]\s*(.*)$")
+UYE_ISLEMLER = {"ekle": "ekle", "cikar": "cikar", "sil": "cikar", "ac": "ac", "kapat": "kapat"}
+_MOTOR_ADLARI = {"gpt": "gpt", "chatgpt": "gpt", "codex": "gpt", "claude": "claude", "gemini": "gemini"}
+
+
+def motor_bul(value: Any) -> str:
+    """"Gemini", "ChatGPT" gibi bir yazıdan yapay zekâ kimliği (gpt/claude/gemini); bilinmiyorsa boş."""
+    return _MOTOR_ADLARI.get(_ad_anahtar(str(value or "")), "")
+
+
+_KAPI_ANAHTAR = re.compile(r"^\W*(yanit|cevap|konu|toplanti|gorev|git|oda|cozuldu|ekran|hata|oneri|uye|ayar)\s*[:：]\s*(.*)$")
 
 
 def _kapi_parcalar(value: str, count: int) -> list[str]:
@@ -5523,6 +5563,20 @@ def kapi_coz(text: str) -> dict:
             topic, room = _kapi_parcalar(value, 2)
             if topic and room:
                 actions.append({"tur": "cozuldu", "konu": topic[:60], "oda": room[:60]})
+        elif key == "uye":
+            topic, room, how, name, engine, role = _kapi_parcalar(value, 6)
+            how = UYE_ISLEMLER.get(_ad_anahtar(how))
+            if topic and how and name:
+                actions.append(
+                    {
+                        "tur": "uye", "konu": topic[:60], "oda": room[:60], "islem": how, "ad": name[:KADRO_AD_MAX],
+                        "motor": motor_bul(engine) or motor_bul(name), "rol": role[:KAPI_METIN_MAX],
+                    }
+                )
+        elif key == "ayar":
+            topic, room, setting, setting_value = _kapi_parcalar(value, 4)
+            if topic and setting:
+                actions.append({"tur": "ayar", "konu": topic[:60], "oda": room[:60], "ayar": setting[:20], "deger": setting_value[:40]})
         elif key == "ekran":
             screen = _ad_anahtar(value.split("|")[0])
             if screen in KAPI_EKRANLAR:

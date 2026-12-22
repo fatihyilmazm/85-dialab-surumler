@@ -464,6 +464,9 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .kadro-humans { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0 12px; }
 .kadro-soon { color: var(--muted); font-size: 11px; }
 .kadro-list { display: grid; gap: 10px; }
+.kadro-hidden { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.kadro-hidden small { color: var(--muted); font-size: 11px; }
+.kadro-hidden[hidden] { display: none; }
 .kadro-card { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 12px; background: var(--panel); }
 .kadro-card.motor-gpt { border-left-color: var(--gpt); }
 .kadro-card.motor-claude { border-left-color: var(--claude); }

@@ -93,6 +93,7 @@ const ui = {
   kadroNote: document.querySelector("#kadroNote"),
   kadroHumans: document.querySelector("#kadroHumans"),
   kadroList: document.querySelector("#kadroList"),
+  kadroHidden: document.querySelector("#kadroHidden"),
   kadroAdd: document.querySelector("#kadroAdd"),
   kadroRestore: document.querySelector("#kadroRestore"),
   kadroSummary: document.querySelector("#kadroSummary"),
@@ -3594,8 +3595,34 @@ function makeKadroCard(member) {
   return card;
 }
 
+// Kadro yalnız adlı üyelerden oluşuyorsa kapalı ana yapay zekâlar (ör. Gemini "Hakem") listede görünmez:
+// onları tek tıkla odaya almak için kısa düğmeler.
+function renderKadroHidden() {
+  const shown = new Set(kadroDraft.filter((m) => m.ana).map((m) => m.motor));
+  const hidden = ((kadroState && kadroState.uyeler) || []).filter((m) => m.ana && !shown.has(m.motor));
+  ui.kadroHidden.replaceChildren();
+  ui.kadroHidden.hidden = !hidden.length;
+  if (!hidden.length) return;
+  const label = document.createElement("small");
+  label.textContent = "Odada olmayan yapay zekâlar (çağrılmaz, kredi harcamaz):";
+  ui.kadroHidden.append(label);
+  for (const member of hidden) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ghost-button small";
+    button.textContent = `+ ${ENGINE_LABEL[member.motor]} · ${member.ad}`;
+    button.addEventListener("click", () => {
+      kadroDraft.push({ ...member, acik: true });
+      renderKadroList();
+      ui.kadroNote.textContent = `${ENGINE_LABEL[member.motor]} odaya alındı. Kaydedince çalışır; mesaj başına çağrı aşağıda yazıyor.`;
+    });
+    ui.kadroHidden.append(button);
+  }
+}
+
 function renderKadroList() {
   ui.kadroList.replaceChildren(...kadroDraft.map(makeKadroCard));
+  renderKadroHidden();
   const full = kadroDraft.filter((m) => !m.ana).length >= kadroLimits.en_cok_ek;
   ui.kadroAdd.hidden = full;
   ui.kadroLibrary.hidden = full;
@@ -3789,7 +3816,7 @@ ui.kadroLibrary.addEventListener("change", () => {
     ui.kadroNote.textContent = `${role.ad} zaten odada.`;
     return;
   }
-  const member = { ad: role.ad, motor: role.motor, rol: role.rol, acik: true, ana: false, son: false, tetik: role.tetik || "", neden: role.neden || "", seviye: "" };
+  const member = { ad: role.ad, motor: role.motor, rol: role.rol, acik: true, ana: false, son: role.son === true, tetik: role.tetik || "", neden: role.neden || "", seviye: "" };
   // En sonda konuşan (ör. Baş Yazar) sonda kalsın: yeni kişi onun önüne girer.
   const lastIndex = kadroDraft.findIndex((m) => m.son);
   if (lastIndex === -1) kadroDraft.push(member);
@@ -5947,6 +5974,7 @@ async function frontCardAction(card, islem) {
     const data = await api("/api/kapi", { method: "POST", body: JSON.stringify({ islem, id: card.id }) });
     renderFront(data);
     if (islem === "onayla") await refreshStatus();
+    if (islem === "onayla" && card.tur === "kadro") await loadAll(); // kadro ya da ayar değişti: şerit, tahmin, sohbet tazelenir
   } catch (error) {
     ui.statusText.textContent = error.message;
   }
@@ -5980,6 +6008,15 @@ function renderFrontCard(card) {
     } else {
       const state = { calisiyor: "Çalışıyor…", yapildi: "Bitti; sonuç yukarıda.", vazgecildi: "Vazgeçildi.", durdu: "Durduruldu." };
       text.textContent += ` (${state[card.durum] || card.durum})`;
+    }
+  } else if (card.tur === "kadro") {
+    title.textContent = `Kadro: ${card.baslik}`;
+    text.textContent = card.metin || "";
+    if (waiting) {
+      actions.append(
+        cardButton(`Uygula · çağrı ${card.once} → ${card.sonra}`, () => frontCardAction(card, "onayla"), true),
+        cardButton("Vazgeç", () => frontCardAction(card, "vazgec")),
+      );
     }
   } else if (card.tur === "rapor") {
     title.textContent = "Teknik ekibe gönder";
@@ -6160,7 +6197,8 @@ const meet = {
   note: document.querySelector("#meetNote"),
 };
 const meetShown = new Map(); // oda -> görünüm açık mı (toplantı odalarında varsayılan açık)
-const MEET_MAX_EXTRA = 8;
+// Toplantıdaki adlı kişi sınırı kadro ekranıyla aynıdır (sunucudaki en_cok_ek, varsayılan 15).
+const meetMaxExtra = () => (kadroLimits && kadroLimits.en_cok_ek) || 15;
 const meetUi = { gridSig: "", flash: null, speakerView: false, sound: false, spoken: 0, soundRoom: "", cam: null, camVideo: null, share: null, frameSent: false, frameRan: false, clock: null };
 let currentMessages = [];
 
@@ -6423,7 +6461,7 @@ function renderMeet() {
     ? "Toplantı bitti. Yeniden açarsan süre sıfırdan başlar."
     : busy
       ? "Toplantı sürerken yazarsan sözün hemen odaya düşer; sırası gelmemiş olanlar duyar."
-      : `${people.filter((p) => p.acik !== false).length} kişi. Her konuşma 1 çağrıdır; moderatör her mesajda yalnız gerekene söz verir. ${extras >= MEET_MAX_EXTRA ? "Toplantı dolu (en çok 8 kişi)." : "Kişi eklemek için ＋."}`);
+      : `${people.filter((p) => p.acik !== false).length} kişi. Her konuşma 1 çağrıdır; moderatör her mesajda yalnız gerekene söz verir. ${extras >= meetMaxExtra() ? `Toplantı dolu (en çok ${meetMaxExtra()} kişi).` : "Kişi eklemek için ＋."}`);
   meetVoiceNew(`${topicsState.aktif.konu}/${topicsState.aktif.oda}`);
 }
 
@@ -6589,11 +6627,11 @@ meet.pickAdd.addEventListener("click", () => {
   const role = ((kadroState && kadroState.kutuphane) || []).flatMap((g) => g.roller).find((r) => r.id === meet.pick.value);
   if (!role) return;
   const members = [...((kadroState && kadroState.uyeler) || [])];
-  if (members.filter((m) => !m.ana).length >= MEET_MAX_EXTRA) {
-    meet.pickNote.textContent = "Toplantı dolu: en çok 8 kişi. Önce birini çıkar.";
+  if (members.filter((m) => !m.ana).length >= meetMaxExtra()) {
+    meet.pickNote.textContent = `Toplantı dolu: en çok ${meetMaxExtra()} kişi. Önce birini çıkar.`;
     return;
   }
-  const newcomer = { ad: role.ad, motor: role.motor, rol: role.rol, neden: role.neden || "", acik: true, ana: false, son: false, tetik: "", seviye: "" };
+  const newcomer = { ad: role.ad, motor: role.motor, rol: role.rol, neden: role.neden || "", acik: true, ana: false, son: role.son === true, tetik: "", seviye: "" };
   const closer = members.findIndex((m) => m.son);
   if (closer >= 0) members.splice(closer, 0, newcomer);
   else members.push(newcomer);

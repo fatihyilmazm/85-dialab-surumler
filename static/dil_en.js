@@ -1481,8 +1481,6 @@ window.DIL_EN = {
 "Toparlayıcı": "Summarizer",
 "Toplantı": "Meeting",
 "Toplantı bitti. Yeniden açarsan süre sıfırdan başlar.": "Meeting ended. If you reopen it, the time starts from zero.",
-"Toplantı dolu (en çok 8 kişi).": "Meeting is full (up to 8 people).",
-"Toplantı dolu: en çok 8 kişi. Önce birini çıkar.": "Meeting is full: up to 8 people. Remove someone first.",
 "Toplantı durduruldu.": "Meeting stopped.",
 "Toplantı durmuyordu; durum sıfırlandı. Yeniden yazabilirsin.": "The meeting wasn't running; state reset. You can write again.",
 "Toplantı ekranı Zoom gibi oldu: süre sayacı, konuşan ve galeri görünümü, söz verilenler \"söz verildi\" diye sırada görünür, birini sustur ya da çıkar, \"söz ver\", sesle dinle, kendi kameran (yalnız sende), tepkiler ve ekran paylaşımı. Ekranı yalnız \"Toplantıya göster\" dersen Claude ve ChatGPT görür (Gemini görmez), her konuşmacıya yaklaşık 1.500 token ekler. \"Toplantıyı bitir\": ücretsiz özet ya da 1 çağrılık rapor (ne konuşuldu, kararlar, yapılacaklar, açık sorular); tutanak indirilir. Moderatör her mesajda herkesi değil yalnız gerekenleri konuşturur.": "The meeting screen now works like Zoom: a time counter, speaker and gallery views, people given the floor show as \"floor given\" in the queue, mute or remove someone, \"give the floor\", listen by voice, your own camera (only you see it), reactions and screen sharing. If you only choose \"Show to meeting\", Claude and ChatGPT see the screen (Gemini does not), and it adds about 1,500 tokens per speaker. \"End meeting\": a free summary, or a 1-call report (what was discussed, decisions, to-dos, open questions); the minutes are downloaded. The Moderator only has the people who are needed speak on each message, not everyone.",
@@ -2245,7 +2243,9 @@ window.DIL_EN = {
 "Rapor köprüsü kapatıldı.": "Report bridge turned off.",
 "Resolve'a bağlanılamadı.": "Could not connect to Resolve.",
 "Resolve köprüsü: odadaki yapay zekâlar DaVinci Resolve için renk planı yazar; yanıtın altındaki Resolve'a uygula düğmesiyle planı görür, onaylarsan uygulama Resolve'a yazar. Yazma hep timeline kopyasında olur, onaysız hiçbir şey yazılmaz; yalnız Ayarlar'da serbest dediğin projede doğrudan yazılır. Varsayılan kapalı, ek yapay zekâ çağrısı yok. Rapor köprüsü: Raporla bitir raporları ve Resolve sonuçları seçtiğin Mac klasörüne dosya olarak yazılır, Claude projesi oradan okur.": "Resolve bridge: the AIs in the room write a colour plan for DaVinci Resolve; you see the plan under the reply with the Apply to Resolve button and the app writes to Resolve only if you approve. Writing always happens on a copy of the timeline and nothing is written without approval; only the project you mark as free in Settings is written directly. Default: off, no extra AI calls. Report bridge: reports from Finish with report and Resolve results are written as files to a Mac folder you choose, and the Claude project reads them from there.",
-"Resolve köprüsü gerçek Resolve'da okuma denemesinden geçti ve toparlandı: klip ve node adlarındaki görünmez karakterler ve Mac'in ._ gürültü dosyaları artık yapay zekâlara gitmez; Resolve durum özeti kısaldı (aynı node yapıları ve LUT klasörleri gruplanır).": "The Resolve bridge passed a read test on real Resolve and was tidied: invisible characters in clip and node names and the Mac's ._ junk files no longer reach the AIs; the Resolve state summary is shorter (identical node structures and LUT folders are grouped)."
+"Resolve köprüsü gerçek Resolve'da okuma denemesinden geçti ve toparlandı: klip ve node adlarındaki görünmez karakterler ve Mac'in ._ gürültü dosyaları artık yapay zekâlara gitmez; Resolve durum özeti kısaldı (aynı node yapıları ve LUT klasörleri gruplanır).": "The Resolve bridge passed a read test on real Resolve and was tidied: invisible characters in clip and node names and the Mac's ._ junk files no longer reach the AIs; the Resolve state summary is shorter (identical node structures and LUT folders are grouped).",
+"Odada olmayan yapay zekâlar (çağrılmaz, kredi harcamaz):": "AIs that are not in the room (not called, no credit spent):",
+"Gemini ile": "With Gemini"
 },
 "k": {
 "\"{0}\" belgesi getirildi.": "Document \"{0}\" brought in.",
@@ -2795,7 +2795,12 @@ window.DIL_EN = {
 "Sculta {0} kuruldu. Artık çizebilirsin; çizim ücretsiz.": "Sculta {0} installed. You can draw now; drawing is free.",
 "Çizmek için küçük bir program gerekir (Sculta {0}, yaklaşık 3 MB). Düğmeye basınca resmî sürüm {1} adresinden iner, SHA-256 özeti uygulamadaki sabit değerle karşılaştırılır ve uygulamanın veri klasörüne kurulur. Başka hiçbir şey indirilmez. Kurulduktan sonra çizim bu bilgisayarda, internetsiz ve ücretsiz çalışır. Betik yazdırmak için kurulum gerekmez.": "Drawing needs a small program (Sculta {0}, about 3 MB). When you press the button, the official release is downloaded from {1}, its SHA-256 checksum is compared with the value fixed in the app, and it is installed in the app's data folder. Nothing else is downloaded. After that, drawing works on this computer, offline and free. You don't need to install it to have a script written.",
 "Hazır: {0} çağrı harcandı ({1}). {2}": "Ready: {0} calls used ({1}). {2}",
-"Hazır: {0} çağrı harcandı ({1}).": "Ready: {0} calls used ({1})."
+"Hazır: {0} çağrı harcandı ({1}).": "Ready: {0} calls used ({1}).",
+"Kadro: {0}": "Roster: {0}",
+"Uygula · çağrı {0} → {1}": "Apply · calls {0} → {1}",
+"{0} odaya alındı. Kaydedince çalışır; mesaj başına çağrı aşağıda yazıyor.": "{0} is in the room. It works once you save; the calls per message are shown below.",
+"Toplantı dolu (en çok {0} kişi).": "Meeting is full (up to {0} people).",
+"Toplantı dolu: en çok {0} kişi. Önce birini çıkar.": "Meeting is full: up to {0} people. Remove someone first."
 },
 "h": {
 "2. Elinde ne var? <small>(birden çok seçebilirsin)</small>": "2. What do you have? <small>(you can pick several)</small>",
