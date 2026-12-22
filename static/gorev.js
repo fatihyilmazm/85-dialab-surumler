@@ -179,16 +179,16 @@
   function baglarCiz() {
     if (!el.baglar) return;
     el.yonet.checked = Boolean(veri.yonet);
-    el.yonet.disabled = !veri.klasor;
+    el.yonet.disabled = false;
     el.ayar.checked = Boolean(veri.ayar);
-    el.ayar.disabled = !veri.klasor;
+    el.ayar.disabled = false;
     el.baglar.replaceChildren();
     otoCiz();
     if (!veri.klasor) {
+      // Klasör seçtirmeyiz: bir proje bağlanınca Dialab köprü klasörünü kendisi kurar.
       const not = document.createElement("small");
-      not.textContent = "Önce rapor köprüsü klasörünü seç.";
+      not.textContent = "Köprü klasörü, ilk projeyi bağlayınca kendiliğinden kurulur.";
       el.baglar.append(not);
-      return;
     }
     for (const proje of veri.projeler) {
       const satir = document.createElement("div");
@@ -300,9 +300,11 @@
       govde.gunluk = gunluk;
     }
     try {
+      const once = veri.klasor;
       veri = await api("/api/gelen", { method: "POST", body: JSON.stringify(govde) });
       listeCiz();
       baglarCiz();
+      kopruOlayi(once);
       ayarSay("Kaydedildi.");
     } catch (error) {
       ayarSay(error.message, true);
@@ -368,10 +370,7 @@
     isikCiz();
     const secilebilir = veri.projeler.length > 0;
     let kapali = false;
-    if (!veri.klasor) {
-      bg.not.textContent = "Önce Ayarlar › Resolve köprüsü'nde köprü klasörünü seç.";
-      kapali = true;
-    } else if (!secilebilir) {
+    if (!secilebilir) {
       bg.not.textContent = "Bağlanabilecek proje yok: Moderatör uygulamayı yönettiği için bağlanmaz.";
       kapali = true;
     }
@@ -451,9 +450,11 @@
     try {
       const govde = { islem: "bagla", konular: secili, kim: bgKim, ac: true };
       if (bg.paylas.checked) govde.sohbet = true;
+      const once = veri.klasor;
       veri = await api("/api/gelen", { method: "POST", body: JSON.stringify(govde) });
       listeCiz();
       baglarCiz();
+      kopruOlayi(once);
       let kopyalandi = false;
       try {
         await navigator.clipboard.writeText(veri.talimat);
@@ -506,11 +507,32 @@
   // Ayarlar'daki genel bağlama: hiçbir projeyi bağlamaz, yalnız talimatı kopyalar.
   const genel = { claude: $("#genelBaglaClaude"), codex: $("#genelBaglaCodex"), not: $("#genelBaglaNot"), metin: $("#genelBaglaMetin") };
 
+  // Köprü klasörü bir düğmeye basılınca kendiliğinden kurulmuş olabilir: ekranları ve Ayarlar'daki klasör kutusunu yenile.
+  function kopruOlayi(once) {
+    if (veri.klasor !== once) document.dispatchEvent(new CustomEvent("dialab-kopru"));
+  }
+
+  function kopruDegisti(sonuc) {
+    if (!sonuc || typeof sonuc.klasor !== "string" || sonuc.klasor === veri.klasor) return;
+    const once = veri.klasor;
+    veri = { ...veri, klasor: sonuc.klasor };
+    baglarCiz();
+    isikCiz();
+    kopruOlayi(once);
+  }
+
+  async function kopruTazele() {
+    const once = veri.klasor;
+    await yukle();
+    kopruOlayi(once);
+  }
+
   async function genelBagla(kim) {
     genel.metin.hidden = true;
     genel.not.textContent = "";
     try {
       const sonuc = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "talimat", kim }) });
+      kopruDegisti(sonuc);
       try {
         await navigator.clipboard.writeText(sonuc.talimat);
         genel.not.textContent = kim === "codex" ? "Talimat kopyalandı: Codex projene yapıştır." : "Talimat kopyalandı: Claude projene yapıştır.";
@@ -541,6 +563,7 @@
     mcp.not.textContent = "";
     try {
       const sonuc = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "mcp" }) });
+      kopruTazele();
       const metin = sonuc.mcp[tur];
       try {
         await navigator.clipboard.writeText(metin);
@@ -588,6 +611,7 @@
     try {
       const sonuc = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "mcp_ekle", onay: true }) });
       mcp.not.textContent = sonuc.sonuc || "";
+      kopruTazele();
     } catch (error) {
       mcp.not.textContent = error.message;
     } finally {

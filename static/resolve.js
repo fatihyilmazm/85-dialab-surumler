@@ -228,5 +228,6 @@
     if (event.key === "Escape" && el.panel.classList.contains("open")) paneliKapat();
   });
 
+  document.addEventListener("dialab-kopru", yukle); // köprü klasörü bir bağlama düğmesiyle kendiliğinden kurulduysa kutuyu yenile
   yukle();
 })();

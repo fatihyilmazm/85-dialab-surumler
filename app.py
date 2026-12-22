@@ -9980,7 +9980,7 @@ def arac_islem(body: Any) -> dict[str, Any]:
 
 
 # ---- Rapor köprüsü (0.30.0): oda raporları ve Resolve sonuçları Mac'te bir klasöre düşer, Claude projesi oradan okur ----
-# Varsayılan KAPALI. Klasörü kullanıcı seçer (DATA_DIR/kopru.json). Yalnız şunlar yazılır: "Raporla bitir" raporu,
+# Varsayılan KAPALI. Klasörü kullanıcı seçer ya da bir bağlama düğmesine basınca kendiliğinden kurulur (kopru_klasor_hazirla; DATA_DIR/kopru.json). Yalnız şunlar yazılır: "Raporla bitir" raporu,
 # Resolve uygulama sonucu ve kullanıcının bir yanıtın altındaki düğmeyle gönderdiği metin. Sohbet geçmişi
 # yalnız kullanıcı bir projede "Sohbeti paylaş"ı açarsa yazılır (kısa tur özeti ve istenen son mesajlar); belgeler ASLA yazılmaz.
 # Dosyalar tarih sıralı adlıdır; SON.md en yenilerin listesidir. Yalnız kendi yazdığımız dosyalar silinir.
@@ -10028,6 +10028,24 @@ def kopru_ayar_yaz(body: Any) -> dict[str, str]:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     atomic_write_json(DATA_DIR / KOPRU_DOSYA, {"klasor": value})
     return {"klasor": value}
+
+
+KOPRU_VARSAYILAN_AD = "Dialab_Koprusu"
+
+
+def kopru_varsayilan_klasor() -> Path:
+    """Köprü klasörü seçilmemişse kendiliğinden kurulacak yer: ev klasöründe düz bir klasör (macOS'un korumalı Masaüstü, Belgeler,
+    İndirilenler klasörlerinin dışında, Claude'un klasör seçicisinde kolay bulunur)."""
+    return Path.home() / KOPRU_VARSAYILAN_AD
+
+
+def kopru_klasor_hazirla() -> str:
+    """Kullanıcı bir bağlama düğmesine bastığında köprü klasörü hâlâ seçilmemişse onu kendiliğinden kurar (elle seçtirmez).
+    Seçilmiş klasöre dokunmaz. Düğmeye basılmadıkça hiçbir yerden çağrılmaz: köprü varsayılan KAPALI kalır."""
+    mevcut = kopru_ayar()["klasor"]
+    if mevcut:
+        return mevcut
+    return kopru_ayar_yaz({"klasor": str(kopru_varsayilan_klasor())})["klasor"]
 
 
 def kopru_son_yenile(folder: Path, tutulan: int | None = None) -> None:
@@ -10095,8 +10113,7 @@ def kopru_islem(body: Any) -> dict[str, Any]:
     if action == "ayar":
         return {"ayar": kopru_ayar_yaz(body)}
     if action == "yaz":
-        if not kopru_ayar()["klasor"]:
-            raise ValueError("Köprü klasörü seçilmemiş.")
+        kopru_klasor_hazirla()  # kullanıcı "köprüye yaz"a bastı: klasör seçilmemişse kendiliğinden kurulur
         name = kopru_yaz("not", str(body.get("baslik") or "Gönderilen metin"), body.get("metin") or "")
         if name is None:
             raise ValueError("Köprüye yazılamadı (metin boş ya da klasöre erişilemiyor).")
@@ -11153,13 +11170,12 @@ def gelen_bagla(body: dict[str, Any]) -> dict[str, Any]:
     topics = {t["id"]: t for t in konular.list_all(KONULAR_DIR)}
     state = kopru_baglar()
     if connect:
-        if not kopru_ayar()["klasor"]:
-            raise ValueError("Önce Ayarlar › Resolve köprüsü'nde köprü klasörünü seç.")
         for topic_id in ids:
             if topic_id not in topics:
                 raise ValueError("Bu proje bulunamadı.")
             if not gelen_baglanabilir(topics[topic_id]):
                 raise ValueError("Moderatör bağlanamaz: uygulamayı yönetir.")
+        kopru_klasor_hazirla()  # doğrulama geçti; klasör seçilmemişse kendiliğinden kurulur
         bound, auto = list(dict.fromkeys([*state["baglar"], *ids])), state["oto"]
         # "Sohbeti paylaş" kutusu yalnız bu bağlamayla yeni bağlanan projeleri etkiler; eskiden bağlı olanlar Ayarlar'dan yönetilir.
         new_ids = [i for i in ids if i not in state["baglar"]]
@@ -11178,9 +11194,10 @@ def gelen_genel_talimat(body: dict[str, Any]) -> dict[str, Any]:
     """Ayarlar'daki genel bağlama: hiçbir projeyi bağlamadan, kullanıcının kendi Claude ya da Codex'ine yapıştıracağı talimat."""
     if body.get("kim") not in ("claude", "codex"):
         raise ValueError("Claude'a mı Codex'e mi bağlanacak?")
-    if not kopru_ayar()["klasor"]:
-        raise ValueError("Önce köprü klasörünü seç.")
-    return {"talimat": gelen_talimat(body["kim"], [])}
+    kopru_klasor_hazirla()
+    result = gelen_liste()
+    result["talimat"] = gelen_talimat(body["kim"], [])
+    return result
 
 
 def gelen_son() -> dict[str, dict[str, Any]]:
@@ -11214,6 +11231,8 @@ def gelen_islem(body: Any) -> dict[str, Any]:
     if action == "liste":
         return gelen_liste()
     if action == "baglar":
+        if isinstance(body.get("konular"), list) and body["konular"]:
+            kopru_klasor_hazirla()  # bir şey bağlanıyorsa klasör seçilmemişse kendiliğinden kurulur
         kopru_baglar_yaz(body)
         return gelen_liste()
     if action == "bagla":
@@ -11221,6 +11240,7 @@ def gelen_islem(body: Any) -> dict[str, Any]:
     if action == "talimat":
         return gelen_genel_talimat(body)
     if action == "mcp":
+        kopru_klasor_hazirla()  # araçlar köprü klasörü olmadan çalışmaz; kopyalama düğmesine basılınca kendiliğinden kurulur
         return {"mcp": mcp_kurulum(), "uyari": mcp_uyari()}
     if action == "mcp_ekle":
         return mcp_claude_ekle(body)
@@ -12944,12 +12964,28 @@ def mcp_arac_listesi() -> list[dict[str, Any]]:
     ]
 
 
+MCP_IZIN_NOTU = (
+    "Claude'un bu klasöre izni yok (macOS koruması). Kullanıcı Sistem Ayarları › Gizlilik ve Güvenlik › Dosyalar ve Klasörler'den "
+    "Claude'a bu klasörün iznini versin ya da Dialab'da köprü klasörünü korumasız bir yere (ev klasörü gibi) taşısın."
+)
+
+
+def mcp_izin_hatasi() -> ValueError:
+    return ValueError(MCP_IZIN_NOTU)
+
+
 def mcp_klasor() -> Path:
     text = kopru_ayar()["klasor"]
     if not text:
-        raise ValueError("Dialab'da köprü klasörü seçilmemiş. Kullanıcı Ayarlar › Köprü bölümünden bir klasör seçmeli.")
+        raise ValueError("Dialab'da köprü klasörü seçilmemiş. Kullanıcı bir bağlama düğmesine basarsa Dialab klasörü kendisi kurar; ya da Ayarlar › Köprü bölümünden bir klasör seçer.")
     folder = Path(text)
-    if not folder.is_dir():
+    try:
+        exists = folder.is_dir()
+    except PermissionError:
+        raise mcp_izin_hatasi() from None
+    except OSError:
+        exists = False
+    if not exists:
         raise ValueError(f"Köprü klasörüne ulaşılamıyor ({folder}). Klasör taşınmış ya da disk takılı değil olabilir.")
     return folder
 
@@ -12972,7 +13008,10 @@ def mcp_birak(ayarlar: list[tuple[str, str]], baslik: str, metin: str = "") -> t
     """İsteği gelen/ klasörüne tek seferde (yarım dosya görünmesin diye geçici ad + yer değiştirme) bırakır. Döner: (dosya, görev kimliği)."""
     folder = mcp_klasor()
     inbox = folder / GELEN_KLASOR
-    inbox.mkdir(parents=True, exist_ok=True)
+    try:
+        inbox.mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        raise mcp_izin_hatasi() from None
     gorev = "mcp-" + uuid.uuid4().hex[:10]
     text = f"# {baslik}\n" + "".join(f"{key}: {value}\n" for key, value in ayarlar if value) + (f"\n{metin}\n" if metin else "")
     raw = text.encode("utf-8")
@@ -12983,6 +13022,8 @@ def mcp_birak(ayarlar: list[tuple[str, str]], baslik: str, metin: str = "") -> t
     try:
         temp.write_bytes(raw)
         temp.replace(target)
+    except PermissionError:
+        raise mcp_izin_hatasi() from None
     except OSError as exc:
         raise ValueError(f"Gelen kutusuna yazılamadı: {exc}") from None
     return target, gorev
@@ -13052,6 +13093,8 @@ def mcp_durum(args: dict[str, Any]) -> str:
     folder = mcp_klasor()
     try:
         text = (folder / "DURUM.md").read_text(encoding="utf-8")
+    except PermissionError:
+        raise mcp_izin_hatasi() from None
     except OSError:
         raise ValueError("Dialab henüz durum dosyasını yazmadı: uygulama açık değil ya da klasör yeni seçildi. Dialab'ı açıp biraz sonra yeniden dene.") from None
     return text.rstrip() + "\n\n## Ayar eylemleri (yonet aracı; ! = kullanıcı onay kartı)\n\n" + yonet_katalog() + "\n"
@@ -13077,6 +13120,8 @@ def mcp_kayitlar(args: dict[str, Any]) -> str:
                     rows.append((mcp_kayit_anahtari(path), path))
                 except OSError:
                     continue
+    except PermissionError:
+        raise mcp_izin_hatasi() from None
     except OSError:
         rows = []
     rows.sort(key=lambda row: row[0])
@@ -13110,6 +13155,8 @@ def mcp_kayit_oku(args: dict[str, Any]) -> str:
         raise ValueError(f"Böyle bir kayıt yok: {name} (eski kayıtlar silinir; kayitlar'a yeniden bak).")
     try:
         return path.read_text(encoding="utf-8")[: KOPRU_METIN_MAX + 1000]
+    except PermissionError:
+        raise mcp_izin_hatasi() from None
     except OSError:
         raise ValueError("Kayıt okunamadı.") from None
 
@@ -13355,6 +13402,7 @@ def mcp_claude_ekle(body: Any) -> dict[str, Any]:
         return {"onizleme": komut, "claude": yol is not None, "uyari": mcp_uyari()}
     if yol is None:
         raise ValueError("Claude Code bulunamadı. Önce Claude Code'u kur, sonra bir daha dene.")
+    kopru_klasor_hazirla()  # araçlar köprü klasörü olmadan çalışmaz
     argv = [yol, *shlex.split(komut)[1:]]
     scratch = tempfile.mkdtemp(prefix="yazi-odasi-mcp-")
     try:
