@@ -7098,7 +7098,8 @@ def resolve_moderator_block() -> str:
         return ""
     return (
         "RESOLVE KÖPRÜSÜ AÇIK. Ekip Resolve'a yalnız ```resolve planıyla dokunur; planı Resolve ve Kod Mühendisi yazar, "
-        "sen yazmazsın. Aşağıdaki durum Resolve'dan şimdi okundu ve ekibin her çağrısına da girer; "
+        "sen yazmazsın. Plan isteniyorsa planı yazacak kişiyi KONUŞACAKLAR satırına yaz: yalnız YANIT'ta "
+        "'plan yazacak' demek onu konuşturmaz. Aşağıdaki durum Resolve'dan şimdi okundu ve ekibin her çağrısına da girer; "
         "'durum kartı gelmedi' deme, ona göre görev ver.\n\n" + konular.resolve_durum_metni(resolve_oku()) + "\n\n"
     )
 
