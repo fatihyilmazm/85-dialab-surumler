@@ -1149,6 +1149,7 @@ window.DIL_EN = {
 "Otomasyon gözüsün. Tekrar eden işleri bul; şablonla, tabloyla ya da basit bir otomasyonla nasıl kısalacağını öner.": "You're the automation eye. Find recurring tasks and suggest how to shorten them with a template, a table or a simple automation.",
 "Otomatik": "Auto",
 "Otomatik (Türkçe)": "Automatic (Turkish)",
+"Daha doğal ses için Sistem Ayarları › Erişilebilirlik › Konuşulan İçerik › Sistem Sesi › Sesleri Yönet'ten bu dilin Gelişmiş ya da Premium sesini indir.": "For a more natural voice, download this language's Enhanced or Premium voice from System Settings › Accessibility › Spoken Content › System Voice › Manage Voices.",
 "Otomatik (küçük metin işi hızlı, gerisi dengeli)": "Auto (small text tasks fast, the rest balanced)",
 "Otomatik (mesaja göre)": "Automatic (based on message)",
 "Otomatik: kendiliğinden geçsin": "Automatic: pass on by itself",

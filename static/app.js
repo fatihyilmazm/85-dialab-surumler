@@ -1256,8 +1256,7 @@ function pickTurkishVoice() {
   if (!window.speechSynthesis) return;
   const all = window.speechSynthesis.getVoices();
   const chosen = voicePrefs().ses; // Ayarlar › Ses › Okuma sesi
-  const voices = all.filter((v) => v.lang && v.lang.toLowerCase().startsWith(DIL.kisa()));
-  turkishVoice = (chosen && all.find((v) => v.name === chosen)) || voices.find((v) => v.localService) || voices[0] || null;
+  turkishVoice = SesSec.sec(all, DIL.kisa(), chosen); // seçilen ad, yoksa en doğal yerel ses
 }
 if (window.speechSynthesis) {
   pickTurkishVoice();
@@ -5461,6 +5460,9 @@ function renderVoiceSettings() {
   const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
   for (const v of voices.filter((x) => x.lang && x.lang.toLowerCase().startsWith(DIL.kisa()))) select.append(new Option(`${v.name}${v.localService ? "" : " (internet)"}`, v.name));
   select.value = prefs.ses;
+  document.querySelector("#vsSesIpucu").textContent = voices.length && !SesSec.iyiVarMi(voices, DIL.kisa())
+    ? "Daha doğal ses için Sistem Ayarları › Erişilebilirlik › Konuşulan İçerik › Sistem Sesi › Sesleri Yönet'ten bu dilin Gelişmiş ya da Premium sesini indir."
+    : "";
   document.querySelector("#vsTanima").textContent = SpeechRec
     ? "Bu tarayıcının kendi ses tanıması var: sesli konuşma eller serbest çalışır."
     : localReady()

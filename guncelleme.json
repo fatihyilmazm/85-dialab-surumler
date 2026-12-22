@@ -1,24 +1,25 @@
 {
-  "surum": "0.28.0",
-  "notlar": "85 House hesabı: Ayarlar › Profil'den hesabınla giriş yaparsın (Clerk, 85filmyapim.com). Yalnız adın ve e-postan bu Mac'e yazılır; sohbetlerin ve belgelerin hiçbir yere gitmez, giriş kredi harcamaz.",
+  "surum": "0.28.1",
+  "notlar": "Yapay zekânın sesi artık Mac'te kurulu en doğal Türkçe sesi seçiyor. Gelişmiş ya da Premium ses yoksa Ayarlar > Ses'te nasıl indirileceği yazıyor.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "9782430074aa8689fe45c3b2609359f04415f5a457ad1d45a7119cd2b0f2e164",
     "README.md": "4fe48e9d89caa6e90a9925e862fd13bb3f78c776f7449324438b65855a16e9f7",
-    "VERSION": "a80bff70756ff2e0f528e9b6844fcb5fe4baea4c6f257257c4aea3a38ab31222",
+    "VERSION": "ff80893efe44354b6fa06f18d79dfe7162bf0c2da514fc9c422e920225200fe4",
     "app.py": "1d0b281af768d10ecfdc23d7d806440d5eaa16eb54d2d3f9fce80a4bdbab5f78",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "96940b3a62e0e96a7dd142f9a19c85674032bc7b96bbfb485535b3be714a0f1c",
     "konular.py": "542bb1637817468d0b41d0172b02a9ebc88801f1f8f1f25b3e3f02950cbcf302",
-    "static/app.js": "b3eac75d4491ac33d45f0d26cb1c7a5d3784ff7306e2a18e5d94e19318d7cb1d",
-    "static/degisiklikler.js": "9b82c4c1c93fce2b530e538a4dc40646003702b82d07af0dcb020d42ece46ec6",
+    "static/app.js": "b9dbb4e69426463471e5c7dad02168880c905faaac9c8a813b3f942a75198cef",
+    "static/degisiklikler.js": "6a8677f9ac5819bbc30efab3f65a2468e13c6b8e2d03c626df79f2adbcbaea87",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "97ed18715258f6adff4d3fbb88414d5f08538023300f013158221e703e8aeb9f",
+    "static/dil_en.js": "92e15e94323d9b60b24bd5c5ab51f9b784df8c129142bf31c75623a4f5553918",
     "static/harita.js": "fd9231e99191f80be218aee34a87c87cfbfee3f52717130da4badd82a76ba35e",
-    "static/index.html": "06e68e2a50058f10a927759e12db020afe9de1dd6d3f3c88af8df4fffe91dea9",
+    "static/index.html": "45f0388a4cd2e0c199f598d4b43ae85d793d666860ec535fee0b52f5831285e9",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "0c4c3cefea8433052cc8e1d3fe7ce97ecf7b4a156af400ac1fd45d1c8f86ca74",
+    "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
     "static/styles.css": "d0f713b996615b7681508af1bc5e88dc6c3d59332834f3bd3a672345986be0e0"
   }
 }
