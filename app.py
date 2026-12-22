@@ -6569,7 +6569,8 @@ def front_room_change(config: dict[str, Any], action: dict[str, Any]) -> tuple[d
                     {
                         "ad": name, "motor": engine,
                         "rol": action.get("rol") or (library["rol"] if library else VARSAYILAN_UYE_ROLU),
-                        "acik": True, "son": engine == "gemini", "tetik": library["tetik"] if library else "",
+                        "acik": True, "son": engine == "gemini" or bool(library and library.get("son")),
+                        "tetik": library["tetik"] if library else "",
                         "seviye": "", "kisilik": "",
                     }
                 )

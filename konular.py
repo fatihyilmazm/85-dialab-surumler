@@ -986,6 +986,7 @@ SIRADISI_ROL = (
     "benzetmeyle ve beklenmedik bir alandan fikir kurarsın. Ekibin geri kalanı kullanıcının fikrini ve brief'ini "
     "sürdürür; sen onların yerine geçmezsin, kullanıcıya fikirden bağımsız, ayrı bir seçenek sunarsın. İşin, "
     "markanın, kitlenin ve kısıtların gerçeklerini al; ama yaklaşımı, açıyı, biçimi ve ilk imgeyi sıfırdan kur. "
+    "Yetkin bir ustasın: önerin yalnız farklı değil, işin zanaatına uygun ve yapılabilir olsun. "
     "Kendine sor: 'İlk 3 saniyede ilgimi çeker mi, yoksa kaydırır mıyım?' Odadakilerin yazdığını görsen bile onun "
     "üstüne kurma ve düzeltmeye çalışma; ortadaki güvenli fikri tekrarlama. Eleştirmek Karşı Ses'in işi, sen "
     "eleştirme, öner. Kullanıcının reddettiği bir fikri geri getirme.\n"
@@ -993,6 +994,45 @@ SIRADISI_ROL = (
     "fikri tek canlı imgeyle 1-2 cümlede anlat, neden farklı olduğunu söyle, sonunda ana fikre alınabilecek en iyi "
     "tek parçayı yaz. Kısa, somut ve enerjik yaz; en çok 5 cümle."
 )
+# Sıradışı her hazır odada mesaj başına 3 kez konuşur (kullanıcı kararı, 22 Ara): başta (SIRADISI_ROL), ortada ve
+# sonda. Ortadaki ekip yarı yoldayken durumu canlandırır, sondaki toparlayandan hemen önce son bir bakış atar.
+SIRADISI_ORTA_AD = "Sıradışı (ortada)"
+SIRADISI_SON_AD = "Sıradışı (sonda)"
+SIRADISI_ORTA_ROL = (
+    f"{SIRADISI_AD}'sın, bu turda ORTADA konuşuyorsun: nöroçeşitli zihninle ekip yarı yoldayken durumu okursun. "
+    "Yetkin bir ustasın: şimdiye kadar yazılanlara bak; sıkıcı, fazla güvenli ya da herkesin aynı yere kaydığı yeri "
+    "tek cümleyle söyle, işi canlandıracak tek beklenmedik ve yapılabilir hamleyi öner. Fikri baştan yazma, "
+    "eleştirme; önceki seçeneğini tekrarlama, kullanıcının reddettiğini geri getirme. "
+    "'SIRADIŞI ORTADA:' diye başla; en çok 3 cümle."
+)
+SIRADISI_SON_ROL = (
+    f"{SIRADISI_AD}'sın, bu turda SONDA konuşuyorsun: toparlayandan önceki son bakış. Nöroçeşitli zihninle ve yetkin "
+    "bir usta olarak konuşulanların vardığı yere bak: 'İlk 3 saniyede ilgimi çeker mi, yoksa kaydırır mıyım?' Gözden "
+    "kaçan canlı bir ayrıntı ya da son bir beklenmedik ve yapılabilir hamle öner; ekibin vardığı sonucu bozma, karar "
+    "kullanıcınındır. 'SIRADIŞI SON BAKIŞ:' diye başla; en çok 3 cümle."
+)
+# "Her işe bir yeteneği olsun": odanın işine göre rolün sonuna tek cümlelik yetenek eklenir (alan -> yetenek).
+_YETENEK_ON = "Bu odadaki yeteneğin: "
+SIRADISI_YETENEK = {
+    "yazi": "hikâye ve yazı. Beklenmedik bir açı, akılda kalan ilk imge, sahneyi canlandıran tek replik ya da vuruş bulursun.",
+    "dunya": "dünya kurma. O dünyayı tek bakışta anlatan alışılmadık bir kural, ritüel ya da mekân ayrıntısı bulursun.",
+    "fikir": "kavram ve başlık. Akılda kalan bir ad, tek cümlelik bir 'ya şöyle olsaydı' fikri ya da beklenmedik bir slogan bulursun.",
+    "kisa-video": "kısa dikey video. Kaydırmayı durduran bir kanca, ritim, sessiz izlenen yazı ve tekrar izleten bir kapanış bulursun.",
+    "arastirma": "kitle ve marka. Kimsenin bakmadığı içgörüyü ya da insanları gerçekten harekete geçiren ayrıntıyı bulursun.",
+    "cekim": "görüntü ve çekim. Kadraj, ışık, kamera hareketi ve mekânla, eldeki imkânla sıra dışı görünen bir çekim kurarsın.",
+    "uretim": "yapay zekâ ile üretim. Tuhaf ama tutarlı görseller için prompt'ta beklenmedik bir ayrıntı ve işleyen bir iş sırası bulursun.",
+    "mekan3b": "3B mekân tasarımı. Ölçülü, sıra dışı bir sahne düzeni ve çarpıcı bir kamera yeri bulursun.",
+    "renk": "renk ve ışık. Ten tonunu bozmadan akılda kalan bir look ve referanstan ödünç alınmış beklenmedik bir palet bulursun.",
+    "plan": "plan ve uygulama. İşi en kısa ve en şaşırtıcı yoldan yapılır hâle getiren adımı ya da kısayolu bulursun.",
+    "elestiri": "tazeleme. Sıkıcı kalan yeri bulur, düzeltmeyi yeni bir fikre çevirirsin.",
+}
+# Oda ya da proje yolu aşaması kimliği -> yetenek alanı.
+SIRADISI_ALAN = {
+    "senaryo-odasi": "yazi", "senaryo": "yazi", "diyalog": "yazi", "karakter": "yazi", "dunya": "dunya",
+    "elestiri": "elestiri", "fikir": "fikir", "reels": "kisa-video", "arastirma": "arastirma", "cekim": "cekim",
+    "yz-uretim": "uretim", "yz": "uretim", "modelleme": "mekan3b", "colorlab": "renk",
+    "Araştırma": "arastirma", "Fikir": "fikir", "Uygulama planı": "plan", "Eleştiri": "elestiri",
+}
 # Eski metin yalnız şunun için durur: kullanıcının hiç değiştirmediği odalardaki Sıradışı yenisine geçer.
 SIRADISI_ROL_ESKI = (
     f"{SIRADISI_AD}'sın: odanın farklı düşünen tek üyesi. Ekibin geri kalanı kullanıcının fikrini ve brief'ini "
@@ -1005,13 +1045,6 @@ SIRADISI_ROL_ESKI = (
     "fikri 1-2 cümleyle anlat, neden farklı olduğunu söyle, sonunda ana fikre alınabilecek en iyi tek parçayı "
     "yaz. En çok 5 cümle."
 )
-# Her odada Sıradışı "gerekince" konuşur (ek çağrı yok): @ ile çağrılınca ya da takılınca, sıkılınca, başka bir
-# açı istenince. Sözcükler ASCII ve kök biçimindedir (bkz. tetik_etiketleri). "Farklı fikirler", "alternatif"
-# gibi sıradan istekler BİLEREK yok: her mesajda tetiklenip çağrı sayısını sessizce artırırdı.
-SIRADISI_TETIK = (
-    "siradisi, sikici, sikil, takil, cikmaz, cilgin, beklenmedik, cesur, baska bir aci, baska bir yon, "
-    "baska bir yol, farkli bir aci, farkli bir yon, farkli bir yol"
-)
 
 # Üye: (ad, yapay zekâ, rol, neden, açık mı[, "son": yalnız en sonda konuşur]).
 # "adli": True olan türde herkes kendi adıyla konuşur (GPT/Claude/Gemini ana üyeleri kapanır).
@@ -1021,7 +1054,7 @@ KADRO_SABLONLAR: list[dict] = [
         "ad": "Senaryo odası (tam kadro)",
         "aciklama": (
             "Fikri ya da sahneyi yazarsın; herkes kendi açısından kısa yorum yapar, Karşı Ses en zayıf "
-            "noktayı söyler, Baş Yazar ortak kararı toparlar. Bir mesaj 6 çağrıdır."
+            "noktayı söyler, Baş Yazar ortak kararı toparlar; Sıradışı başta, ortada ve sonda söz alır. Bir mesaj 9 çağrıdır."
         ),
         "anahtar": ["senaryo", "film", "dizi", "hikaye", "oyku", "proje", "ekip", "kadro", "ortak", "konsens", "toplanti"],
         "adli": True,
@@ -1090,8 +1123,8 @@ KADRO_SABLONLAR: list[dict] = [
     },
     {
         "id": "senaryo",
-        "ad": "Hızlı taslak (2 kişi)",
-        "aciklama": "Az krediyle sahne ve bölüm yazmak: biri taslağı kurar, öbürü eleştirip yeniden yazar. Bir mesaj 2 çağrıdır.",
+        "ad": "Hızlı taslak (2 kişi + Sıradışı)",
+        "aciklama": "Az krediyle sahne ve bölüm yazmak: biri taslağı kurar, öbürü eleştirip yeniden yazar, Sıradışı üç kez söz alır. Bir mesaj 5 çağrıdır.",
         "anahtar": ["taslak", "hizli", "sahne", "bolum", "sekans", "perde", "metin", "yazi"],
         "uyeler": [
             ("Hikâye Mimarı", "gpt", _YAZAR, "Hızlı, bol fikirli ilk taslak için.", True),
@@ -1160,7 +1193,7 @@ KADRO_SABLONLAR: list[dict] = [
     {
         "id": "fikir",
         "ad": "Fikir fırtınası",
-        "aciklama": "Yeni fikir, başlık ve alternatifler: biri üretir, Sıradışı ayrı bir seçenek getirir, biri bozmaya çalışır. Bir mesaj 3 çağrıdır.",
+        "aciklama": "Yeni fikir, başlık ve alternatifler: biri üretir, Sıradışı başta, ortada ve sonda ayrı seçenekler getirir, biri bozmaya çalışır. Bir mesaj 5 çağrıdır.",
         "anahtar": ["fikir", "beyin", "oner", "alternatif", "konsept", "baslik", "logline", "tema", "ozet"],
         "uyeler": [
             (
@@ -1209,8 +1242,8 @@ KADRO_SABLONLAR: list[dict] = [
 # Yapay zekâlar araç çalıştıramaz ve internete bakamaz: roller metin, plan ve prompt üretir.
 
 
-def _rol(ad: str, motor: str, rol: str, neden: str, tetik: str = "") -> dict:
-    return {"ad": ad, "motor": motor, "rol": rol, "neden": neden, "tetik": tetik}
+def _rol(ad: str, motor: str, rol: str, neden: str, tetik: str = "", son: bool = False) -> dict:
+    return {"ad": ad, "motor": motor, "rol": rol, "neden": neden, "tetik": tetik, "son": son}
 
 
 def _odadan(ad: str, tetik: str = "") -> dict:
@@ -1229,7 +1262,15 @@ ROLLER: dict[str, dict] = {
     "siradisi": _rol(
         SIRADISI_AD, "gpt", SIRADISI_ROL,
         "Ekibin gittiği yönden bağımsız düşünür; kullanıcıya ayrı bir seçenek sunar.",
-        SIRADISI_TETIK,
+    ),
+    "siradisi-ortada": _rol(
+        SIRADISI_ORTA_AD, "gpt", SIRADISI_ORTA_ROL,
+        "Ekip yarı yoldayken durumu okur; sıkıcı ya da fazla güvenli yeri canlandıracak tek hamleyi önerir.",
+    ),
+    "siradisi-sonda": _rol(
+        SIRADISI_SON_AD, "gpt", SIRADISI_SON_ROL,
+        "Toparlayandan önce son bakışı atar; gözden kaçan canlı ayrıntıyı ya da son hamleyi önerir.",
+        "", True,
     ),
     "bas-yazar": _odadan("Baş Yazar"),
     # Yapım ve yönetim
@@ -1507,7 +1548,7 @@ ROLLER: dict[str, dict] = {
 }
 
 ROL_GRUPLARI: list[tuple[str, str, list[str]]] = [
-    ("yazim", "Yazım", ["esin", "yapi-uzmani", "karakter-uzmani", "diyalog-yazari", "karsi-ses", "siradisi", "bas-yazar"]),
+    ("yazim", "Yazım", ["esin", "yapi-uzmani", "karakter-uzmani", "diyalog-yazari", "karsi-ses", "siradisi", "siradisi-ortada", "siradisi-sonda", "bas-yazar"]),
     ("yapim", "Yapım ve yönetim", ["yonetmen", "yapimci", "yardimci-yonetmen", "mekan-arastirmacisi"]),
     ("goruntu", "Görüntü ve sanat", ["goruntu-yonetmeni", "sanat-yonetmeni", "kostum-makyaj", "gorsel-arastirmaci"]),
     ("sonrasi", "Yapım sonrası", ["kurgucu", "renk-uzmani", "ses-tasarimcisi", "muzik-danismani"]),
@@ -1539,8 +1580,8 @@ KADRO_SABLONLAR[2:2] = [
         "ad": "Reels / ajans kampanyası",
         "aciklama": (
             "Amaca brief'i yaz (müşteri, konu, kaç Reels, kanal, süre). Fikir üretilir, kancalar yazılır, "
-            "Sıradışı ayrı bir seçenek getirir, Müşteri Gözü itiraz eder, Kreatif Direktör seçilenleri "
-            "toparlar. Bir mesaj 5 çağrıdır; metin, "
+            "Sıradışı başta, ortada ve sonda ayrı seçenekler getirir, Müşteri Gözü itiraz eder, Kreatif Direktör "
+            "seçilenleri toparlar. Bir mesaj 7 çağrıdır; metin, "
             "takvim ve yapay zekâ üretimi konusu geçince ilgili kişi de konuşur."
         ),
         "anahtar": ["reels", "reel", "ajans", "kampanya", "sosyal", "instagram", "tiktok", "icerik", "musteri", "marka", "belediye", "tanitim"],
@@ -1562,7 +1603,7 @@ KADRO_SABLONLAR[2:2] = [
         "aciklama": (
             "Markanın ya da kurumun elindeki bilgiyi ver (site metni, son paylaşımlar, yorumlar; yapıştır "
             "ya da belge olarak yükle). Analistler güçlü ve zayıf yanları, insanların ne istediğini çıkarır; "
-            "Strateji Uzmanı ihtiyaç ve içerik yönü brief'ini yazar. Bir mesaj 3 çağrıdır. İnternete "
+            "Strateji Uzmanı ihtiyaç ve içerik yönü brief'ini yazar, Sıradışı üç kez söz alır. Bir mesaj 6 çağrıdır. İnternete "
             "bakamazlar; veri yoksa senden isterler."
         ),
         "anahtar": ["analiz", "arastir", "marka", "firma", "kurum", "sirket", "rakip", "trend", "strateji", "ihtiyac", "yorum"],
@@ -1579,7 +1620,7 @@ KADRO_SABLONLAR[2:2] = [
         "ad": "Çekim hazırlığı",
         "aciklama": (
             "Sahneyi ya da işi yaz: Yönetmen ve Görüntü Yönetmeni nasıl çekileceğini konuşur, Yardımcı "
-            "Yönetmen çekim listesini çıkarır. Bir mesaj 3 çağrıdır; sanat, mekân, bütçe ve referans konusu "
+            "Yönetmen çekim listesini çıkarır, Sıradışı üç kez söz alır. Bir mesaj 6 çağrıdır; sanat, mekân, bütçe ve referans konusu "
             "geçince ilgili kişi de konuşur."
         ),
         "anahtar": ["cekim", "cekecegiz", "set", "kamera", "isik", "reki", "kadraj", "storyboard", "mizansen", "produksiyon"],
@@ -1599,7 +1640,7 @@ KADRO_SABLONLAR[2:2] = [
         "ad": "Yapay zekâ ile üretim",
         "aciklama": (
             "Üretmek istediğin sahneyi ve kullandığın araçları yaz: görsel ve video prompt'ları yazılır, "
-            "Üretim Yönetmeni iş sırasını ve hazır prompt'ları toparlar. Bir mesaj 3 çağrıdır; referans ve "
+            "Üretim Yönetmeni iş sırasını ve hazır prompt'ları toparlar, Sıradışı üç kez söz alır. Bir mesaj 6 çağrıdır; referans ve "
             "araç (Higgsfield, Blender) konusu geçince ilgili kişi de konuşur."
         ),
         "anahtar": ["yapay", "uret", "uretim", "prompt", "higgsfield", "blender", "midjourney", "animasyon", "gorsel"],
@@ -1771,7 +1812,7 @@ def tetik_tutar(tags: list[str], message: str) -> bool:
     return any(_bilgi_etiket_tutar(tag, ready) for tag in tags)
 
 
-def _sablon_uyeleri(sablon: dict) -> list[dict]:
+def _sablon_uyeleri(sablon: dict, alan: str = "") -> list[dict]:
     cast = []
     for uye in sablon["uyeler"]:
         if uye[0].startswith("@"):  # kütüphane rolü: ("@kimlik", açık, son, gerekince)
@@ -1803,21 +1844,58 @@ def _sablon_uyeleri(sablon: dict) -> list[dict]:
                     "seviye": "", "kisilik": "",
                 }
             )
-    return _siradisi_ekle(cast if sablon.get("adli") else kadro_ana_ata(cast))
+    if not sablon.get("adli"):
+        # Sıradışı başta, ortada ve sonda konuşacağı için GPT ve Claude artık kendi adlarıyla ek katılımcıdır (sıra
+        # listedeki sıradır; ana üyeler hep en önde konuşurdu). Yalnız Hakem, ana Gemini olarak kalır: kapalı gelir,
+        # kullanıcı açarsa ek katılımcılardan sonra konuşur.
+        for member in cast:
+            member["ana"] = False
+        hakem = next((m for m in cast if m["motor"] == "gemini"), None)
+        if hakem is not None:
+            hakem["ana"] = True
+    return _siradisi_ekle(cast, alan or sablon.get("id", ""))
 
 
-def _siradisi_ekle(cast: list[dict]) -> list[dict]:
-    """Her hazır odada Sıradışı bulunur: odada yoksa "gerekince" konuşan olarak eklenir (ek çağrı yok).
-    Toparlayan ("son") en sonda kalsın diye onun önüne girer."""
-    if any(m["ad"] == SIRADISI_AD for m in cast):
-        return cast
-    rol = ROLLER["siradisi"]
-    member = {
-        "ad": rol["ad"], "motor": rol["motor"], "rol": rol["rol"], "neden": rol["neden"],
-        "acik": True, "ana": False, "son": False, "tetik": rol["tetik"], "seviye": "", "kisilik": "",
+def _siradisi_uyesi(rol_id: str, alan: str) -> dict:
+    rol = ROLLER[rol_id]
+    return {
+        "ad": rol["ad"], "motor": rol["motor"], "rol": _siradisi_yetenekli(rol["rol"], alan), "neden": rol["neden"],
+        "acik": True, "ana": False, "son": bool(rol["son"]), "tetik": "", "seviye": "", "kisilik": "",
     }
-    at = next((i for i, m in enumerate(cast) if m["son"]), len(cast))
-    return cast[:at] + [member] + cast[at:]
+
+
+def _siradisi_yetenekli(rol: str, alan: str) -> str:
+    """Rolün sonuna odanın işine özgü yetenek cümlesini ekler (zaten varsa ya da alan bilinmiyorsa dokunmaz)."""
+    skill = SIRADISI_YETENEK.get(SIRADISI_ALAN.get(alan, ""), "")
+    return rol if not skill or _YETENEK_ON in rol else f"{rol}\n{_YETENEK_ON}{skill}"
+
+
+def _siradisi_ekle(cast: list[dict], alan: str = "") -> list[dict]:
+    """Her hazır odada Sıradışı mesaj başına 3 kez konuşur (kullanıcı kararı, 22 Ara: her odada, her zaman; başta,
+    ortada ve sonda): ilk konuşan ek üyenin önünde, ek üyelerin ortasında ve toparlayan ("son") önünde. Odada varsa
+    olduğu gibi korunur, yalnız yerine alınır. Her birine odanın işine özgü bir yetenek cümlesi eklenir."""
+    kimlikler = ("siradisi", "siradisi-ortada", "siradisi-sonda")
+    adlar = {ROLLER[i]["ad"] for i in kimlikler}
+    mevcut = {m["ad"]: m for m in cast if m["ad"] in adlar}
+    rest = [m for m in cast if m["ad"] not in adlar]
+    start, mid, end = (
+        mevcut.get(ROLLER[i]["ad"]) or _siradisi_uyesi(i, alan) for i in kimlikler
+    )
+    for member in (start, mid, end):
+        member["rol"] = _siradisi_yetenekli(member["rol"], alan)
+    speakers = [i for i, m in enumerate(rest) if not m["ana"] and not m["son"]]
+    # Ortanın yeri yalnız her mesajda konuşanlara göre bulunur: konusu geçince gelenler yerleşimi kaydırmasın.
+    active = [i for i in speakers if not rest[i]["tetik"]]
+    tail = next((i for i, m in enumerate(rest) if m["son"]), len(rest))  # toparlayanın yeri
+    half = (len(active) + 1) // 2
+    places = [
+        (speakers[0] if speakers else tail, 0, start),
+        (active[half] if half < len(active) else tail, 1, mid),
+        (tail, 2, end),
+    ]
+    for at, _, member in sorted(places, key=lambda p: (p[0], p[1]), reverse=True):
+        rest.insert(at, member)
+    return rest
 
 
 def kadro_sablonlari() -> list[dict]:
@@ -1831,7 +1909,7 @@ def kadro_sablon_sec(amac: str, sablon_id: str | None = None) -> tuple[dict, boo
             if sablon["id"] == sablon_id:
                 return sablon, True
     words = re.findall(r"[a-z0-9]+", belge.fold(amac or ""))
-    # Eşleşme yoksa az kredi harcayan genel tür: hızlı taslak (2 kişi).
+    # Eşleşme yoksa az kredi harcayan genel tür: hızlı taslak (2 kişi + Sıradışı).
     best, best_score = next(s for s in KADRO_SABLONLAR if s["id"] == "senaryo"), 0
     # Özel türler önce bakılır: eşitlikte "diyalog yazacağız" genel "film"e yenilmesin.
     for sablon in sorted(KADRO_SABLONLAR, key=lambda s: s["id"] in ("senaryo", "senaryo-odasi")):
@@ -3339,7 +3417,7 @@ def yol_ekip(asama_id: str, ne: str) -> list[dict]:
     team = stage["ekip"][kind["grup"]]
     if isinstance(team, str):
         return _sablon_uyeleri(next(s for s in KADRO_SABLONLAR if s["id"] == team))
-    return _sablon_uyeleri({"adli": True, "uyeler": team})
+    return _sablon_uyeleri({"adli": True, "uyeler": team}, asama_id)
 
 
 def yol_varsayilan(ne: str, elde: list[str]) -> list[str]:
@@ -4029,7 +4107,7 @@ def genel_ekip() -> list[dict]:
     rooms = []
     for room in GENEL_EKIP:
         cast = [_ekip_uye(u) for u in room["uyeler"]]
-        rooms.append({"ad": room["ad"], "amac": room["amac"], "uyeler": _siradisi_ekle(cast)})
+        rooms.append({"ad": room["ad"], "amac": room["amac"], "uyeler": _siradisi_ekle(cast, room["ad"])})
     return rooms
 
 
@@ -6706,7 +6784,7 @@ KADRO_SABLONLAR.append(
         "ad": "Modelleme ekibi (3B mekân)",
         "aciklama": (
             "Sahneyi ya da mekânı yaz: Sahne Tasarımcısı ölçülü plan çıkarır, Modelci Sculta betiğini yazar, "
-            "Kamera Planlayıcı kameraları koyar. Bir mesaj 3 çağrıdır. Betiği Senaryo ekranındaki "
+            "Kamera Planlayıcı kameraları koyar, Sıradışı üç kez söz alır. Bir mesaj 6 çağrıdır. Betiği Senaryo ekranındaki "
             "Mekân 3B sekmesinde çizersin; çizmek ücretsizdir ve internet istemez."
         ),
         "anahtar": ["sculta", "3d", "3b", "maket", "modelleme"],
@@ -6738,7 +6816,7 @@ KADRO_SABLONLAR.append(
             "DaVinci Resolve'da yapay zekâyla renk veren aracın ürün toplantısı: Ürün Yöneticisi öncelik sıralar, "
             "Yönetmen ve Görüntü Yönetmeni bakışı, Renk Bilimcisi ölçü ve kuralı, Resolve ve Kod yapılabilirliği, "
             "Test ve Ölçüm 'denenmedi' kaydını tutar; Sıradışı ayrı bir seçenek getirir, Karşı Ses en zayıf noktayı "
-            "söyler, Kâtip karar önerilerini yazar. Bir mesaj 9 çağrıdır (6 GPT, 3 Claude). Çalışma şekli olarak 'Önce bağımsız, sonra ortak "
+            "söyler, Kâtip karar önerilerini yazar. Bir mesaj 11 çağrıdır (8 GPT, 3 Claude). Çalışma şekli olarak 'Önce bağımsız, sonra ortak "
             "karar'ı seç; kişisel kurallarını 'Değişmez ilkeler' kartına yaz. Karar kullanıcınındır."
         ),
         "anahtar": ["resolve", "davinci", "color", "colorlab", "lut", "parade", "grade", "grading"],
