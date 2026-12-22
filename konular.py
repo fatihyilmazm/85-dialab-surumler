@@ -6836,13 +6836,24 @@ def olc_yap(r, tl, item, nokta, bekle=0.7):
             denenen.append(tc)
             continue
         th = None
-        for _ in range(4):
-            time.sleep(bekle)
-            th = tl.GetCurrentClipThumbnailImage()
-            if th and th.get("data"):
+        for tur in range(2):  # ikinci tur: Edit sayfasına gidip Color'a dönmek, boş kalan görüntüyü yeniler
+            for _ in range(4):
+                time.sleep(bekle)
+                th = tl.GetCurrentClipThumbnailImage()
+                if th and th.get("data"):
+                    break
+            if th and th.get("data") or tur:
                 break
+            for sayfa in ("edit", "color"):
+                try:
+                    r.OpenPage(sayfa)
+                except Exception:
+                    pass
+                time.sleep(bekle * 2)
+            tl.SetCurrentTimecode(tc_yaz(komsu, fps, df))
+            tl.SetCurrentTimecode(tc)
         if not th or not th.get("data"):
-            raise ValueError("Resolve %s karesinde küçük resim vermedi (Renk sayfası açık olmalı, medya çevrimdışı olabilir); ölçülmedi." % tc)
+            raise ValueError("Resolve %s karesinde küçük resim vermedi (Renk sayfası açık olmalı, Mac ekranı uykuda olmamalı, medya çevrimdışı olabilir); ölçülmedi." % tc)
         sonuc = istatistik(th)
         sonuc["tc"] = tc
         sonuc["nokta"] = n

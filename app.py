@@ -7060,8 +7060,22 @@ def resolve_ayar_yaz(body: Any) -> dict[str, Any]:
     return ayar
 
 
+def resolve_ekrani_uyandir(plan: dict[str, Any] | None) -> None:
+    """Ölçen plandan önce Mac ekranını uyandırır (`caffeinate -u`, 30 sn): ekran uykudayken Resolve görüntü yenilemez, küçük resim gelmez."""
+    if sys.platform != "darwin" or not plan or not any(isinstance(a, dict) and a.get("islem") == "olc" for a in plan.get("adimlar") or []):
+        return
+    yol = shutil.which("caffeinate")
+    if not yol:
+        return
+    try:
+        subprocess.Popen([yol, "-u", "-t", "30"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
 def resolve_calistir(islem: str, plan: dict[str, Any] | None = None, serbest_ad: str = "") -> dict[str, Any]:
     """Yardımcı betiği ayrı bir Python işleminde çalıştırır (Resolve'un harici betik arayüzü). Çıktı JSON sözlüğüdür."""
+    resolve_ekrani_uyandir(plan)
     girdi = {
         "islem": islem,
         "plan": plan,
@@ -7244,8 +7258,9 @@ def resolve_plani_uygula(plan: dict[str, Any], ayar: dict[str, Any]) -> tuple[di
 
 RESOLVE_ZINCIR_METNI = (
     "Resolve sonucu yukarıda (otomatik tur, kalan {kalan}). Sonuca bakın ve sıradaki tek küçük adımı seçin; "
-    "Resolve ve Kod Mühendisi tek bir ```resolve planı yazsın. Bu proje serbest: kopya adımı koymayın, kullanıcının "
-    "ekranda gördüğü timeline'a yazın. Önce ve sonra ölçmek için olc adımını kullanın. Ölçülmemişi denenmedi yazın."
+    "biriniz tek bir ```resolve planı yazsın. Yazdığınız klip yazmadan önce ve sonra kendiliğinden ölçülür; "
+    "CDL, şablon ve sıfırlamadan önce kopya alınır. Ölçüm ölçülmedi diyorsa aynı ölçümü tekrarlamayın, "
+    "renk yazmayın. Ölçülmemişi denenmedi yazın."
 )
 
 
@@ -7280,7 +7295,17 @@ def resolve_oto(room: Oda) -> None:
         except ValueError as exc:
             append_message("fatih", f"Resolve planı reddedildi, hiçbir şey yazılmadı: {exc}", label="Resolve sonucu", olay={"tur": "resolve"})
         else:
-            resolve_plani_uygula(plan, ayar)
+            result, _ = resolve_plani_uygula(plan, ayar)
+            adimlar = result.get("adimlar") or []
+            if any(a.get("islem") == "olc" for a in adimlar) and not any(a.get("olc") for a in adimlar):
+                # Ölçüm hiç gelmediyse (ekran uykuda, Resolve görüntü vermiyor) kör tur yakılmaz; kalan tur saklı kalır.
+                append_message(
+                    "fatih",
+                    "Resolve ölçümü alınamadı (küçük resim gelmedi); otomatik tur durdu, kalan tur sayısı saklandı. "
+                    "Resolve Color sayfasında ve Mac ekranı uyanıkken yeniden başlat.",
+                    label="Resolve sonucu", olay={"tur": "resolve"},
+                )
+                return
         if ayar["zincir"] <= 0 or run_state.cancel_event.is_set():
             return
         left = ayar["zincir"] - 1
