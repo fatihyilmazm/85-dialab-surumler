@@ -6777,26 +6777,42 @@ def istatistik(th):
     }
 
 
-def olc_yap(r, tl, item, nokta):
-    # Yalnız okur: Renk sayfasını açar, oynatma başlığını klibe götürür, küçük resmi ölçer.
+def olc_yap(r, tl, item, nokta, bekle=0.7):
+    # Yalnız okur: Renk sayfasını açar, oynatma başlığını klibe götürür, küçük resmi ölçer. Resolve sayfayı ve görüntüyü
+    # geç yeniler: sayfa açıldıktan sonra ve her konumlanmada kısa beklenir, küçük resim boşsa birkaç kez yeniden sorulur.
     fps, df = zaman_ayari(tl)
     bas, sure = int(item.GetStart()), int(item.GetDuration())
-    tc = tc_yaz(bas + min(max(int(sure * float(nokta)), 0), max(sure - 1, 0)), fps, df)
     try:
         r.OpenPage("color")
     except Exception:
         pass
-    if not tl.SetCurrentTimecode(tc):
-        raise ValueError("%s zaman koduna gidilemedi; ölçülmedi." % tc)
-    cur = tl.GetCurrentVideoItem()
-    if not cur or not ayni_klip(cur, item):
-        raise ValueError("%s konumunda bu klip üstte değil (üst katmanda başka klip olabilir); ölçülmedi." % tc)
-    th = tl.GetCurrentClipThumbnailImage()
-    if not th or not th.get("data"):
-        raise ValueError("Resolve küçük resim vermedi (Renk sayfası açık olmalı); ölçülmedi.")
-    sonuc = istatistik(th)
-    sonuc["tc"] = tc
-    return sonuc
+    time.sleep(bekle)
+    noktalar = [float(nokta)] + [n for n in (0.25, 0.75, 0.1, 0.9) if abs(n - float(nokta)) > 0.01]
+    denenen = []
+    for n in noktalar:
+        kare = bas + min(max(int(sure * n), 0), max(sure - 1, 0))
+        tc = tc_yaz(kare, fps, df)
+        komsu = kare + 1 if kare + 1 < bas + sure else max(bas, kare - 1)
+        tl.SetCurrentTimecode(tc_yaz(komsu, fps, df))  # önce yan kareye, sonra hedefe: görüntü kesin yenilensin
+        if not tl.SetCurrentTimecode(tc):
+            raise ValueError("%s zaman koduna gidilemedi; ölçülmedi." % tc)
+        cur = tl.GetCurrentVideoItem()
+        if not cur or not ayni_klip(cur, item):
+            denenen.append(tc)
+            continue
+        th = None
+        for _ in range(4):
+            time.sleep(bekle)
+            th = tl.GetCurrentClipThumbnailImage()
+            if th and th.get("data"):
+                break
+        if not th or not th.get("data"):
+            raise ValueError("Resolve %s karesinde küçük resim vermedi (Renk sayfası açık olmalı, medya çevrimdışı olabilir); ölçülmedi." % tc)
+        sonuc = istatistik(th)
+        sonuc["tc"] = tc
+        sonuc["nokta"] = n
+        return sonuc
+    raise ValueError("bu klip denenen konumlarda (%s) üstte değil (üst katmanda başka klip var); ölçülmedi." % ", ".join(denenen))
 
 
 def yol_coz(kok, goreli):
@@ -6884,7 +6900,7 @@ def uygula(r, girdi):
             etiket = "sıra %d %s" % (i + 1, ad)
             try:
                 if islem == "olc":
-                    o = olc_yap(r, tl, item, adim.get("nokta", 0.5))
+                    o = olc_yap(r, tl, item, adim.get("nokta", 0.5), float(girdi.get("bekle", 0.7)))
                     o.update(sira=i + 1, ad=ad)
                     sonuc["olc"].append(o)
                     sonuc["tamam"] += 1

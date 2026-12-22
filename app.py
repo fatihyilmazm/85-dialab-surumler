@@ -7068,6 +7068,7 @@ def resolve_calistir(islem: str, plan: dict[str, Any] | None = None, serbest_ad:
         "serbest_ad": serbest_ad or "",
         "modul": os.environ.get("AI_CHAT_RESOLVE_MODUL", ""),
         "lut": os.environ.get("AI_CHAT_RESOLVE_LUT", ""),
+        "bekle": float(os.environ.get("AI_CHAT_RESOLVE_BEKLE", "0.7") or 0.7),  # Resolve'un sayfa ve görüntü yenilemesini bekleme (sn)
     }
     env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR") if key in os.environ}
     limit = RESOLVE_OKU_ZAMAN if islem == "oku" else RESOLVE_UYGULA_ZAMAN
@@ -7140,7 +7141,9 @@ def resolve_olc_satiri(o: dict[str, Any]) -> str:
     luma = o.get("luma") or {}
     rgb = o.get("rgb") or [0, 0, 0]
     return (
-        f"sıra {o.get('sira')} {o.get('ad')}, TC {o.get('tc')}, küçük resim {o.get('boyut')}: "
+        f"sıra {o.get('sira')} {o.get('ad')}, TC {o.get('tc')}"
+        + (f" (klibin %{round(float(o['nokta']) * 100):g} noktası)" if o.get("nokta") is not None else "")
+        + f", küçük resim {o.get('boyut')}: "
         f"luma p5/p50/p97 {luma.get('p5')}/{luma.get('p50')}/{luma.get('p97')}; ort. R/G/B {rgb[0]}/{rgb[1]}/{rgb[2]}; "
         f"renk açısı {o.get('aci')}° (ten çizgisi ~123°); renklilik {o.get('renklilik')}; "
         f"gölgede teal sapması {o.get('golge_teal'):+}; ışıkta sıcaklık {o.get('isik_sicak'):+}; "
