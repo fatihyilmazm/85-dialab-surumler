@@ -2510,7 +2510,7 @@ function applyParticipation() {
   renderAvailability(lastAvailability);
 }
 
-const MAX_EXTRAS = 8;
+const MAX_EXTRAS = 15;
 const ENGINES = [["gpt", "GPT"], ["claude", "Claude"], ["gemini", "Gemini"]];
 
 function foldToken(name) {
@@ -3304,7 +3304,7 @@ const ENGINE_LABEL = { gpt: "GPT", claude: "Claude", gemini: "Gemini" };
 let kadroState = null; // sunucudaki son kadro
 let kadroDraft = []; // ekranda düzenlenen liste
 let kadroBackup = null; // öneriden önceki liste ("Mevcut kadroya dön")
-let kadroLimits = { amac: 600, ad: 30, rol: 4000, en_cok_ek: 8 };
+let kadroLimits = { amac: 600, ad: 30, rol: 4000, en_cok_ek: 15 };
 let kadroAuto = false;
 let kadroBusy = false;
 let kadroTypesBuilt = false;

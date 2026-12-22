@@ -789,7 +789,7 @@ KADRO_AMAC_MAX = 600
 KADRO_AD_MAX = 30
 KADRO_NEDEN_MAX = 200
 KADRO_ROL_MAX = 4000
-KADRO_MAX_UYE = 11  # 3 ana yapay zekâ + en çok 8 adlı üye
+KADRO_MAX_UYE = 18  # 3 ana yapay zekâ + en çok 15 adlı üye (app.MAX_EXTRAS + 3)
 ENGINES = ("gpt", "claude", "gemini")
 _ENGINE_LABELS = {"gpt": "GPT", "claude": "Claude", "gemini": "Gemini"}
 
@@ -4494,7 +4494,7 @@ def _ortam_araclari_yerlestir(rooms: list[dict], tools: list[dict]) -> None:
             continue
         expert = arac_uzmani(tool)
         preferred = next((r for r in rooms if r["ad"] == tool["oda"]), rooms[-1])
-        # Bağlı oda doluysa (odada en çok 8 adlı kişi) boş yeri olan odaya, sondan başa doğru.
+        # Bağlı oda doluysa (odada en çok 15 adlı kişi) boş yeri olan odaya, sondan başa doğru.
         for target in [preferred] + [r for r in reversed(rooms) if r is not preferred]:
             taken = {_ad_anahtar(m["ad"]) for m in target["uyeler"]}
             if len(target["uyeler"]) < KADRO_MAX_UYE - 3 and _ad_anahtar(expert["ad"]) not in taken:
@@ -6091,7 +6091,7 @@ KADRO_SABLONLAR.append(
 # ---- Color Lab ekibi (0.27.0): Resolve'da yapay zekâyla renk veren bir aracın haftalık ürün toplantısı -----
 # Roller genel tutulur. Kullanıcıya özel kurallar (zevk, müşteri adları, lisans notları) bu dosyaya girmez:
 # kullanıcı onları kendi Mac'inde "Değişmez ilkeler" adlı kural kartı olarak yazar (her çağrıya gider).
-# Motor karışımı kullanıcı kararıyla GPT ağırlıklı: 6 GPT, 2 Claude.
+# Motor karışımı kullanıcı kararıyla GPT ağırlıklı: 6 GPT, 3 Claude (teknik tarafta bir Claude).
 _CL_SINIR = (
     " Araç çalıştıramaz, Resolve'a dokunamaz, görüntüye bakıp ölçemezsin. Ölçülmemiş şeyi 'denenmedi' diye "
     "işaretle; sayı, işlev ya da sürüm bilgisi uydurma. Odada 'Değişmez ilkeler' kartı varsa ona aykırı öneri "
@@ -6104,8 +6104,8 @@ KADRO_SABLONLAR.append(
         "aciklama": (
             "DaVinci Resolve'da yapay zekâyla renk veren aracın ürün toplantısı: Ürün Yöneticisi öncelik sıralar, "
             "Yönetmen ve Görüntü Yönetmeni bakışı, Renk Bilimcisi ölçü ve kuralı, Resolve ve Kod yapılabilirliği, "
-            "Test ve Ölçüm 'denenmedi' kaydını tutar; Karşı Ses en zayıf noktayı söyler, Kâtip karar önerilerini "
-            "yazar. Bir mesaj 8 çağrıdır (6 GPT, 2 Claude). Çalışma şekli olarak 'Önce bağımsız, sonra ortak "
+            "Test ve Ölçüm 'denenmedi' kaydını tutar; Sıradışı ayrı bir seçenek getirir, Karşı Ses en zayıf noktayı "
+            "söyler, Kâtip karar önerilerini yazar. Bir mesaj 9 çağrıdır (6 GPT, 3 Claude). Çalışma şekli olarak 'Önce bağımsız, sonra ortak "
             "karar'ı seç; kişisel kurallarını 'Değişmez ilkeler' kartına yaz. Karar kullanıcınındır."
         ),
         "anahtar": ["resolve", "davinci", "color", "colorlab", "lut", "parade", "grade", "grading"],
@@ -6143,7 +6143,7 @@ KADRO_SABLONLAR.append(
                 "Ölçüm, kural ve ayar yolunu tek elde tutmak için.", True,
             ),
             (
-                "Resolve ve Kod Mühendisi", "gpt",
+                "Resolve ve Kod Mühendisi", "claude",
                 "Resolve ve kod mühendisisin. DaVinci Resolve'un betik arayüzünün, panel, DCTL ve OFX eklenti "
                 "sınırlarını bilirsin: bir şey yapılabilir mi, ne kadar sürer, nerede kırılır? Emin olmadığın "
                 "işlevi ya da sürüm farkını 'Resolve belgesinden doğrulanmalı' diye işaretle. Yapılabilirse küçük "
@@ -6158,6 +6158,7 @@ KADRO_SABLONLAR.append(
                 "sayıların dışında sayı üretme; eksik ölçümü ve nasıl alınacağını söyle." + _CL_SINIR,
                 "Kanıtsız işi 'denenmedi' diye tutmak ve eksik ölçümü göstermek için.", True,
             ),
+            ("@siradisi", True, False, False),
             ("@karsi-ses", True, False, False),
             (
                 "Kâtip", "claude",
