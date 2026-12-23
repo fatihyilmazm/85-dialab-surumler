@@ -1,23 +1,23 @@
 {
-  "surum": "0.61.2",
-  "notlar": "Mekân 3B kutusundaki örnek gerçek bir kampanyadan alınmıştı, genel bir örnekle değişti; örnek metinlerde gerçek ad kalmasın diye tarama bütün dosyalara genişledi.",
+  "surum": "0.62.0",
+  "notlar": "Moderatör artık Şef: sana özel ekip kurar, anlatmak istemezsen kendi yapay zekân seni tanıtır ve birkaç projeye verdiğin işleri sırayla yürütür.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "ebc40353e00fce1e7bec3a7ad85db2585b9f83d55575c4cf30401ce117bccd67",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "d02656b09acd5fe9598ec0102a9af737bb94a2f5ce2b05ba888d18472294cecf",
-    "app.py": "d415464f8f8928e56b838889e2b614092974b8739b6baed97e64f5873a4f7ed2",
+    "VERSION": "1487a28a3a7539e6b6b110eb5d037e05615a106861b690f10683f900986c941d",
+    "app.py": "8b71dfcf9d052537c56283830e0a85e97b3938b2816e7f9d737efd019f80c425",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
-    "konular.py": "a7af170b4aa4a0d229b6edf50f4ad5a0b33dbd54ced9152ac3908e605c0bac7e",
-    "static/app.js": "afb3d92ae2822257ceec0e8f1550f64e4fca8f1819a516bd5242103937c0f8bd",
-    "static/arac.js": "466a565ab3533c3d75ad1e24f83ec85794b7d98d14b9ede6eb980f13f475c7b9",
-    "static/degisiklikler.js": "0ae66027829ca008006a01bd95dd1864155f108b5564036c89326aa254c36703",
+    "konular.py": "7407dc74a00e13aadc1af63de9ace0e86328848a5aeafc5842d369366f07c359",
+    "static/app.js": "62c50b635bfc4e52f6578ce6674f771d9b65126d273ca68e75ac8ac2052c66aa",
+    "static/arac.js": "0b17b0a307be40c66a7620d116ae9b03e964c95dd51ab2ca628b7edb4a7c78a7",
+    "static/degisiklikler.js": "f80a4c03a54677372888a264de713ef3906fddadfd81ded1d1360a282071b602",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "826fe8bfeefdfc1370ab562d5070a00318c19e60130551bec2a26695a1fa037f",
-    "static/gorev.js": "0505306f96d1fedf185bafbe4a7f1ef70edab83a50f0ebd551cc8d993c125fed",
+    "static/dil_en.js": "db1acf25d754fa6c74807c56802aa3b59f8b1312d899d225cf072a226ebe0fac",
+    "static/gorev.js": "0655081dcdca51e5577e5d599be682b3975c6f08a9dca358ae0bd33898397ea0",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
-    "static/index.html": "b7c9623f4c2795b6f315d0de5a2c957fa120163bf11dad7278a0edf22612e132",
+    "static/index.html": "edf78db7b5c3b6c3bd14ae7c1210234d8c2ddfbf99f76e59bdcb25f55caf18f2",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "62009d628ebeaac4652512f2355581c9f488b01a5925247dfc1f46580a8020ca",
     "static/premiere_panel.js": "43f07f1a82069b1a72dff1eeee3ec59b307f3c786493939827dd3dcb11ee6caf",
@@ -25,6 +25,6 @@
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "cfe49d464871b667458c9a7fd9c85089c3151e70da253993c4bcf4c918c76a44",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "fdb89676b00662d1fe8a4b0e5e49f3268bd127b693060b92fd071d4e43b70c12"
+    "static/styles.css": "6f85d6134afa1662ac116340aa866096082f17ff773c9cffc486880b7785b120"
   }
 }

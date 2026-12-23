@@ -345,7 +345,7 @@
     return proje.son ? `Son çalışma: ${zamanYazisi(proje.son.t)}` : "Henüz çalışmadı";
   }
 
-  // Düğmenin yanındaki küçük ışık: bu proje bağlı mı, son ne zaman çalıştı. Moderatör ve Geliştirme odasında görünmez.
+  // Düğmenin yanındaki küçük ışık: bu proje bağlı mı, son ne zaman çalıştı. Şef ve Geliştirme odasında görünmez.
   function isikCiz() {
     if (!bg.isik) return;
     const proje = veri.projeler.find((p) => p.id === aktifKonu());
@@ -371,7 +371,7 @@
     const secilebilir = veri.projeler.length > 0;
     let kapali = false;
     if (!secilebilir) {
-      bg.not.textContent = "Bağlanabilecek proje yok: Moderatör uygulamayı yönettiği için bağlanmaz.";
+      bg.not.textContent = "Bağlanabilecek proje yok: Şef uygulamayı yönettiği için bağlanmaz.";
       kapali = true;
     }
     bg.claude.disabled = kapali;

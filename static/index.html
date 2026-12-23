@@ -14,9 +14,9 @@
         <span class="brand-mark" aria-hidden="true">85</span>
         <span>85 Dialab</span>
       </div>
-      <button id="frontButton" class="side-front" type="button" title="Ne yapmak istediğini Moderatör'e söyle: projeyi açar, odaları ve ekibi kurar, toplantı toplar, sonucu getirir.">
+      <button id="frontButton" class="side-front" type="button" title="Ne yapmak istediğini Şef'e söyle: projeyi açar, odaları ve ekibi kurar, toplantı toplar, sonucu getirir.">
         <span class="front-mark" aria-hidden="true">◆</span>
-        <span class="front-label">Moderatör</span>
+        <span class="front-label">Şef</span>
         <small>yardım, kurulum, toplantı</small>
         <span id="frontDot" class="front-dot" hidden title="Yeni mesaj var"></span>
       </button>
@@ -205,9 +205,10 @@
           <div id="messages" class="messages" aria-live="polite"></div>
           <div id="frontPanel" class="front-panel" hidden>
             <div id="frontCards" class="front-cards"></div>
+            <p><button id="frontTanit" class="ghost-button small" type="button" title="Kendi yapay zekâna yapıştıracağın hazır metni kopyalar. Model çağırmaz.">Anlatmak istemiyorum, Claude'um beni tanıtsın</button></p>
             <details id="packBox" class="pack-box">
               <summary>Kendim kurarım: paket ya da toplantı seç</summary>
-              <p class="field-hint">Paket seçince yeni proje açılır ve kurulum ekranı o pakete hazır gelir; ücretsizdir. Toplantıda türünü seç, kişileri sonra ekleyip çıkarırsın. İstediğin an buraya dönüp Moderatör'e sorabilirsin.</p>
+              <p class="field-hint">Paket seçince yeni proje açılır ve kurulum ekranı o pakete hazır gelir; ücretsizdir. Toplantıda türünü seç, kişileri sonra ekleyip çıkarırsın. İstediğin an buraya dönüp Şef'e sorabilirsin.</p>
               <p class="eyebrow">MESLEK PAKETLERİ</p>
               <div id="packGrid" class="pack-grid"></div>
               <p class="eyebrow">TOPLANTI KUR</p>
@@ -771,7 +772,7 @@
           </label>
           <div class="kadro-pair">
             <label class="field compact-field">
-              <span>Yönetici hangi yapay zekâ</span>
+              <span>Yönetici ve Şef hangi yapay zekâ</span>
               <select id="modEngine"></select>
             </label>
             <label class="field compact-field">
@@ -1073,7 +1074,7 @@
               <span class="version-actions"><button type="button" id="mcpClaude" class="ghost-button small">Claude Code komutu</button> <button type="button" id="mcpCodex" class="ghost-button small">Codex ayarı</button> <button type="button" id="mcpMasaustu" class="ghost-button small">Claude Desktop ayarı</button> <button type="button" id="mcpEkle" class="ghost-button small">Claude Code'a ekle</button> <button type="button" id="mcpOnay" class="ghost-button small" hidden>Onayla ve ekle</button> <button type="button" id="mcpVazgec" class="ghost-button small" hidden>Vazgeç</button></span>
             </div>
             <div class="as-row">
-              <div><b>Claude'a bağlı projeler</b><small>Claude projesi yalnız işaretlediğin projelere iş bırakabilir; o projelerin oda ve kişi adlarını görür. Sohbetlerin ve belgelerin gitmez; yalnız "Sohbeti paylaş"ı işaretlediğin projede her tur sonunda kısa bir özet köprüye yazılır ve Claude son mesajları isteyebilir (belgeler yine gitmez; kapatınca o kayıtlar silinir). Geliştirme odası bağlanabilir; oraya bırakılan görev, sen Onaysız işaretlemedikçe onayını bekler; Moderatör bağlanamaz. Hiçbiri işaretli değilse Claude hiçbir projeye iş veremez.</small></div>
+              <div><b>Claude'a bağlı projeler</b><small>Claude projesi yalnız işaretlediğin projelere iş bırakabilir; o projelerin oda ve kişi adlarını görür. Sohbetlerin ve belgelerin gitmez; yalnız "Sohbeti paylaş"ı işaretlediğin projede her tur sonunda kısa bir özet köprüye yazılır ve Claude son mesajları isteyebilir (belgeler yine gitmez; kapatınca o kayıtlar silinir). Geliştirme odası bağlanabilir; oraya bırakılan görev, sen Onaysız işaretlemedikçe onayını bekler; Şef bağlanamaz. Hiçbiri işaretli değilse Claude hiçbir projeye iş veremez.</small></div>
               <div id="gorevBaglar" class="gorev-baglar"></div>
             </div>
             <label class="as-row">
@@ -1103,7 +1104,7 @@
             <div id="aracListe"></div>
             <div class="arac-blok">
               <h3>Bilgisayar işleri (Claude Code)</h3>
-              <p class="field-hint">Kapalı gelir. Klasör seçince Moderatör'e "şunu yap" diyebilirsin; her iş onayını bekler. Bu Mac'teki Claude Code o klasörde dosya okur, yazar ve komut çalıştırır; klasörün dışındaki belgelerini okuyamaz, internete çıkamaz. Claude kullanım hakkından düşer. Bu koruma yanlışa karşıdır, tam bir güvenlik duvarı değildir: onaylamadan önce karttaki işi oku.</p>
+              <p class="field-hint">Kapalı gelir. Klasör seçince Şef'e "şunu yap" diyebilirsin; her iş onayını bekler. Bu Mac'teki Claude Code o klasörde dosya okur, yazar ve komut çalıştırır; klasörün dışındaki belgelerini okuyamaz, internete çıkamaz. Claude kullanım hakkından düşer. Bu koruma yanlışa karşıdır, tam bir güvenlik duvarı değildir: onaylamadan önce karttaki işi oku.</p>
               <div class="as-row">
                 <div><b>İş klasörü</b><small id="bilgisayarDurum" role="status"></small></div>
                 <span class="version-actions"><input id="bilgisayarKlasor" class="as-input" type="text" maxlength="300" autocomplete="off" aria-label="İş klasörü" /> <button id="bilgisayarKaydet" type="button" class="ghost-button small">Kaydet</button></span>

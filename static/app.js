@@ -235,7 +235,7 @@ function renderMessages(messages) {
   for (const message of messages) {
     const node = ui.template.content.firstElementChild.cloneNode(true);
     node.classList.add(message.actor);
-    if (message.label === MODERATOR_NAME || message.label === "Moderatör") node.classList.add("moderator");
+    if (message.label === MODERATOR_NAME || message.label === "Moderatör" || message.label === "Şef") node.classList.add("moderator");
     if (message.label && message.label.endsWith(" raporu")) node.classList.add("rapor");
     if (message.label && message.label.startsWith("Görev: ")) node.classList.add("gorev");
     node.querySelector(".avatar").textContent = message.label
@@ -408,8 +408,8 @@ function renderCost() {
   if (!lastEstimate) return;
   if (lastEstimate.kapi) {
     ui.costLine.textContent = lastEstimate.motor
-      ? `Moderatör: 1 çağrı · ekiplere iş vermeden önce sorar${realCallsText()}`
-      : "Bağlı yapay zekâ yok: Moderatör yalnız yol gösterir (ücretsiz).";
+      ? `Şef: 1 çağrı · ekiplere iş vermeden önce sorar${realCallsText()}`
+      : "Bağlı yapay zekâ yok: Şef yalnız yol gösterir (ücretsiz).";
     ui.costLine.classList.toggle("high", false);
     ui.costLine.title = "";
     return;
@@ -1363,10 +1363,10 @@ function voiceRead(message) {
 
 function isSummaryMessage(message) {
   const label = message.label || "";
-  return label === MODERATOR_NAME || label === "Moderatör" || label.endsWith(" raporu");
+  return label === MODERATOR_NAME || label === "Moderatör" || label === "Şef" || label.endsWith(" raporu");
 }
 
-// Moderatörle konuşurken moderatörün yanıtı ve raporlar geldikçe okunur; yapay zekâyla konuşurken onun yanıtı.
+// Moderatör ya da Şef ile konuşurken onun yanıtı ve raporlar geldikçe okunur; yapay zekâyla konuşurken onun yanıtı.
 function voiceOnMessages() {
   if (!voice.on || voice.state !== "bekle") return;
   const fresh = lastMessages
@@ -1980,7 +1980,7 @@ function sideGroup(title) {
 function renderTopicList() {
   ui.topicList.replaceChildren();
   const query = ui.topicSearch.value.trim().toLocaleLowerCase(DIL.kisa());
-  // Moderatör listede değil: üstteki kendi düğmesinde durur.
+  // Şef listede değil: üstteki kendi düğmesinde durur.
   const all = topicsState.konular.filter((t) => !t.kapi && (!query || t.name.toLocaleLowerCase(DIL.kisa()).includes(query)));
   const isPinned = (t) => t.sabit || t.gelistirme; // geliştirme odası hep üstte
   const pinned = all.filter(isPinned);
@@ -2443,7 +2443,21 @@ ${BRING_RULE}
 // Panoya giden istem seçilen dilde kopyalanır; BRING_RULE satırı her dilde aynen kalır (uygulama onu arar).
 const bringPrompt = () => DIL.t(BRING_PROMPT);
 
+// Şef'te aynı kutu "beni tanıt" yolu olur: kullanıcının kendi yapay zekâsı yazar, not Şef'e mesaj olarak gider.
+const TANITIM_BASI = "KULLANICIYI TANITAN NOT"; // app.py aynı satırı arar; çevrilmez
+const FRONT_BRING_PROMPT = `85 Dialab adlı çalışma uygulamasının baş asistanı Şef bana özel bir ekip kuracak. Benim hakkımda bildiklerinle ona kısa, Türkçe bir tanıtım notu yaz. Uydurma; bilmediğin yere "bilinmiyor" yaz.
+
+1. İşim: ne yapıyorum, kimin için.
+2. Şu an elimdeki işler ve hedeflerim.
+3. Beni en çok zorlayan, zamanımı alan şeyler.
+4. Nasıl çalışmayı severim (kısa mı uzun mu, nelerden hoşlanmam).
+5. Kullandığım programlar ve araçlar.
+6. Bir ekip en çok nerede işime yarar: tek cümle.
+
+Şifre, anahtar, telefon, e-posta, adres, sağlık ve para bilgisi yazma. En çok 2000 karakter.`;
+
 const bring = {
+  sef: false,
   button: document.querySelector("#bringButton"),
   box: document.querySelector("#bringBox"),
   hint: document.querySelector("#bringHint"),
@@ -2454,25 +2468,46 @@ const bring = {
 };
 
 async function copyBringPrompt() {
+  bring.sef = isFrontActive();
+  const prompt = bring.sef ? DIL.t(FRONT_BRING_PROMPT) : bringPrompt();
   let copied = false;
   try {
-    await navigator.clipboard.writeText(bringPrompt());
+    await navigator.clipboard.writeText(prompt);
     copied = true;
   } catch {
     copied = false;
   }
   bring.box.hidden = false;
-  bring.hint.textContent = copied
-    ? "Prompt kopyalandı. Bilgilerin olduğu yapay zekâ sohbetine (ChatGPT, Claude…) yapıştır, gelen yanıtı aşağıya yapıştırıp \"Belge olarak ekle\"ye bas. Ekip onun üstüne çalışır, fikrini sürdürür. Model çağırmaz. Konuda başka bir belge varsa onun yerine geçer."
-    : "Kopyalanamadı. Aşağıdaki prompt'u seçip kopyala (⌘C), sonra kutuyu boşaltıp gelen yanıtı yapıştır.";
+  bring.attach.textContent = bring.sef ? "Şef'e gönder" : "Belge olarak ekle";
+  bring.hint.textContent = !copied
+    ? "Kopyalanamadı. Aşağıdaki prompt'u seçip kopyala (⌘C), sonra kutuyu boşaltıp gelen yanıtı yapıştır."
+    : bring.sef
+      ? "Prompt kopyalandı. Kendi yapay zekâna (Claude, ChatGPT…) yapıştır, gelen notu aşağıya yapıştırıp \"Şef'e gönder\"e bas. Şef ondan sana ekip kurar (1 çağrı)."
+      : "Prompt kopyalandı. Bilgilerin olduğu yapay zekâ sohbetine (ChatGPT, Claude…) yapıştır, gelen yanıtı aşağıya yapıştırıp \"Belge olarak ekle\"ye bas. Ekip onun üstüne çalışır, fikrini sürdürür. Model çağırmaz. Konuda başka bir belge varsa onun yerine geçer.";
   if (!copied) {
-    bring.text.value = bringPrompt();
+    bring.text.value = prompt;
     bring.text.select();
   }
   bring.text.focus();
 }
 
+async function sendIntroduction(raw) {
+  const text = raw.trim();
+  if (!text || text === FRONT_BRING_PROMPT || text === DIL.t(FRONT_BRING_PROMPT)) return "bos";
+  try {
+    await api("/api/send", { method: "POST", body: JSON.stringify({ message: `${TANITIM_BASI}\n\n${text}` }) });
+  } catch (error) {
+    ui.statusText.textContent = error.message;
+    ui.statusDot.classList.add("error");
+    return "hata";
+  }
+  await refreshStatus();
+  await refreshChat();
+  return "tamam";
+}
+
 bring.button.addEventListener("click", copyBringPrompt);
+document.querySelector("#frontTanit").addEventListener("click", copyBringPrompt);
 bring.copy.addEventListener("click", copyBringPrompt);
 bring.close.addEventListener("click", () => {
   bring.box.hidden = true;
@@ -2488,7 +2523,7 @@ async function attachBrought(raw) {
 }
 
 bring.attach.addEventListener("click", async () => {
-  const result = await attachBrought(bring.text.value);
+  const result = bring.sef ? await sendIntroduction(bring.text.value) : await attachBrought(bring.text.value);
   if (result === "bos") {
     bring.hint.textContent = "Önce diğer yapay zekâdan gelen yanıtı kutuya yapıştır.";
   } else if (result === "tamam") {
@@ -2791,8 +2826,7 @@ buildModelNames();
 fillLevelSelect(ui.modLevel, "guclu", "Aracın kendi modeli");
 
 function syncModerator() {
-  ui.modEngine.disabled = !ui.modOn.checked;
-  ui.modLevel.disabled = !ui.modOn.checked;
+  ui.modLevel.disabled = !ui.modOn.checked; // yapay zekâ seçimi Şef için de geçerli: hep açık
 }
 ui.modOn.addEventListener("change", syncModerator);
 
@@ -5071,7 +5105,7 @@ async function ekipSuggest(ai) {
   }
   ekipUi.ai.disabled = true;
   ekipUi.ready.disabled = true;
-  yolStatusText(ai ? "Moderatör sana en uygun ortamı düşünüyor… (1 çağrı)" : "");
+  yolStatusText(ai ? "Şef sana en uygun ortamı düşünüyor… (1 çağrı)" : "");
   try {
     const data = await api("/api/ortam", {
       method: "POST",
@@ -6394,7 +6428,7 @@ window.destekAc = ({ tur = "hata", metin = "" } = {}) => {
   destek.text.focus();
 };
 
-// ---- Moderatör: kullanıcının tek muhatabı (sohbet, kartlar, paketler) --------------------------------
+// ---- Şef: kullanıcının tek muhatabı (sohbet, kartlar, paketler) --------------------------------
 const front = {
   button: document.querySelector("#frontButton"),
   dot: document.querySelector("#frontDot"),
@@ -6478,7 +6512,7 @@ async function frontCardAction(card, islem) {
   }
 }
 
-// Moderatör'deki "Belge seç": dosyayı kartın projesine yükler. Seçici yalnız kullanıcının dokunuşuyla açılır.
+// Şef'teki "Belge seç": dosyayı kartın projesine yükler. Seçici yalnız kullanıcının dokunuşuyla açılır.
 function pickDocumentFor(card) {
   const input = document.createElement("input");
   input.type = "file";
@@ -6516,17 +6550,17 @@ function cardButton(label, onClick, primary = false) {
   return button;
 }
 
-// Kartta zorunlu bir alan eksikse onay kilitlenir; kullanıcı Vazgeç'le kapatıp Moderatör'den işi yeniden ister.
+// Kartta zorunlu bir alan eksikse onay kilitlenir; kullanıcı Vazgeç'le kapatıp Şef'ten işi yeniden ister.
 function lockCard(button, missing) {
   button.disabled = true;
   button.title = "Kart eksik: onay kilitli.";
   const note = document.createElement("p");
   note.className = "front-lock";
-  note.textContent = `Eksik: ${missing.join(", ")}. Onay kilitli; Vazgeç'e basıp Moderatör'den yeniden iste.`;
+  note.textContent = `Eksik: ${missing.join(", ")}. Onay kilitli; Vazgeç'e basıp Şef'ten yeniden iste.`;
   return note;
 }
 
-// Moderatör'ün görünüm ya da ses değişikliği: yalnız bilinen iki yerel ayar yazılır.
+// Şef'in görünüm ya da ses değişikliği: yalnız bilinen iki yerel ayar yazılır.
 function applyScreenPref(change) {
   if (change?.yer === "gorunum") {
     writePref(LOOK_KEY, { ...readPref(LOOK_KEY), [change.alan]: change.deger });
@@ -6553,8 +6587,9 @@ function renderFrontCard(card) {
       if (card.eksik && card.eksik.length) lockNote = lockCard(start, card.eksik);
       actions.append(start, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
     } else {
-      const state = { calisiyor: "Çalışıyor…", yapildi: "Bitti; sonuç yukarıda.", vazgecildi: "Vazgeçildi.", durdu: "Durduruldu." };
+      const state = { sirada: "Sırada: şimdiki iş bitince başlar.", calisiyor: "Çalışıyor…", yapildi: "Bitti; sonuç yukarıda.", vazgecildi: "Vazgeçildi.", durdu: "Durduruldu." };
       text.textContent += ` (${state[card.durum] || card.durum})`;
+      if (card.durum === "sirada") actions.append(cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
     }
   } else if (card.tur === "kadro") {
     title.textContent = `Kadro: ${card.baslik}`;
@@ -6576,7 +6611,7 @@ function renderFrontCard(card) {
   } else if (card.tur === "arayuz") {
     title.textContent = card.baslik;
     if (waiting && !SCREEN_OPENED.has(card.id) && isFrontActive()) {
-      SCREEN_OPENED.add(card.id); // Moderatör değiştirdi: bu tarayıcıda bir kez uygulanır
+      SCREEN_OPENED.add(card.id); // Şef değiştirdi: bu tarayıcıda bir kez uygulanır
       window.setTimeout(() => applyScreenPref(card.degisiklik), 0);
       frontCardAction(card, "yapildi");
     }
@@ -6609,7 +6644,7 @@ function renderFrontCard(card) {
     const open = SCREEN_OPENERS[card.ekran];
     if (open) actions.append(cardButton("Aç", open));
     if (waiting && open && !SCREEN_OPENED.has(card.id) && isFrontActive()) {
-      SCREEN_OPENED.add(card.id); // moderatör açtı: bir kez kendiliğinden
+      SCREEN_OPENED.add(card.id); // Şef açtı: bir kez kendiliğinden
       window.setTimeout(open, 300);
       frontCardAction(card, "yapildi");
     }
@@ -6630,13 +6665,14 @@ function renderFront(data) {
   const active = isFrontActive();
   front.panel.hidden = !active;
   document.body.classList.toggle("front-active", active);
+  if (!active && bring.sef) bring.box.hidden = true;
   if (!active) {
     ui.input.placeholder = DEFAULT_PLACEHOLDER;
     return;
   }
   ui.roster.hidden = true;
   const cards = frontState.kartlar || [];
-  const waiting = cards.filter((c) => c.durum === "bekliyor");
+  const waiting = cards.filter((c) => c.durum === "bekliyor" || c.durum === "sirada");
   const recent = cards.filter((c) => c.durum !== "bekliyor" && (c.tur === "git" || c.tur === "toplanti")).slice(-3);
   front.cards.replaceChildren(...recent.map(renderFrontCard), ...waiting.map(renderFrontCard));
   if (!front.packGrid.childElementCount) renderPacks();

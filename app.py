@@ -4520,7 +4520,7 @@ def team_suggest(text: str) -> dict[str, Any]:
     return {
         "odalar": konular.genel_ekip(),
         "kaynak": "hazir",
-        "not": "Moderatörün önerisi okunamadı; hazır genel ekip gösteriliyor.",
+        "not": "Şefin önerisi okunamadı; hazır genel ekip gösteriliyor.",
     }
 
 
@@ -4568,7 +4568,7 @@ def ortam_suggest(alan: str, text: str, tools: list[dict], ritim: str, kredi: st
     return {
         **konular.ortam_hazir(alan, tools, kredi),
         "kaynak": "hazir",
-        "not": "Moderatörün önerisi okunamadı; hazır başlangıç gösteriliyor.",
+        "not": "Şefin önerisi okunamadı; hazır başlangıç gösteriliyor.",
     }
 
 
@@ -6235,6 +6235,7 @@ def ensure_front_topic() -> tuple[str, str]:
     with file_lock:
         found = konular.kapi_konusu(KONULAR_DIR)
         if found:
+            _sef_adini_koru(found)
             rooms = konular._rooms(konular.topic_dir(KONULAR_DIR, found))
             if rooms:
                 FRONT.update(konu=found, oda=rooms[0]["id"])
@@ -6249,10 +6250,25 @@ def ensure_front_topic() -> tuple[str, str]:
             append_message(
                 "claude",
                 konular.KAPI_KARSILAMA.format(ad=USER_NAME),
-                label=konular.MODERATOR_AD,
+                label=konular.KAPI_AD,
                 olay={"tur": "moderator"},
             )
     return found, room
+
+
+def _sef_adini_koru(topic: str) -> None:
+    """0.62.0'dan önceki kurulumlarda kendi konumuzun adı "Moderatör"dü; yalnız o ad "Şef" olur. Kapanışta sırada
+    kalmış iş kartları yeniden onay bekler."""
+    meta = next((t for t in konular.list_all(KONULAR_DIR) if t["id"] == topic), None)
+    if meta:
+        if meta["name"] == "Moderatör":
+            konular.rename_topic(KONULAR_DIR, topic, konular.KAPI_AD)
+        for room in meta["rooms"]:
+            if room["name"] == "Moderatör":
+                konular.rename_room(KONULAR_DIR, topic, room["id"], konular.KAPI_AD)
+    for card in front_cards():
+        if card.get("durum") == "sirada":
+            set_front_card(card["id"], "bekliyor")
 
 
 def is_front(topic: str | None) -> bool:
@@ -6352,7 +6368,7 @@ def front_post(text: str, engine: str = "claude") -> None:
     if not FRONT["konu"]:
         return
     with odada(room_ctx(FRONT["konu"], FRONT["oda"])):
-        append_message(engine if engine in DISPLAY_NAMES else "claude", text, label=konular.MODERATOR_AD, olay={"tur": "moderator"})
+        append_message(engine if engine in DISPLAY_NAMES else "claude", text, label=konular.KAPI_AD, olay={"tur": "moderator"})
 
 
 def remember_work_topic(topic: str | None) -> None:
@@ -6593,6 +6609,58 @@ def front_open_topic(action: dict[str, Any]) -> tuple[str, str]:
     return topic, line
 
 
+TANITIM_BASI = "KULLANICIYI TANITAN NOT"  # kullanıcının kendi yapay zekâsından yapıştırdığı tanıtım (static/app.js aynı metni yazar)
+OZEL_SINIR = 12  # Şef'in yeni açtığı özel ekipli projede mesaj başına en çok çağrı ("Ortam kur" dengeli ayarıyla aynı)
+
+
+def front_team(rooms: list[dict[str, Any]], made: dict[str, str]) -> list[str]:
+    """EKIP eylemleri (tek proje): Şef'in bu kişiye yazdığı odalar ve kişiler, ücretsiz. Proje yoksa açılır; var olan
+    odaya ve var olan projenin çağrı sınırına dokunulmaz."""
+    name = rooms[0]["konu"]
+    key = konular._ad_anahtar(name)
+    topic = topic_entry(made[key]) if key in made else next(
+        (t for t in konular.list_all(KONULAR_DIR) if not is_front(t["id"]) and konular._ad_anahtar(t["name"]) == key), None
+    )
+    lines: list[str] = []
+    created = key in made
+    if topic is None:
+        topic_id, line = front_open_topic({"ad": name, "paket": "bos", "is": ""})
+        made[key], created = topic_id, True
+        topic = topic_entry(topic_id)
+        lines.append(line)
+    if not topic.get("yapi"):
+        return [f"• {topic['name']} moderatörlü değil; önce moderatörlü yapmamı iste."]
+    available = command_availability()
+    ready = [m for m in MODEL_ORDER if available.get(m, {}).get("available")]
+    taken = {konular._ad_anahtar(r["name"]) for r in topic["rooms"]}
+    fresh: list[dict[str, Any]] = []
+    for room in rooms:
+        members, names = [], set()
+        for person in room["uyeler"]:
+            person_key = konular._ad_anahtar(person["ad"])
+            if person_key and person_key not in names:
+                names.add(person_key)
+                engine = person["motor"] if person["motor"] in ready or not ready else ready[0]
+                role = person["rol"] or f"{person['ad']} olarak bu odanın işinde yardım et."
+                members.append({"ad": person["ad"], "motor": engine, "rol": role})
+        room_key = konular._ad_anahtar(room["ad"])
+        if room_key in taken:
+            lines.append(f"• {room['ad']} odası zaten var; dokunmadım.")
+        elif members:
+            taken.add(room_key)
+            members[-1]["son"] = len(members) > 1
+            members[-1]["seviye"] = "guclu"  # işi toparlayan en güçlü modelle yazar
+            fresh.append({"ad": room["ad"], "amac": room["amac"], "uyeler": members})
+    if fresh:
+        ortam = konular.ortam_dogrula({"odalar": fresh, "sinir": OZEL_SINIR if created else 0})
+        with file_lock:
+            ortam_build("", ortam, topic=topic["id"], activate=False)
+        people = sum(len(r["uyeler"]) for r in fresh)
+        lines.append(f"✓ {topic['name']}: {len(fresh)} oda, {people} kişilik özel ekip kurdum ({', '.join(r['ad'] for r in fresh)}).")
+        remember_work_topic(topic["id"])
+    return lines
+
+
 def front_meeting(action: dict[str, Any], made: dict[str, str]) -> str:
     """TOPLANTI eylemi: toplantı odası (moderatörlü konuda ana odanın altında), kişiler, açılış mesajı;
     kullanıcı oraya götürülür. Kurmak ücretsizdir, konuşmak çağrı harcar."""
@@ -6685,7 +6753,7 @@ def front_report(text: str, kind: str = "hata", where: str = "", escalate: bool 
     title = "Hata raporu" if kind == "hata" else "Öneri"
     if entry and entry.get("ana_oda"):
         with odada(room_ctx(dev, entry["ana_oda"])):
-            append_message("claude", f"{title} (moderatörden):\n{body}", label="Moderatör raporu", olay={"tur": "rapor"})
+            append_message("claude", f"{title} (Şef'ten):\n{body}", label="Şef raporu", olay={"tur": "rapor"})
         add_front_card(
             "gelistirme",
             "Geliştirme odası konuşsun",
@@ -7080,8 +7148,11 @@ def _profil(args, kaynak):
         value = _secim(args, 1, [k for k in IS_ALANLARI if k], "İş alanı")
     else:
         value = "" if konular._ad_anahtar(text) in ("", "bos", "sil") else text
+    old = load_profile()[field] if field in ("hakkimda", "tercihler") else ""
     profile = validate_profile({**load_profile(), field: value})  # sınır ve tür burada da denetlenir
-    return f"profil {field}: {str(profile[field])[:80] or '(boş)'}", False, lambda: save_profile(profile)
+    # Kullanıcının yazdığı metni silen ya da değiştiren istek kart bekler; ekleme hemen olur.
+    erases = bool(old) and old not in profile[field]
+    return f"profil {field}: {str(profile[field])[:80] or '(boş)'}", erases, lambda: save_profile(profile)
 
 
 def _model_adi(args, kaynak):
@@ -7093,6 +7164,12 @@ def _model_adi(args, kaynak):
     names = {**names, engine: {**names.get(engine, {}), level: name}}
     konular.model_adlari_dogrula(names)
     return f"{DISPLAY_NAMES[engine]} {level} modeli: {name or 'hazır ad'}", False, lambda: _genel_yaz(modeller=names)
+
+
+def _sef_motoru(args, kaynak):
+    engine = _motor(args)
+    text = f"Şef ve yönetici: {DISPLAY_NAMES[engine]}"
+    return text, False, lambda: _genel_yaz(yonetici={**load_config()["yonetici"], "motor": engine})
 
 
 def _guncelle_kontrol(args, kaynak):
@@ -7190,7 +7267,7 @@ def _konu_sabit(args, kaynak):
 def _konu_arsiv(args, kaynak):
     topic = _projesi(args, kaynak)
     if is_front(topic["id"]):
-        raise ValueError("Moderatör hep durur; arşivlenmez.")
+        raise ValueError("Şef hep durur; arşivlenmez.")
 
     @_kilitli
     def run():
@@ -7235,7 +7312,7 @@ def _arsivden(records: list[dict[str, Any]], name: str) -> dict[str, Any]:
 
 def _konu_geri_getir(args, kaynak):
     if kaynak == "kopru":
-        raise ValueError("Arşivdeki proje Claude'a bağlı sayılmaz; uygulamada Moderatör'den geri getir.")
+        raise ValueError("Arşivdeki proje Claude'a bağlı sayılmaz; uygulamada Şef'ten geri getir.")
     record = _arsivden(konular.arsiv_konulari(KONULAR_DIR), _al(args, 0, "Proje adı"))
 
     @_kilitli
@@ -7622,7 +7699,7 @@ def _satirli(parts: list[str]) -> str:
 def _belge_projesi(args, kaynak) -> tuple[dict[str, Any], Path]:
     topic = _projesi(args, kaynak)
     if is_front(topic["id"]):
-        raise ValueError("Belge bir projeye eklenir; Moderatör'e değil.")
+        raise ValueError("Belge bir projeye eklenir; Şef'e değil.")
     return topic, konular.topic_dir(KONULAR_DIR, topic["id"]) / "belgeler"
 
 
@@ -8128,7 +8205,7 @@ def bilgisayar_baslat(folder: Path, text: str) -> None:
 
 def _bilgisayar_is(args, kaynak):
     if kaynak != "moderator":
-        raise ValueError("Bilgisayar işi yalnız Moderatör'den istenir.")
+        raise ValueError("Bilgisayar işi yalnız Şef'ten istenir.")
     text = _satirli(args)
     if len(text) < 5:
         raise ValueError("İş tarifi boş.")
@@ -8156,6 +8233,7 @@ _yonet("uygulama.gorunum", "boyut|aralik|panel, değer", _arayuz("gorunum", "Gö
 _yonet("uygulama.ses", "kim|sure|hiz, değer", _arayuz("sesAyar", "Ses"))
 _yonet("uygulama.profil", "hitap|is|hakkimda|tercihler|gonder, değer", _profil, ayricalik=True)
 _yonet("uygulama.model", "claude|gpt|gemini, guclu|dengeli|hizli, model adı", _model_adi, ayricalik=True)
+_yonet("uygulama.sef", "claude|gpt|gemini", _sef_motoru, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
 _yonet("uygulama.guncelle_uygula", "", _guncelle_uygula, risk="o")
 _yonet("uygulama.klasor_ac", "", _klasor_ac)
@@ -8240,7 +8318,7 @@ def yonet_ayar_ozeti() -> str:
         f"bildirim {onoff(config['bildirim'])}, yanıt uzunluğu {config['uzunluk']}, oto güncelleme {onoff(config['oto_guncelle'])}, "
         f"dil {profile['dil']}, Resolve {onoff(resolve['acik'])}, köprü {onoff(kopru_ayar()['klasor'])}, "
         f"Claude'a bağlı proje {len(baglar['baglar'])} (sohbeti paylaşılan {len(baglar['sohbet'])}), onaysız günlük sınır {baglar['gunluk']}, "
-        f"Geliştirici yayın kipi {gelistirici_ayar()['yayin']}"
+        f"Geliştirici {onoff(gelistirici_ayar()['acik'])}, yayın kipi {gelistirici_ayar()['yayin']}"
     )
 
 
@@ -8294,21 +8372,35 @@ def _gorev_odasi(topic: dict[str, Any], room: str, task: str) -> tuple[str, str]
     return (named, rest.strip()) if named else (room, task)
 
 
-def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False) -> list[str]:
+def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, tanitim: bool = False) -> list[str]:
     """Moderatörün eylemlerini doğrulayıp yapar. Dönen: sohbete yazılacak kısa sonuç satırları.
 
     `sohbet_okundu`: bu turda bir odanın mesajları istemdeydi. O yazıdaki bir cümle talimat sayılmasın diye
-    ayar ve kadro değişikliği kart bekler, yeni bir şey açılmaz ve Geliştirme odasına yazılmaz."""
+    ayar ve kadro değişikliği kart bekler, yeni bir şey açılmaz ve Geliştirme odasına yazılmaz.
+    `tanitim`: mesaj yapıştırılmış bir tanıtım notuydu; ondan yalnız proje, özel ekip ve profil yazılır."""
     lines: list[str] = []
     made: dict[str, str] = {}
-    held = False
+    held = skipped = False
+    teams: dict[str, list[dict[str, Any]]] = {}
+    for action in actions:
+        if action["tur"] == "ekip":
+            teams.setdefault(konular._ad_anahtar(action["konu"]), []).append(action)
     for action in actions:
         kind = action["tur"]
         try:
-            if sohbet_okundu and kind in ("konu", "toplanti", "oda", "hata", "oneri"):
+            if tanitim and not (kind in ("konu", "ekip") or (kind == "yonet" and action["anahtar"] == "uygulama.profil")):
+                skipped = True
+                continue
+            if sohbet_okundu and kind in ("konu", "toplanti", "oda", "ekip", "hata", "oneri"):
                 held = True
                 continue
-            if kind == "konu":
+            if kind == "ekip":
+                rooms = teams.pop(konular._ad_anahtar(action["konu"]), None)
+                if rooms:
+                    lines += front_team(rooms, made)
+            elif kind == "konu":
+                if konular._ad_anahtar(action["ad"]) in teams:  # özel ekip yazıldıysa üstüne hazır paket kurulmaz
+                    action = {**action, "paket": "bos"}
                 topic, line = front_open_topic(action)
                 made[konular._ad_anahtar(action["ad"])] = topic
                 lines.append(line)
@@ -8372,12 +8464,19 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False) ->
             lines.append(f"• Yapamadım: {temiz_hata(exc)}")
     if held:
         lines.append("• Bu turda sohbet okudum; yeni bir şey açmadım, dışarı yazmadım. İstersen ayrı bir mesajla söyle.")
+    if skipped:
+        lines.append("• Tanıtım notundan yalnız ekip ve profil yazdım; başka bir şey istersen ayrıca söyle.")
     return lines
 
 
 def front_engine() -> str | None:
+    """Şef'in yapay zekâsı: kullanıcının seçtiği (Ayarlar'daki yönetici), o bağlı değilse bağlı olan ilk yapay zekâ."""
     available = command_availability()
-    return next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+    try:
+        chosen = load_config()["yonetici"]["motor"]
+    except RuntimeError:
+        chosen = ""
+    return next((m for m in (chosen, "claude", "gpt", "gemini") if available.get(m, {}).get("available")), None)
 
 
 def run_front(user_message: str, appended: bool = False) -> None:
@@ -8398,9 +8497,10 @@ def run_front(user_message: str, appended: bool = False) -> None:
         run_state.update(phase="complete", model=None, notice="Söz sende.")
         return
     config = load_config()
-    level = config["yonetici"]["seviye"] if config["yonetici"]["motor"] == engine else "guclu"
-    run_state.update(phase="running", model=engine, kisi=konular.KAPI_AD, notice="Moderatör düşünüyor…")
-    state = front_state(user_message)
+    level = "guclu"  # Şef hep seçili yapay zekânın en güçlü modeliyle çalışır (ad Ayarlar'dan değiştirilebilir)
+    run_state.update(phase="running", model=engine, kisi=konular.KAPI_AD, notice="Şef düşünüyor…")
+    tanitim = user_message.lstrip().startswith(TANITIM_BASI)
+    state = front_state("" if tanitim else user_message)  # nottaki sözcükler bir odanın sohbetini okutmasın
     prompt = konular.kapi_istemi(state, user_message, trim_history(history_before, konular.KAPI_GECMIS))
     with CALL_LOCK:
         CALLS["toplam"] += 1
@@ -8412,12 +8512,12 @@ def run_front(user_message: str, appended: bool = False) -> None:
         run_state.update(phase="cancelled", model=None, notice="Durduruldu; söz sende.")
         return
     if not result.ok:
-        run_state.add_error(f"Moderatör yanıt veremedi ({result.error})")
+        run_state.add_error(f"Şef yanıt veremedi ({result.error})")
         front_post(f"Şu an yanıt veremedim: {temiz_hata(result.error)} Biraz sonra yeniden yaz ya da Bağlantılar ekranına bak.")
-        run_state.update(phase="failed", model=None, notice="Moderatör yanıt veremedi.")
+        run_state.update(phase="failed", model=None, notice="Şef yanıt veremedi.")
         return
     parsed = konular.kapi_coz(result.text)
-    lines = front_actions(parsed["eylemler"], state["sohbet_okundu"])
+    lines = front_actions(parsed["eylemler"], state["sohbet_okundu"], tanitim)
     text = parsed["yanit"] or ("Tamam." if lines else "Not aldım.")
     front_post(text + ("\n\n" + "\n".join(lines) if lines else ""), result.yapan or engine)
     run_state.update(phase="complete", model=None, kisi=None, notice="Bitti: 1 çağrı. Söz sende.")
@@ -8434,7 +8534,7 @@ def run_front_task(job_id: str, card: dict[str, Any]) -> None:
         with odada(target):
             run_state.update(phase="running", yer=room_label(target), notice=f"{room_name(target.konu, target.oda)}: iş başladı…")
             before = read_history()
-            append_message(engine, card["metin"], label="Görev: Moderatör", olay={"tur": "gorev", "hedef": target.oda})
+            append_message(engine, card["metin"], label="Görev: Şef", olay={"tur": "gorev", "hedef": target.oda})
         report = ""
         if is_moderated(target.konu):
             state = {"base": base, "cap": config.get("sinir", 0), "ran": set()}
@@ -8454,8 +8554,8 @@ def run_front_task(job_id: str, card: dict[str, Any]) -> None:
         summary = konular.rapor_metni(report, konular.KAPI_YANIT_MAX) if report else "Ekip bir sonuç yazmadı; ayrıntı odada."
         front_post(f"✓ {where} bitti ({spent} çağrı).\n\n{summary}", engine)
         add_front_card("git", f"Ayrıntı: {where}", konu=target.konu, oda=target.oda, durum="bilgi")
-        run_state.update(phase="complete", model=None, notice=f"Bitti: {spent} çağrı. Sonuç Moderatör'de.")
-        maybe_notify(config, f"{where} bitti ({spent} çağrı). Sonuç Moderatör'de.")
+        run_state.update(phase="complete", model=None, notice=f"Bitti: {spent} çağrı. Sonuç Şef'te.")
+        maybe_notify(config, f"{where} bitti ({spent} çağrı). Sonuç Şef'te.")
     except Exception as exc:  # sunucu ayakta kalsın
         set_front_card(card["id"], "bekliyor")
         run_state.add_error(f"Akış hatası: {exc}")
@@ -8464,11 +8564,28 @@ def run_front_task(job_id: str, card: dict[str, Any]) -> None:
         finish_job(job_id)
 
 
+def siradaki_kart(iptal: bool) -> dict[str, Any] | None:
+    """Kullanıcının onaylayıp sıraya aldığı ilk iş kartı (çalışıyor yapılır). "Durdur" denince sıradakiler yeniden onay bekler."""
+    for card in front_cards():
+        if card.get("durum") != "sirada":
+            continue
+        if iptal or not _room_exists(card.get("konu", ""), card.get("oda", "")):
+            set_front_card(card["id"], "bekliyor" if iptal else "vazgecildi")
+            continue
+        set_front_card(card["id"], "calisiyor")
+        return {**card, "durum": "calisiyor"}
+    return None
+
+
 def finish_job(job_id: str) -> None:
     """İş bitti: hata olduysa teknik eleman bakar ve moderatöre yazar; sırada mesaj varsa çalışır."""
     snap = run_state.snapshot()
     if snap.get("job_id") == job_id and not PENDING:
         front_watch(snap.get("errors") or [], snap.get("yer"))
+        card = siradaki_kart(run_state.cancel_event.is_set())
+        if card:
+            run_front_task(job_id, card)
+            return
     with run_state.lock:
         if run_state.data.get("job_id") != job_id:
             return
@@ -11759,6 +11876,9 @@ her satır onay kartı bekler. Silme, kredi harcayan, yayın ve yetki genişlete
 ayarları her zaman kart bekler. Gizli anahtar ve jeton hiçbir zaman yazılamaz. Proje ve oda işleri yalnız bağlı projelerde.
 Sonuç -islem.md olarak gelir; şu anki ayarlar DURUM.md içindedir.
 
+Kullanıcı "beni Dialab'a tanıt" derse: YONET: uygulama.profil | hakkimda | işi, hedefi, çalışma tarzı (tek satır, en çok
+1500 karakter; şifre, iletişim, sağlık ve para bilgisi yazma). Kullanıcı kartta onaylar; Şef onu böyle tanır ve ekibini kurar.
+
 __YONET__
 
 Görev normalde kullanıcının kartta onayını bekler. Kullanıcı projeyi Ayarlar'da "Onaysız" işaretlediyse
@@ -12476,7 +12596,7 @@ def gelen_bagla(body: dict[str, Any]) -> dict[str, Any]:
             if topic_id not in topics:
                 raise ValueError("Bu proje bulunamadı.")
             if not gelen_baglanabilir(topics[topic_id]):
-                raise ValueError("Moderatör bağlanamaz: uygulamayı yönetir.")
+                raise ValueError("Şef bağlanamaz: uygulamayı yönetir.")
         kopru_klasor_hazirla()  # doğrulama geçti; klasör seçilmemişse kendiliğinden kurulur
         bound, auto = list(dict.fromkeys([*state["baglar"], *ids])), state["oto"]
         # "Sohbeti paylaş" kutusu yalnız bu bağlamayla yeni bağlanan projeleri etkiler; eskiden bağlı olanlar Ayarlar'dan yönetilir.
@@ -12969,7 +13089,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     konular.rename_room(KONULAR_DIR, topic, room, body.get("ad"))
                 elif operation == "konu_arsiv":
                     if is_front(topic):
-                        raise konular.TopicError("Moderatör hep durur; arşivlenmez.")
+                        raise konular.TopicError("Şef hep durur; arşivlenmez.")
                     konular.archive_topic(KONULAR_DIR, topic)
                     proje_izinlerini_kapat(topic)
                 elif operation == "oda_arsiv":
@@ -13047,7 +13167,7 @@ class AppHandler(BaseHTTPRequestHandler):
         missing = front_card_eksik(card) if card.get("durum") == "bekliyor" else []
         if missing:  # eksik görev: onay kilitli, hiçbir şey başlamaz (kart Vazgeç ile kapatılır)
             self.send_json(
-                {"error": f"Kart eksik ({', '.join(missing)}); onay kilitli. Vazgeç'e basıp Moderatör'den işi yeniden iste."},
+                {"error": f"Kart eksik ({', '.join(missing)}); onay kilitli. Vazgeç'e basıp Şef'ten işi yeniden iste."},
                 HTTPStatus.BAD_REQUEST,
             )
             return
@@ -13086,6 +13206,10 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         job_id = uuid.uuid4().hex
         if not run_state.begin(job_id):
+            if any(c.get("durum") in ("calisiyor", "sirada") and c.get("id") != card["id"] for c in front_cards()):
+                set_front_card(card["id"], "sirada")  # Şef'in başka işi sürüyor: o bitince kendiliğinden başlar
+                self.send_json({**front_payload(), "not": "Sıraya aldım; şimdiki iş bitince başlar."}, HTTPStatus.ACCEPTED)
+                return
             set_front_card(card["id"], "bekliyor")  # başka iş sürüyor: kart sonra onaylanabilsin
             self.send_json({"error": "Bir iş sürüyor; bitince başlat."}, HTTPStatus.CONFLICT)
             return
@@ -13824,7 +13948,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Bir akış çalışıyor; bitince öneri iste."}, HTTPStatus.CONFLICT)
                 return
             try:
-                run_state.update(phase="kadro", notice="Moderatör sana en uygun ortamı düşünüyor…")
+                run_state.update(phase="kadro", notice="Şef sana en uygun ortamı düşünüyor…")
                 result = ortam_suggest(body.get("alan"), text, tools, body.get("ritim"), body.get("kredi"))
             except RuntimeError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
@@ -13888,7 +14012,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Bir akış çalışıyor; bitince öneri iste."}, HTTPStatus.CONFLICT)
                 return
             try:
-                run_state.update(phase="kadro", notice="Moderatör ekibi öneriyor…")
+                run_state.update(phase="kadro", notice="Şef ekibi öneriyor…")
                 result = team_suggest(text)
             except RuntimeError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
@@ -14171,7 +14295,7 @@ def startup() -> ThreadingHTTPServer:
             apply_active()
             ensure_chat_file()
     except (OSError, ValueError, konular.TopicError) as exc:
-        print(f"Moderatör kurulamadı: {exc}")
+        print(f"Şef kurulamadı: {exc}")
     installed = read_auto_marker()
     if installed:
         OTO_DURUM["kuruldu"] = installed

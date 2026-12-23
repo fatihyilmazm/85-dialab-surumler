@@ -441,7 +441,7 @@
   function bilgisayarCiz(data) {
     bilgisayar.klasor.value = data.klasor || "";
     bilgisayar.kapat.disabled = !data.klasor;
-    bilgisayar.durum.textContent = data.sorun || (data.klasor ? "Açık. Moderatör'e işi söyle." : "Kapalı. Bir klasör seç.");
+    bilgisayar.durum.textContent = data.sorun || (data.klasor ? "Açık. Şef'e işi söyle." : "Kapalı. Bir klasör seç.");
   }
 
   async function bilgisayarIstek(body) {

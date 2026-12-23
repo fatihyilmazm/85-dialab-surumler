@@ -1083,6 +1083,7 @@ html.yazi-buyuk { zoom: 1.1; }
 .side-front small { color: var(--muted); font-size: 11px; }
 .front-dot { position: absolute; top: 9px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--gpt); box-shadow: 0 0 0 3px rgba(115, 217, 160, 0.18); }
 .front-panel { display: grid; gap: 12px; margin: 6px 0 4px; }
+body.front-active .composer-wrap { background: var(--bg); } /* tanıtım kutusu açılınca alttaki paketler üstünden görünmesin */
 .front-cards { display: grid; gap: 8px; }
 .front-cards:empty { display: none; }
 .front-card { display: grid; gap: 6px; padding: 11px 13px; border: 1px solid var(--line); border-left: 3px solid var(--claude); border-radius: 11px; background: var(--panel); }
