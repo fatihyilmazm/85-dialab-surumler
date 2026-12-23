@@ -8554,7 +8554,7 @@ def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
 # Eklenti dosyaları static/ altında düz durur (güncelleyici yalnız orayı bilir); .ccx paketi çalışma anında kurulur.
 
 PREMIERE_EKLENTI_ID = "com.dialab.premiere"
-PREMIERE_EKLENTI_SURUM = "0.4.3"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
+PREMIERE_EKLENTI_SURUM = "0.4.4"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
 PREMIERE_EKLENTI_DOSYALAR = {"index.html": "premiere_panel.html", "index.js": "premiere_panel.js"}
 
 
@@ -8617,7 +8617,8 @@ def premiere_ccx(static_dir: Path) -> bytes:
 # Eklenti kareyi klibin ortasından, çıktı klasörüne yazar; Dialab burada okur. Kare kullanıcının kendi klasöründe kalır, modele YALNIZ sayılar gider.
 RENK_PNG_MAX_PIKSEL = 4_000_000
 RENK_PNG_ORNEK_ESIK = 40_000  # bundan büyük karelerde istatistik her ikinci satır ve sütundan alınır (hız)
-RENK_OLC_ANAHTARLAR = ("y_p0_1", "y_p1", "y_p50", "y_p99", "y_p99_9", "r", "g", "b", "doygunluk", "golge_teal")
+RENK_OLC_ANAHTARLAR = ("y_p0_1", "y_p1", "y_p50", "y_p99", "y_p99_9", "r", "g", "b", "doygunluk", "golge_teal",
+                       "r_p1", "r_p99", "g_p1", "g_p99", "b_p1", "b_p99")
 
 
 def _png_satirlar(veri: bytes) -> tuple[int, int, int, int, list]:
@@ -8693,7 +8694,7 @@ def _png_satirlar(veri: bytes) -> tuple[int, int, int, int, list]:
 
 def renk_png_olc(veri: bytes) -> dict:
     """Karenin GÖRÜNEN piksellerini ölçer (alfa 0 olan saydam alan sayılmaz). Değerler 0-1023 ölçeğinde (8 bitlik PNG * 1023/255):
-    Y (Rec.709 ağırlıklı) yüzdelikleri, ortalama R/G/B, ortalama doygunluk (en büyük kanal - en küçük) ve gölge teal
+    Y (Rec.709 ağırlıklı) yüzdelikleri, ortalama R/G/B, kanal başına p1/p99 (kırpılan ya da ezilen kanal ortalamada görünmez), ortalama doygunluk (en büyük kanal - en küçük) ve gölge teal
     (en koyu %20 pikselde (G+B)/2 - R; artı = mavi-yeşile, eksi = sıcağa kayar)."""
     w, h, bit, kanal, satirlar = _png_satirlar(veri)
     adim = 2 if w * h > RENK_PNG_ORNEK_ESIK else 1
@@ -8702,6 +8703,7 @@ def renk_png_olc(veri: bytes) -> dict:
     olcek = 1023.0 / 255.0
     gorunur = 0
     luma: list[tuple[float, float]] = []
+    kanallar: tuple[list[int], list[int], list[int]] = ([], [], [])
     R = G = B = S = 0.0
     for y, satir in enumerate(satirlar):
         ornek_satir = y % adim == 0
@@ -8723,6 +8725,9 @@ def renk_png_olc(veri: bytes) -> dict:
             R += r
             G += g
             B += b
+            kanallar[0].append(r)
+            kanallar[1].append(g)
+            kanallar[2].append(b)
             S += max(r, g, b) - min(r, g, b)
             luma.append((0.2126 * r + 0.7152 * g + 0.0722 * b, (g + b) / 2.0 - r))
     sonuc: dict[str, Any] = {"gorunur": gorunur, "toplam": w * h, **{a: None for a in RENK_OLC_ANAHTARLAR}}
@@ -8735,6 +8740,10 @@ def renk_png_olc(veri: bytes) -> dict:
         return round(luma[min(n - 1, int(q * n))][0] * olcek, 1)
 
     koyu = luma[:max(1, n // 5)]
+    for ad, dizi in zip("rgb", kanallar):
+        dizi.sort()
+        sonuc[ad + "_p1"] = round(dizi[min(n - 1, int(0.01 * n))] * olcek, 1)
+        sonuc[ad + "_p99"] = round(dizi[min(n - 1, int(0.99 * n))] * olcek, 1)
     sonuc.update(
         y_p0_1=yuzde(0.001), y_p1=yuzde(0.01), y_p50=yuzde(0.5), y_p99=yuzde(0.99), y_p99_9=yuzde(0.999),
         r=round(R / n * olcek, 1), g=round(G / n * olcek, 1), b=round(B / n * olcek, 1),
@@ -8764,6 +8773,7 @@ def renk_olcum_satiri(once: dict | None, sonra: dict | None) -> str:
     return (
         f"Y p50 {cift('y_p50')} ({orta}), p0.1 {cift('y_p0_1')}, p99.9 {cift('y_p99_9')}; RGB "
         + (f"{rgb(once)}→{rgb(sonra)}" if once else rgb(sonra))
+        + f"; kanal p1/p99 R {cift('r_p1')}/{cift('r_p99')} G {cift('g_p1')}/{cift('g_p99')} B {cift('b_p1')}/{cift('b_p99')}"
         + f"; doygunluk {cift('doygunluk')}; gölge teal {cift('golge_teal')}"
     )
 

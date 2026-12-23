@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.4.3";
+const EKLENTI_SURUM = "0.4.4";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -753,6 +753,9 @@ function renkMesaji() {
   const gucHam = String((gucKutu && gucKutu.value) || "").trim();
   const guc = gucHam === "" ? 100 : (/^\d{1,3}$/.test(gucHam) ? Number(gucHam) : NaN);
   if (!(guc >= 0 && guc <= 100)) throw new Error("Güç 0 ile 100 arasında bir sayı olmalı.");
+  const kameraKutu = oge("kamera");
+  const kamera = String((kameraKutu && kameraKutu.value) || "").trim();
+  if (kamera.length > 40 || /[\u0000-\u001f`]/.test(kamera)) throw new Error("Kamera: en çok 40 karakter, tek satır, ` işareti olmadan.");
   const istenen = [];
   for (const n of NODLAR) {
     const parcalar = [];
@@ -770,7 +773,10 @@ function renkMesaji() {
   const notKutu = oge("yaz");
   const not = String((notKutu && notKutu.value) || "").trim();
   const karsiliklar = NODLAR.filter((n) => n.alanlar.length > 0).map((n) => n.ad + " (" + n.alanlar.join(", ") + ")").join("; ");
-  const metin = "[Premiere paneli] Rengi oluştur. Güç: %" + guc + "."
+  const kameraNotu = kamera
+    ? " Kamera: " + kamera + ". Lumetri giriş dönüşümü yapmaz: klip log ise değerleri bu girişe göre seç."
+    : " Kamera: belirtilmedi (klibin log mu Rec.709 mu olduğu bilinmiyor): değerleri küçük tut, açıklamada kamera belirsiz de.";
+  const metin = "[Premiere paneli] Rengi oluştur. Güç: %" + guc + "." + kameraNotu
     + (istenen.length > 0 ? " İstediğim değerler (aralığın dışına çıkma): " + istenen.join(" | ") + "." : " Değerleri sen seç.")
     + (not ? " Not: " + not.replace(/[\s.!?]+$/, "") + "." : "")
     + " Node sırası: " + NODLAR.map((n) => n.ad).join(", ") + ". Premiere'de karşılığı olanlar (alan adları plandaki gibi): " + karsiliklar + ". Karşılığı olmayanları plana koyma, açıklamada öner."
