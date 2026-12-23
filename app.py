@@ -4857,7 +4857,7 @@ def gelistirici_gh_bagla() -> dict[str, Any]:
 
 
 def gelistirici_kontrol() -> list[dict[str, str]]:
-    """Ücretsiz kontrol: git, kodlayıcı araç, gh girişi ve depoya yazma yetkisi."""
+    """Ücretsiz kontrol: git, kodlayıcı araç, gh girişi ve depolara yazma yetkisi."""
     checks: list[dict[str, str]] = []
     ayar = gelistirici_ayar()
 
@@ -4882,6 +4882,10 @@ def gelistirici_kontrol() -> list[dict[str, str]]:
             ok = code == 0 and out.strip() == "true"
             add("yetki", "iyi" if ok else "uyari", "Depoya yazma yetkisi",
                 "Var: yayınlayabilirsin." if ok else "Yok: hazırlayabilirsin ama yayınlayamazsın (yalnız depo sahibi yayınlar).")
+            code, out = _komut(["gh", "api", f"repos/{guncelle.REPO}", "--jq", ".permissions.push"], timeout=30)
+            ok = code == 0 and out.strip() == "true"
+            add("surum_yetki", "iyi" if ok else "uyari", "Sürümler deposuna yazma yetkisi",
+                "Var: yayın kullanıcılara ulaşır." if ok else "Yok: hazırlayabilirsin ama yayın kullanıcılara ulaşmaz.")
     else:
         add("gh", "uyari", "GitHub aracı (gh)", "Kurulu değil. Hazırlık çalışır; yayın için kurulup GitHub'a girilmesi gerekir.", "ghbagla")
     return checks
@@ -13048,12 +13052,16 @@ def mcp_oku_kararli(path: Path) -> str:
     return raw.decode("utf-8", "replace")
 
 
-def mcp_sonuc(folder: Path, gorev: str, bekle: float) -> tuple[Path, str] | None:
+def mcp_sonuc(folder: Path, gorev: str, bekle: float, *, son_ek: str = ".md") -> tuple[Path, str] | None:
     """Uygulamanın bu istek için yazdığı kayıt (Görev: satırıyla eşleşir). Süre dolarsa None."""
     bitis = time.monotonic() + bekle
     while True:
         try:
-            files = sorted((p for p in folder.iterdir() if p.is_file() and KOPRU_AD_RE.match(p.name)), key=lambda p: p.stat().st_mtime, reverse=True)[:60]
+            files = sorted(
+                (p for p in folder.iterdir() if p.name.endswith(son_ek) and KOPRU_AD_RE.match(p.name) and p.is_file()),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )[:60]
         except OSError:
             files = []
         for path in files:
@@ -13187,8 +13195,8 @@ def mcp_sohbet_oku(args: dict[str, Any]) -> str:
 
 
 def mcp_beklet(file: Path, task: str, *, kart: str) -> str:
-    """Bırakılan isteğin kaydını kısa süre bekler. Kayıt gelirse özetini döner; reddedilmişse ValueError; gelmezse istek kartta (ya da uygulama kapalı) bekler, dosya kalır."""
-    found = mcp_sonuc(mcp_klasor(), task, MCP_KART_BEKLE)
+    """Bırakılan isteğin işlem kaydını kısa süre bekler. Reddedilmişse ValueError, kayıt gelmezse kart metni döner."""
+    found = mcp_sonuc(mcp_klasor(), task, MCP_KART_BEKLE, son_ek="-islem.md")
     if found is None:
         return kart
     text = found[1]

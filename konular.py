@@ -435,7 +435,8 @@ def temiz_save(path: Path, text: Any) -> None:
         raise ValueError("Temiz metin en fazla 300.000 karakter olabilir.")
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
-    temp.write_text(text, encoding="utf-8", newline="\n")
+    with temp.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
     os.replace(temp, path)
 
 
