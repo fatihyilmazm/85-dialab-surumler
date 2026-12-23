@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.4.1";
+const EKLENTI_SURUM = "0.4.2";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -774,7 +774,9 @@ function renkMesaji() {
     + (istenen.length > 0 ? " İstediğim değerler (aralığın dışına çıkma): " + istenen.join(" | ") + "." : " Değerleri sen seç.")
     + (not ? " Not: " + not.replace(/[\s.!?]+$/, "") + "." : "")
     + " Node sırası: " + NODLAR.map((n) => n.ad).join(", ") + ". Premiere'de karşılığı olanlar (alan adları plandaki gibi): " + karsiliklar + ". Karşılığı olmayanları plana koyma, açıklamada öner."
-    + " Planı yanıtının SONUNA ```arac bloğu olarak yaz (Premiere aracı, renk işlemi, aktif sıranın ilk klibi, olc: true); her node ayrı Lumetri katmanı, node adı aynen \"02 DENGE\" gibi."
+    + " Planı yanıtının SONUNA ```arac bloğu olarak yaz (Premiere aracı, renk işlemi, olc: true). Hedef klip notumda yazıyorsa o, yazmıyorsa aktif sıranın ilk klibi."
+    + " DURUM'da bir renk kopyası varsa planda sıra olarak o kopyanın adını yaz (aynı node adları aynı katmanları günceller, yeni kopya açılmaz); yoksa asıl sırayı yaz."
+    + " Her node ayrı Lumetri katmanı, node adı aynen \"02 DENGE\" gibi."
     + (guc < 100 ? " Güç %" + guc + ": değerleri tam gücün %" + guc + "'ine ölçekle, planda ölçeklenmiş son değerleri yaz." : "")
     + " Kısa tut.";
   if (metin.length > SOHBET_MESAJ_MAX) throw new Error("Not çok uzun; kısalt.");

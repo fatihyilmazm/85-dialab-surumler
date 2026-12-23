@@ -8193,6 +8193,18 @@ def _arac_deger_metni(deger: Any) -> str:
     return f"{deger:g}" if isinstance(deger, float) else str(deger)
 
 
+_ARAC_PREMIERE_ISLEM_METNI = {"isaret": "işaret koyar", "ice_aktar": "dosya içe aktarır", "renk": "renk verir"}
+
+
+def _arac_premiere_ozet_satiri(plan: dict) -> str:
+    """Premiere planının tek cümlelik özeti: yalnız planın gerçekten yaptığı işler yazılır (0.58.3)."""
+    islemler = {a["islem"] for a in plan["adimlar"]}
+    yapilan = [metin for islem, metin in _ARAC_PREMIERE_ISLEM_METNI.items() if islem in islemler]
+    ne = yapilan[0] if len(yapilan) == 1 else ", ".join(yapilan[:-1]) + " ve " + yapilan[-1]
+    kopya = "; renk yalnız sıranın kopyasına yazılır" if "renk" in islemler else ""
+    return f"Bu plan açık Premiere projesine {ne}{kopya}; hiçbir şey silinmez ya da kaydedilmez. Geri almak için Premiere'de Cmd+Z."
+
+
 def arac_plan_ozet(plan: dict) -> list[str]:
     """Kullanıcının onaylamadan önce göreceği satırlar: ne yapılacak, nereye yazılacak."""
     katalog = ARAC_KATALOG[plan["arac"]]
@@ -8201,6 +8213,8 @@ def arac_plan_ozet(plan: dict) -> list[str]:
     if katalog["uc"] == "api":
         lines.append(f"Bu plan internete çıkar: {katalog['api']['host']} adresine gider. {katalog['api']['gider']}")
         lines.append("Sonuçlar çıktı klasöründe yeni bir alt klasöre yazılır; orijinal dosyalara hiçbir şey yazılmaz.")
+    elif plan["arac"] == "premiere":
+        lines.append(_arac_premiere_ozet_satiri(plan))
     elif katalog.get("ozet_satiri"):
         lines.append(katalog["ozet_satiri"])
     elif plan["dosya"]:
@@ -8472,7 +8486,7 @@ def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
 # Eklenti dosyaları static/ altında düz durur (güncelleyici yalnız orayı bilir); .ccx paketi çalışma anında kurulur.
 
 PREMIERE_EKLENTI_ID = "com.dialab.premiere"
-PREMIERE_EKLENTI_SURUM = "0.4.1"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
+PREMIERE_EKLENTI_SURUM = "0.4.2"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
 PREMIERE_EKLENTI_DOSYALAR = {"index.html": "premiere_panel.html", "index.js": "premiere_panel.js"}
 
 
