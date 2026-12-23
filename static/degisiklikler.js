@@ -2,6 +2,7 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
+  {"surum": "0.65.2", "tarih": "2026-12-23", "tur": "duzeltme", "ozet": "Premiere panelinde biten işin uzun sonuç yazısı sekmeleri pencere dışına itiyordu; iş ve plan özeti artık kendi kutusunda kayıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.65.1", "tarih": "2026-12-23", "tur": "duzeltme", "ozet": "Premiere panelinde Renk sekmesi sıkıştı (seçili node'un son alanları artık küçük pencerede kesilmiyor) ve not kutusu üç satır yüksekliğinde açılıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.65.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Şef ekran ya da internet isteyen iş için, onaylarsan Mac'te işin yazılı olduğu bir Claude Code penceresi açar.", "katki": "Fatih", "kayit": null},
 {"surum": "0.64.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Şef istersen ekip işini kendisi başlatır: \"ekipleri kendin başlat\" de, kartta bir kez onayla. Her başlatmayı yazar; günlük sınırı var.", "katki": "Fatih", "kayit": null},
