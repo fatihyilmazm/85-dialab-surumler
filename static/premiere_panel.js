@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.3.0";
+const EKLENTI_SURUM = "0.4.0";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -647,6 +647,151 @@ async function planlariIsle() {
   }
 }
 
+// ---- node listesi ve "Rengi oluştur" (0.4.0) ---------------------------------------------------------------
+// Color Lab'ın DaVinci'deki node sırası (Color Lab notu, 23 Ara). Her node Premiere'de AYRI bir Lumetri katmanı olur; Lumetri karşılığı
+// olmayanlar (alanlar boş) yalnız gösterilir. Panel plan YAZMAZ ve doğrudan uygulamaz: istenen değerler ve Güç ekibe mesaj olur,
+// ekibin planı yine "Onayla"ya düşer (yeni onay yolu yok, ek model çağrısı yok).
+const NODLAR = [
+  {ad: "01 CST IN", alanlar: []},
+  {ad: "02 DENGE", alanlar: ["pozlama", "sicaklik", "tint"]},
+  {ad: "03 ELLE", alanlar: ["soluk"]},
+  {ad: "04 DRT", alanlar: []},
+  {ad: "05 KONTRAST", alanlar: ["kontrast", "parlak", "golge", "beyazlar", "siyahlar"]},
+  {ad: "06 DOYGUNLUK", alanlar: ["doygunluk", "canlilik"]},
+  {ad: "07 RENK AYRIMI", alanlar: []},
+  {ad: "08 RENK TONU", alanlar: []},
+  {ad: "09 GLOW", alanlar: []},
+  {ad: "10 GREN", alanlar: []},
+  {ad: "11 PARLAKLIK", alanlar: []},
+];
+const ALAN_ETIKET = {
+  pozlama: "Pozlama", sicaklik: "Sıcaklık", tint: "Tint", soluk: "Soluk (faded film)", kontrast: "Kontrast", parlak: "Parlak (highlights)",
+  golge: "Gölge", beyazlar: "Beyazlar", siyahlar: "Siyahlar", doygunluk: "Doygunluk", canlilik: "Canlılık",
+};
+let NOD_SECILI = "02 DENGE";
+const NOD_DEGER = {};  // node adı → {alan: yazılan metin}
+let NOD_UYGULANAN = new Set();
+let NOD_UYGULANAN_IMZA = "";
+
+function nodSec(ad) {
+  if (!NODLAR.some((n) => n.ad === ad)) return;
+  NOD_SECILI = ad;
+  nodCiz();
+}
+
+function nodDetayCiz() {
+  const kap = oge("nod-detay");
+  if (!kap) return;
+  bosalt(kap);
+  const n = NODLAR.find((x) => x.ad === NOD_SECILI);
+  if (!n) return;
+  const baslik = document.createElement("div");
+  baslik.className = "ad";
+  baslik.textContent = n.ad;
+  kap.appendChild(baslik);
+  if (n.alanlar.length === 0) {
+    const d = document.createElement("div");
+    d.className = "soluk";
+    d.textContent = "Bu node'un Premiere'de (Lumetri'de) karşılığı yok. Ekip bunu öneri olarak yazar, planda uygulanmaz.";
+    kap.appendChild(d);
+    return;
+  }
+  for (const alan of n.alanlar) {
+    const satir = document.createElement("div");
+    satir.className = "alan";
+    const etiket = document.createElement("span");
+    etiket.textContent = ALAN_ETIKET[alan] + " (" + RENK_ALANLAR[alan][2] + " .. " + RENK_ALANLAR[alan][3] + ") ";
+    satir.appendChild(etiket);
+    const kutu = document.createElement("input");
+    kutu.type = "text";
+    kutu.placeholder = "boş: ekip karar verir";
+    kutu.value = (NOD_DEGER[n.ad] && NOD_DEGER[n.ad][alan]) || "";
+    const yaz = () => { (NOD_DEGER[n.ad] = NOD_DEGER[n.ad] || {})[alan] = String(kutu.value || ""); };
+    kutu.addEventListener("input", yaz);
+    kutu.addEventListener("change", yaz);
+    satir.appendChild(kutu);
+    kap.appendChild(satir);
+  }
+}
+
+function nodCiz() {
+  const liste = oge("nod-liste");
+  if (liste) {
+    bosalt(liste);
+    for (const n of NODLAR) {
+      const d = document.createElement("div");
+      d.className = "nod" + (n.ad === NOD_SECILI ? " secili" : "") + (n.alanlar.length === 0 ? " bos" : "");
+      d.textContent = (NOD_UYGULANAN.has(n.ad) ? "✓ " : "") + n.ad + (n.alanlar.length === 0 ? " · Lumetri'de yok" : "");
+      d.addEventListener("click", () => nodSec(n.ad));
+      liste.appendChild(d);
+    }
+  }
+  nodDetayCiz();
+}
+
+// ✓: nodlar.json'da (bu eklentinin kendi kaydı) o adla bir katman yazılmış.
+async function nodYenile() {
+  const kayit = await nodKayitlariOku();
+  const set = new Set();
+  for (const sira of Object.values(kayit)) {
+    if (!sira || typeof sira !== "object") continue;
+    for (const klip of Object.values(sira)) {
+      if (klip && typeof klip === "object") for (const ad of Object.keys(klip)) set.add(ad);
+    }
+  }
+  const imza = Array.from(set).sort().join("|");
+  if (imza !== NOD_UYGULANAN_IMZA) {
+    NOD_UYGULANAN = set;
+    NOD_UYGULANAN_IMZA = imza;
+    nodCiz();
+  }
+}
+
+// Yazılan değerlerden ve Güç'ten ekibe giden tek mesaj. Hata varsa Error fırlatır (hiçbir şey gönderilmez).
+function renkMesaji() {
+  const gucKutu = oge("guc");
+  const gucHam = String((gucKutu && gucKutu.value) || "").trim();
+  const guc = gucHam === "" ? 100 : (/^\d{1,3}$/.test(gucHam) ? Number(gucHam) : NaN);
+  if (!(guc >= 0 && guc <= 100)) throw new Error("Güç 0 ile 100 arasında bir sayı olmalı.");
+  const istenen = [];
+  for (const n of NODLAR) {
+    const parcalar = [];
+    for (const alan of n.alanlar) {
+      const ham = String(((NOD_DEGER[n.ad] || {})[alan]) || "").trim().replace(",", ".");
+      if (ham === "") continue;
+      const deger = Number(ham);
+      const [, , alt, ust] = RENK_ALANLAR[alan];
+      if (!Number.isFinite(deger)) throw new Error(n.ad + " · " + ALAN_ETIKET[alan] + ": sayı yaz.");
+      if (deger < alt || deger > ust) throw new Error(n.ad + " · " + ALAN_ETIKET[alan] + ": " + alt + " ile " + ust + " arasında olmalı.");
+      parcalar.push(alan + "=" + deger);
+    }
+    if (parcalar.length > 0) istenen.push(n.ad + ": " + parcalar.join(", "));
+  }
+  const notKutu = oge("yaz");
+  const not = String((notKutu && notKutu.value) || "").trim();
+  const karsiliklar = NODLAR.filter((n) => n.alanlar.length > 0).map((n) => n.ad + " (" + n.alanlar.join(", ") + ")").join("; ");
+  const metin = "[Premiere paneli] Rengi oluştur. Güç: %" + guc + "."
+    + (istenen.length > 0 ? " İstediğim değerler (aralığın dışına çıkma): " + istenen.join(" | ") + "." : " Değerleri sen seç.")
+    + (not ? " Not: " + not : "")
+    + " Node sırası: " + NODLAR.map((n) => n.ad).join(", ") + ". Premiere'de karşılığı olanlar (alan adları plandaki gibi): " + karsiliklar + ". Karşılığı olmayanları plana koyma, açıklamada öner."
+    + " Planı yanıtının SONUNA ```arac bloğu olarak yaz (Premiere aracı, renk işlemi, aktif sıranın ilk klibi, olc: true); her node ayrı Lumetri katmanı, node adı aynen \"02 DENGE\" gibi."
+    + (guc < 100 ? " Güç %" + guc + ": değerleri tam gücün %" + guc + "'ine ölçekle, planda ölçeklenmiş son değerleri yaz." : "")
+    + " Kısa tut.";
+  if (metin.length > SOHBET_MESAJ_MAX) throw new Error("Not çok uzun; kısalt.");
+  return metin;
+}
+
+async function renkOlustur() {
+  let metin = "";
+  try { metin = renkMesaji(); } catch (e) { yazi("hata", e && e.message ? e.message : String(e)); return; }
+  await sohbetIstegi("mesaj", {metin: metin, plan_iste: true});
+  const notKutu = oge("yaz");
+  if (notKutu) notKutu.value = "";
+  yazi("hata", "");
+  kapat("gonder", true);
+  kapat("rengi-olustur", true);  // Dialab "ekip yazıyor" deyince zaten kapalı kalır; çift gönderme olmasın
+}
+
 // ---- sohbet (0.3.0) ---------------------------------------------------------------------------------------
 
 const SOHBET_ESKI_MS = 20000;
@@ -762,6 +907,7 @@ function sohbetCiz(anlik) {
   const mesgul = anlik.mesgul === true;
   yazi("is-durum", mesgul ? "Ekip yazıyor…" : "");
   kapat("gonder", mesgul);
+  kapat("rengi-olustur", mesgul);
   const b = anlik.bekleyen && typeof anlik.bekleyen === "object" && typeof anlik.bekleyen.id === "string" ? anlik.bekleyen : null;
   if (b) {
     // Yeni plan, ya da istek yazılalı 4 sn geçti ve plan hâlâ bekliyor (Dialab reddetmiş olabilir: nedeni "hata" satırında): yeniden denenebilir.
@@ -826,6 +972,8 @@ function sohbetBagla() {
   };
   tikla("baslat", () => sohbetIstegi("baslat"));
   tikla("gonder", sohbetGonder);
+  tikla("rengi-olustur", renkOlustur);
+  nodCiz();
   tikla("onayla", () => sohbetPlanIstegi("onay"));
   tikla("vazgec", () => sohbetPlanIstegi("iptal"));
   const kutu = oge("yaz");
@@ -840,8 +988,11 @@ function sohbetBagla() {
   }
 }
 
+let SOHBET_TUR = 0;
+
 async function sohbetDongusu() {
   try { await sohbetTazele(); } catch (e) { yazi("sohbet-durum", "Sohbet hatası: " + kisalt(e && e.message ? e.message : e, 200)); }
+  try { if (SOHBET_TUR++ % 4 === 0) await nodYenile(); } catch (e) { /* ✓ işareti yoksa liste yine çalışır */ }
   setTimeout(sohbetDongusu, SOHBET_ARALIK_MS);
 }
 
@@ -876,7 +1027,7 @@ async function basla() {
 
 if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
   // Deneme ortamı (Node): sahte modüllerle çağrılabilir.
-  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
+  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, NODLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
 } else {
   basla();
 }

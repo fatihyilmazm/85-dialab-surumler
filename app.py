@@ -9278,6 +9278,7 @@ def arac_moderator_block() -> str:
     adlar = ", ".join(konular.ARAC_KATALOG[a]["ad"] for a in acik)
     return (
         f"ARAÇ KÖPRÜSÜ AÇIK ({adlar}). Ekip programlara yalnız ```arac planıyla dokunur; planı işin uzmanı yazar, sen yazmazsın. "
+        "Plan isteniyorsa planı yazacak kişiyi KONUŞACAKLAR satırına yaz: yalnız YANIT'ta 'plan yazacak' demek onu konuşturmaz. "
         "Aşağıdaki durum şimdi okundu ve ekibin her çağrısına da girer; 'durum gelmedi' deme, ona göre görev ver.\n\n"
         + "\n\n".join(konular.arac_durum_metni(aid, arac_durum(aid)) for aid in acik) + "\n\n"
     )
@@ -10689,7 +10690,20 @@ def premiere_sohbet_oda_boylari(konu: str) -> dict[str, int]:
     return boylar
 
 
-def premiere_sohbet_mesaj(ham: Any) -> None:
+def premiere_plan_yazari(config: dict[str, Any]) -> str | None:
+    """Panelden plan istenince doğrudan konuşacak üyenin @etiketi (yoksa None).
+
+    Neden: moderatörlü odada moderatör iki kez "planı Resolve ve Kod Mühendisi yazacak" dedi ama onu konuşturmadı; @etiketli mesaj
+    moderatörü atlar ve yalnız o üye konuşur (1 çağrı).
+    """
+    acik = [p["token"] for p in participants(config) if p["acik"]]
+    muhendis = mention_token("Resolve ve Kod Mühendisi")
+    if muhendis in acik:
+        return muhendis
+    return next((t for t in acik if "premiere" in t), None)
+
+
+def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False) -> None:
     hedef = premiere_sohbet_hedef()
     if hedef is None:
         raise ValueError("Önce panelde Başla'ya bas: Color Lab bu projede Premiere'i kullanabilsin.")
@@ -10705,6 +10719,10 @@ def premiere_sohbet_mesaj(ham: Any) -> None:
         config = room_config_for(room)
     except RuntimeError as exc:
         raise ValueError(str(exc)) from None
+    if plan_iste and not MENTION_ANY.search(metin):  # kendi @etiketi varsa ona dokunulmaz
+        yazar = premiere_plan_yazari(config)
+        if yazar:
+            metin = f"@{yazar} {metin}"
     job_id = uuid.uuid4().hex
     with run_state.lock:
         if not run_state.begin(job_id):
@@ -10801,7 +10819,7 @@ def premiere_sohbet_islem(istek: dict[str, Any]) -> None:
         if tur == "baslat":
             premiere_sohbet_baslat()
         elif tur == "mesaj":
-            premiere_sohbet_mesaj(istek.get("metin"))
+            premiere_sohbet_mesaj(istek.get("metin"), istek.get("plan_iste") is True)
         elif tur == "onay":
             premiere_sohbet_onay(istek.get("plan"))
         elif tur == "iptal":
