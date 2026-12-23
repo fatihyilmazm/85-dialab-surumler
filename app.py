@@ -7903,7 +7903,7 @@ def _arac_kimligi(args: list[str]) -> str:
 
 def _arac_ayar(args, kaynak):
     aid = _arac_kimligi(args)
-    field = _secim(args, 1, ("acik", "bu_konu", "klasor"), "Araç ayarı")
+    field = _secim(args, 1, ("acik", "bu_konu", "klasor", "motor"), "Araç ayarı")
     name = konular.ARAC_KATALOG[aid]["ad"]
     if field == "bu_konu":
         on, topic = _acik(args, 2), _projesi(args, kaynak, 3)
@@ -7916,14 +7916,16 @@ def _arac_ayar(args, kaynak):
             atomic_write_json(DATA_DIR / ARAC_DOSYA, {"araclar": tum})
 
         return f"{name} {topic['name']} projesinde: {'açık' if on else 'kapalı'}", False, run
+    if field == "motor" and aid != "premiere":
+        raise ValueError("Color Lab motoru yalnız Premiere aracında olur.")
     if field == "acik":
         value: Any = _acik(args, 2)
     else:
         value = args[2].strip() if len(args) > 2 else ""
         value = "" if konular._ad_anahtar(value) == "bos" else value
         if value:
-            arac_klasor_dogrula(value)
-    shown = value if field == "klasor" else ("açık" if value else "kapalı")
+            premiere_motor_yol_dogrula(value) if field == "motor" else arac_klasor_dogrula(value)
+    shown = value if field in ("klasor", "motor") else ("açık" if value else "kapalı")
     # Aracı açmak ve klasör vermek programa yeni yetki demektir: kullanıcıya sorulur.
     return f"{name} {field}: {shown or '(boş)'}", bool(value), lambda: arac_ayar_yaz({"arac": aid, field: value}) and None
 
@@ -8693,7 +8695,7 @@ _yonet("ogrenilen.kapat", "kart adı", _ogrenilen("kapat", False, "kapatıldı")
 _yonet("ogrenilen.sil", "kart adı", _ogrenilen("sil", True, "silinsin"), risk="o")
 _yonet("resolve.ayar", "acik|bu_konu|zincir|kisiler|serbest|oto, değer, proje(bu_konu)", _resolve_ayar, ayricalik=True)
 _yonet("resolve.oku", "", _resolve_oku)
-_yonet("arac.ayar", "|".join(konular.ARAC_KATALOG) + ", acik|bu_konu|klasor, değer, proje(bu_konu)", _arac_ayar, ayricalik=True)
+_yonet("arac.ayar", "|".join(konular.ARAC_KATALOG) + ", acik|bu_konu|klasor|motor, değer, proje(bu_konu)", _arac_ayar, ayricalik=True)
 _yonet("arac.oku", "|".join(konular.ARAC_KATALOG), _arac_oku)
 _yonet("kopru.klasor", "tam yol | kapat", _kopru_klasor, ayricalik=True)
 _yonet("kopru.bagla", "proje", _kopru_bagla, ayricalik=True)
@@ -10080,6 +10082,9 @@ def arac_ayar() -> dict[str, dict[str, Any]]:
             "konular": [t for t in (a.get("konular") or []) if isinstance(t, str)][:50],
             "klasor": klasor if isinstance(klasor, str) and len(klasor) <= 300 else "",
         }
+        if aid == "premiere":
+            motor = a.get("motor")
+            out[aid]["motor"] = motor if isinstance(motor, str) and len(motor) <= 300 else ""
         if konular.ARAC_KATALOG[aid]["uc"] == "api":
             tavan, ucret = a.get("tavan"), a.get("ucret")
             ok_tavan = isinstance(tavan, int) and not isinstance(tavan, bool) and 0 <= tavan <= ARAC_API_TAVAN_MAX
@@ -10107,6 +10112,43 @@ def arac_klasor_dogrula(value: str) -> str:
     return str(folder)
 
 
+PREMIERE_MOTOR_AD = "premiere_cli.py"
+
+
+def premiere_motor_yol_dogrula(value: str) -> str:
+    """Color Lab motoru: kullanıcının ev klasöründeki, adı tam premiere_cli.py olan sıradan bir dosya (bağ, gizli klasör, sistem klasörü olmaz)."""
+    if len(value) > 300 or any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+        raise ValueError("Motor yolu geçersiz.")
+    yol = Path(value).expanduser()
+    if not yol.is_absolute():
+        raise ValueError(f"Motor yolu tam yol olmalı (…/{PREMIERE_MOTOR_AD}).")
+    yol = Path(os.path.normpath(yol))
+    if yol.name != PREMIERE_MOTOR_AD:
+        raise ValueError(f"Motor dosyasının adı tam {PREMIERE_MOTOR_AD} olmalı.")
+    if (
+        any(part.startswith(".") for part in yol.parts[1:])
+        or any(str(yol).startswith(bad + "/") for bad in KOPRU_YASAK_YOL)
+        or Path.home() not in yol.parents
+    ):
+        raise ValueError("Motor dosyası ev klasörünün içinde, gizli olmayan bir klasörde olmalı.")
+    if yol.is_symlink() or not yol.is_file():
+        raise ValueError("Motor dosyası bulunamadı (bağ olamaz, gerçek dosya olmalı).")
+    if yol.stat().st_size > 2_000_000:
+        raise ValueError("Motor dosyası çok büyük.")
+    return str(yol)
+
+
+def premiere_motor_yolu() -> str:
+    """Ayarlı ve hâlâ geçerli motor dosyası; ayarlı değilse ya da dosya yitmişse boş."""
+    yol = arac_ayar()["premiere"].get("motor") or ""
+    if not yol:
+        return ""
+    try:
+        return premiere_motor_yol_dogrula(yol)
+    except (ValueError, OSError):
+        return ""
+
+
 def arac_ayar_yaz(body: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(body, dict) or body.get("arac") not in konular.ARAC_KATALOG:
         raise ValueError("Bilinmeyen araç.")
@@ -10122,6 +10164,13 @@ def arac_ayar_yaz(body: Any) -> dict[str, dict[str, Any]]:
         if not isinstance(value, str):
             raise ValueError("Klasör yolu yazı olmalı (boşaltmak için boş bırak).")
         a["klasor"] = arac_klasor_dogrula(value.strip()) if value.strip() else ""
+    if "motor" in body:
+        if aid != "premiere":
+            raise ValueError("Color Lab motoru yalnız Premiere aracında olur.")
+        value = body["motor"]
+        if not isinstance(value, str):
+            raise ValueError("Motor yolu yazı olmalı (kapatmak için boş bırak).")
+        a["motor"] = premiere_motor_yol_dogrula(value.strip()) if value.strip() else ""
     if "tavan" in body or "ucret" in body:
         if konular.ARAC_KATALOG[aid]["uc"] != "api":
             raise ValueError("Bu araç ücretli değil; tavan ve ücret ayarı yok.")
@@ -11706,7 +11755,7 @@ PREMIERE_HEMEN_ISTEM = (
 )
 
 
-def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False, hemen: bool = False) -> None:
+def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False, hemen: bool = False, renk: Any = None) -> None:
     hedef = premiere_sohbet_hedef()
     if hedef is None:
         raise ValueError("Önce panelde Başla'ya bas: Color Lab bu projede Premiere'i kullanabilsin.")
@@ -11718,6 +11767,10 @@ def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False, hemen: bool = False
     if not metin:
         raise ValueError("Mesaj boş.")
     room = room_ctx(hedef["konu"], hedef["oda"])
+    motor_istek = premiere_motor_istek(renk) if plan_iste else None
+    if motor_istek is not None and premiere_motor_yolu():  # Color Lab motoru ayarlıysa renk onu üretir; ekip bu yola girmez
+        premiere_motor_baslat(hedef, motor_istek, hemen)
+        return
     try:
         config = room_config_for(room)
     except RuntimeError as exc:
@@ -11735,7 +11788,7 @@ def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False, hemen: bool = False
     mark_activity()
     offsetler = premiere_sohbet_oda_boylari(hedef["konu"])
     with PREMIERE_SOHBET_KILIT:
-        PREMIERE_SOHBET.update(bekleyen=None, mesgul=True, **{"is": None})
+        PREMIERE_SOHBET.update(bekleyen=None, mesgul=True, asama="", **{"is": None})
     threading.Thread(
         target=premiere_sohbet_calistir, args=(job_id, metin, config, room, offsetler, hemen and plan_iste),
         daemon=True, name=f"premiere-sohbet-{job_id[:8]}",
@@ -11801,6 +11854,11 @@ def premiere_sohbet_plan_ara(konu: str, offsetler: dict[str, int]) -> dict[str, 
             PREMIERE_SOHBET["hata"] = hata[:300]
         return None
     oda_id, govde = bulunan
+    return premiere_sohbet_plan_kur(konu, oda_id, govde)
+
+
+def premiere_sohbet_plan_kur(konu: str, oda_id: str, govde: str, onsoz: tuple[str, ...] = ()) -> dict[str, Any] | None:
+    """Plan metnini önizlemeyle doğrular ve onay için saklar (ekip yazdıysa da Color Lab motoru ürettiyse de aynı kapı). Olmazsa nedeni hata satırına yazar."""
     try:
         with odada(room_ctx(konu, oda_id)):
             onizleme = arac_islem({"islem": "onizle", "metin": govde})
@@ -11813,7 +11871,7 @@ def premiere_sohbet_plan_ara(konu: str, offsetler: dict[str, int]) -> dict[str, 
     kimlik = hashlib.sha256(f"{konu}/{oda_id}/{govde}".encode("utf-8")).hexdigest()[:12]
     bekleyen = {
         "id": kimlik, "konu": konu, "oda": oda_id, "metin": govde, "ad": str(onizleme["ad"]),
-        "ozet": [str(s)[:300] for s in onizleme["ozet"]][:30], "zaman": time.time(),
+        "ozet": [str(s)[:300] for s in (*onsoz, *onizleme["ozet"])][:30], "zaman": time.time(),
     }
     with PREMIERE_SOHBET_KILIT:
         PREMIERE_SOHBET["bekleyen"] = bekleyen
@@ -11836,6 +11894,205 @@ def premiere_sohbet_onay(plan_id: Any) -> None:
         PREMIERE_SOHBET["is"] = sonuc.get("is")
 
 
+# ---- Color Lab motoru (0.71.0) ----
+# Kullanıcı 24 Ara'da kartta "Evet, motorun modeliyle" dedi: Premiere'de Rengi oluştur, Mac'teki Color Lab klasöründeki premiere_cli.py'ye gider
+# (Resolve'daki Color Lab'in kendi ölçüm ve karar motoru). Dialab yalnız: oynatma çizgisindeki klibin karesini ölçtürür, motoru kabuksuz çalıştırır,
+# tek JSON'unu doğrular, Lumetri planına çevirir ve ESKİ yoldan (kopya sıra, Hemen uygula sınırı ya da Onayla) uygular. Motorun kendi Claude çağrısı
+# (klip başına en çok 2) görünür: sohbete "Model çağrısı: N" yazılır. Ayarlı değilse ya da panel `renk` yollamazsa eski yol (ekip) çalışır.
+# Dialab ekibinin renk üretimi bu yolda YOK; ek Dialab model çağrısı yok. Motor yolu yalnız kullanıcı kartıyla ayarlanır (arac.ayar premiere motor).
+PREMIERE_MOTOR_SURE = 40.0  # model çağrısız en çok bu kadar sn
+PREMIERE_MOTOR_SURE_MODEL = 170.0  # motorun kendi model çağrısıyla
+PREMIERE_MOTOR_CIKTI_MAX = 65_536
+PREMIERE_MOTOR_KAMERA = re.compile(r"^[0-9A-Za-zÇĞİÖŞÜçğıöşü .()_/\-]{0,40}$")
+
+
+def premiere_motor_sayi(deger: Any) -> bool:
+    return isinstance(deger, (int, float)) and not isinstance(deger, bool) and deger == deger and abs(deger) != float("inf")
+
+
+def premiere_motor_istek(renk: Any) -> dict[str, Any] | None:
+    """Panelin `renk` nesnesi (Kamera, Yoğunluk, işaretli node'lar, elle yazılan değerler, motor modeli, oynatma çizgisi). Nesne yoksa None (eski yol)."""
+    if not isinstance(renk, dict):
+        return None
+    kamera = renk.get("kamera", "")
+    if not isinstance(kamera, str) or not PREMIERE_MOTOR_KAMERA.match(kamera.strip()):
+        raise ValueError("Kamera adı geçersiz (en çok 40 karakter, ` ve satır sonu yok).")
+    yogunluk = renk.get("yogunluk", 100)
+    if isinstance(yogunluk, bool) or not isinstance(yogunluk, int) or not 0 <= yogunluk <= 100:
+        raise ValueError("Yoğunluk 0 ile 100 arasında tam sayı olmalı.")
+    sadece = renk.get("sadece", [])
+    if not isinstance(sadece, list) or len(sadece) > len(konular.PREMIERE_MOTOR_NODLAR) or any(n not in konular.PREMIERE_MOTOR_NODLAR for n in sadece):
+        raise ValueError("İşaretli node'lar geçersiz.")
+    elle_ham = renk.get("elle", {})
+    if not isinstance(elle_ham, dict):
+        raise ValueError("Elle yazılan değerler geçersiz.")
+    elle: dict[str, dict[str, float]] = {}
+    for node, alanlar in elle_ham.items():
+        if node not in konular.PREMIERE_MOTOR_NODLAR or not isinstance(alanlar, dict):
+            raise ValueError("Elle yazılan değerlerde bilinmeyen node var.")
+        temiz: dict[str, float] = {}
+        for alan, deger in alanlar.items():
+            if alan not in konular.PREMIERE_MOTOR_NODLAR[node] or not premiere_motor_sayi(deger):
+                raise ValueError(f"{node} · {alan}: geçerli bir sayı değil.")
+            _, _, alt, ust = konular.ARAC_PREMIERE_RENK[alan]
+            if not alt <= deger <= ust:
+                raise ValueError(f"{node} · {alan}: {alt:g} ile {ust:g} arasında olmalı.")
+            temiz[alan] = deger
+        if temiz:
+            elle[node] = temiz
+    model = renk.get("model", False)
+    if not isinstance(model, bool):
+        raise ValueError("Motor modeli açık ya da kapalı olmalı.")
+    oynatma = renk.get("oynatma")
+    if oynatma is not None and (not premiere_motor_sayi(oynatma) or not 0 <= oynatma <= 1_000_000):
+        raise ValueError("Oynatma çizgisi geçersiz.")
+    return {"kamera": kamera.strip(), "yogunluk": yogunluk, "sadece": list(sadece), "elle": elle, "model": model, "oynatma": oynatma}
+
+
+def premiere_motor_calistir(kare: Path, kamera: str, yogunluk: int, sadece: list[str], model: bool, iptal: threading.Event | None = None) -> dict[str, Any]:
+    """premiere_cli.py'yi kabuksuz çalıştırır (her seçim ayrı argüman), tek JSON okur ve doğrular (ValueError: kısa neden). Süre aşılırsa ya da
+    Durdur'a basılırsa sürecin tüm grubu öldürülür. Ağa, dosyaya ya da modele Dialab dokunmaz: motorun kendi işidir."""
+    yol = premiere_motor_yolu()
+    if not yol:
+        raise ValueError("Color Lab motoru ayarlı değil (ya da dosya yok).")
+    komut = [sys.executable, yol, "--kare", str(kare)]
+    if kamera:
+        komut += ["--kamera", kamera]
+    komut += ["--yogunluk", str(int(yogunluk))]
+    if sadece:
+        komut += ["--sadece", ",".join(n.split(" ", 1)[0] for n in sadece)]
+    if model:
+        komut.append("--model")
+    try:
+        proc = subprocess.Popen(
+            komut, cwd=str(Path(yol).parent), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace", start_new_session=True,
+        )
+    except OSError:
+        raise ValueError("Color Lab motoru başlatılamadı.") from None
+    bitis = time.time() + (PREMIERE_MOTOR_SURE_MODEL if model else PREMIERE_MOTOR_SURE)
+    cikti = ""
+    while True:
+        try:
+            cikti, _ = proc.communicate(timeout=0.4)
+            break
+        except subprocess.TimeoutExpired:
+            neden = ""
+            if iptal is not None and iptal.is_set():
+                neden = "Color Lab motoru durduruldu."
+            elif time.time() > bitis:
+                neden = "Color Lab motoru zamanında yanıt vermedi."
+            if neden:
+                arac_surec_oldur(proc)
+                try:
+                    proc.communicate(timeout=5)
+                except (subprocess.TimeoutExpired, OSError, ValueError):
+                    pass
+                raise ValueError(neden) from None
+    if len(cikti) > PREMIERE_MOTOR_CIKTI_MAX:
+        raise ValueError("Motorun çıktısı çok büyük.")
+    ham: Any = None
+    son_satir = (cikti.strip().splitlines() or [""])[-1]
+    for parca in (cikti.strip(), son_satir):
+        try:
+            ham = json.loads(parca)
+            break
+        except ValueError:
+            continue
+    if proc.returncode != 0:
+        if isinstance(ham, dict) and ham.get("tamam") is False:
+            konular.premiere_motor_dogrula(ham)  # kendi nedenini ValueError olarak verir
+        raise ValueError(f"Color Lab motoru hata verdi (kod {proc.returncode}).")
+    if ham is None:
+        raise ValueError("Motorun yanıtı okunamadı.")
+    return konular.premiere_motor_dogrula(ham)
+
+
+def premiere_motor_asama(metin: str) -> None:
+    with PREMIERE_SOHBET_KILIT:
+        PREMIERE_SOHBET["asama"] = metin
+    run_state.update(phase="running", notice=metin)
+
+
+def premiere_motor_kare(sonuc: dict[str, Any], a: dict[str, Any]) -> Path:
+    """Ölçüm planının yazdığı kare_1.png (yalnız araç klasörünün Dialab_Cikti/premiere_* alt klasöründen, bağ değil, boyut sınırlı)."""
+    ad = Path(str(sonuc.get("cikti") or "")).name
+    if not re.match(r"^premiere_[A-Za-z0-9._-]{1,60}$", ad):
+        raise ValueError("Ölçüm karesi bulunamadı.")
+    yol = Path(a["klasor"]).resolve() / ARAC_CIKTI_KLASOR / ad / "kare_1.png"
+    try:
+        if yol.is_symlink() or not yol.is_file() or yol.stat().st_size > PREMIERE_KARE_MAX:
+            raise ValueError("Ölçüm karesi bulunamadı.")
+    except OSError:
+        raise ValueError("Ölçüm karesi bulunamadı.") from None
+    return yol
+
+
+def premiere_motor_baslat(hedef: dict[str, str], istek: dict[str, Any], hemen: bool) -> None:
+    job_id = uuid.uuid4().hex
+    with run_state.lock:
+        if not run_state.begin(job_id):
+            raise ValueError("Dialab'ta bir iş sürüyor; bitince yaz.")
+    mark_activity()
+    with PREMIERE_SOHBET_KILIT:
+        PREMIERE_SOHBET.update(bekleyen=None, mesgul=True, asama="Color Lab motoru başlıyor…", **{"is": None})
+    threading.Thread(target=premiere_motor_akisi, args=(hedef, istek, hemen), daemon=True, name=f"premiere-motor-{job_id[:8]}").start()
+
+
+def premiere_motor_akisi(hedef: dict[str, str], istek: dict[str, Any], hemen: bool) -> None:
+    """Klibi bul, karesini ölçtür, motoru çalıştır, değerleri plana çevir, planı eskisi gibi onaya (ya da küçükse hemen uygulamaya) götür."""
+    try:
+        premiere_motor_asama("Klip bulunuyor…")
+        klip = konular.premiere_hedef_klip(premiere_durum_oku(), istek["oynatma"])
+        a = arac_ayar()["premiere"]
+        olc_plan = konular.arac_plan_dogrula({"arac": "premiere", "ad": "Color Lab ölçümü", "adimlar": [{"islem": "renk", "sira": "aktif", "iz": klip["iz"], "bas": klip["bas"], "olc": True}]})
+        if not a["acik"]:
+            raise ValueError("Premiere köprüsü kapalı. Panelde Başla'ya bas.")
+        arac_plan_denetle(olc_plan, a)
+        premiere_motor_asama("Kare ölçülüyor…")
+        olcum = arac_premiere_calistir(olc_plan, a, {})  # yalnız ölçer: hiçbir şeyi değiştirmez
+        if not olcum.get("tamam"):
+            raise ValueError(str(olcum.get("hata") or (olcum.get("satirlar") or ["Kare alınamadı."])[0])[:200])
+        kare = premiere_motor_kare(olcum, a)
+        premiere_motor_asama("Color Lab motoru çalışıyor…" + (" (model çağrılı, 1-2 dk sürebilir)" if istek["model"] else ""))
+        motor = premiere_motor_calistir(kare, istek["kamera"], istek["yogunluk"], istek["sadece"], istek["model"], run_state.cancel_event)
+        nodlar = {n: dict(v) for n, v in motor["nodlar"].items()}
+        for node, alanlar in istek["elle"].items():
+            nodlar.setdefault(node, {}).update(alanlar)
+        if istek["sadece"]:
+            nodlar = {n: v for n, v in nodlar.items() if n in istek["sadece"]}
+        if not nodlar:
+            raise ValueError("Motor seçilen node'lar için değer üretmedi.")
+        metin = konular.premiere_motor_plan_metni(klip, nodlar)
+        klip_ad = premiere_temiz(klip.get("ad"), 40)
+        satirlar = [
+            f"Color Lab motoru: puan {motor['puan']}/10. " if motor["puan"] is not None else "Color Lab motoru: ",
+        ]
+        satirlar[0] += motor["yorum"] or "Değerler hazır."
+        satirlar.append(f"Klip: V{klip['iz']} {klip_ad} @{premiere_sn(klip['bas'])} sn. Node'lar: {', '.join(nodlar)}.")
+        satirlar.append(f"Model çağrısı: {motor['model_cagri']} (motorun kendi Claude çağrısı, Dialab ekibi yazmadı).")
+        if istek["elle"]:
+            satirlar.append("Elle yazdığın değerler motorunkilerin yerine geçti.")
+        satirlar.extend(f"Uyarı: {u}" for u in motor["uyarilar"][:3])
+        with odada(room_ctx(hedef["konu"], hedef["oda"])):
+            append_message("fatih", "\n".join(satirlar)[:900], label="Araç sonucu", olay={"tur": "arac"})
+        premiere_motor_asama("Plan hazırlanıyor…")
+        bekleyen = premiere_sohbet_plan_kur(hedef["konu"], hedef["oda"], metin)
+        if hemen and bekleyen is not None:
+            premiere_sohbet_hemen(bekleyen)
+    except ValueError as exc:
+        with PREMIERE_SOHBET_KILIT:
+            PREMIERE_SOHBET["hata"] = str(exc)[:300]
+    except Exception as exc:  # panel akışı hiçbir zaman askıda kalmasın
+        hata_kaydet("premiere motoru", f"Akış: {exc}")
+        with PREMIERE_SOHBET_KILIT:
+            PREMIERE_SOHBET["hata"] = "Color Lab motoru akışı beklenmedik hata verdi."
+    finally:
+        with PREMIERE_SOHBET_KILIT:
+            PREMIERE_SOHBET.update(mesgul=False, asama="")
+        run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+
+
 def premiere_sohbet_islem(istek: dict[str, Any]) -> None:
     tur = istek.get("tur")
     with PREMIERE_SOHBET_KILIT:
@@ -11844,7 +12101,7 @@ def premiere_sohbet_islem(istek: dict[str, Any]) -> None:
         if tur == "baslat":
             premiere_sohbet_baslat()
         elif tur == "mesaj":
-            premiere_sohbet_mesaj(istek.get("metin"), istek.get("plan_iste") is True, istek.get("hemen") is True)
+            premiere_sohbet_mesaj(istek.get("metin"), istek.get("plan_iste") is True, istek.get("hemen") is True, istek.get("renk"))
         elif tur == "onay":
             premiere_sohbet_onay(istek.get("plan"))
         elif tur == "iptal":
@@ -11915,7 +12172,7 @@ def premiere_sohbet_anlik() -> dict[str, Any]:
             PREMIERE_SOHBET["bekleyen"] = bekleyen = None
     anlik: dict[str, Any] = {
         "surum": 1, "zaman": int(time.time() * 1000), "dialab": APP_VERSION, "hazir": hedef is not None,
-        "mesgul": bool(durum["mesgul"]), "hata": str(durum["hata"]), "mesajlar": [],
+        "mesgul": bool(durum["mesgul"]), "asama": str(durum.get("asama") or "")[:80], "hata": str(durum["hata"]), "mesajlar": [],
         "bekleyen": {"id": bekleyen["id"], "ad": bekleyen["ad"], "ozet": bekleyen["ozet"]} if bekleyen else None, "is": None,
     }
     if hedef is not None:

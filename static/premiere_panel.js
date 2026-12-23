@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.5.1";
+const EKLENTI_SURUM = "0.5.2";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -199,6 +199,7 @@ async function durumOku() {
     const bu = {ad: kisalt(s.name, SINIR.metin), aktif: !!(aktif && aktif.guid && s.guid && String(aktif.guid) === String(s.guid))};
     if (kopyaKimlikleri.has(siraAnahtari(s))) bu.kopya = true;
     try { bu.sure = sn(await s.getEndTime()); } catch (e) { bu.sure = null; }
+    if (bu.aktif) { try { bu.oynatma = sn(await s.getPlayerPosition()); } catch (e) { /* oynatma çizgisi okunamadı: durumda yok */ } }
     bu.isaretler = await isaretleriOku(s);
     if (bu.aktif || (bu.kopya && kopyaKlip < 3)) {  // renk kopyalarının klipleri de görünür (en çok üçü)
       if (!bu.aktif) kopyaKlip++;
@@ -756,8 +757,8 @@ async function nodYenile() {
   }
 }
 
-// Yazılan değerlerden ve Güç'ten ekibe giden tek mesaj. Hata varsa Error fırlatır (hiçbir şey gönderilmez).
-function renkMesaji(secim) {
+// Panelde yazılanların doğrulanmış hâli (Güç, Kamera, node alanları). Hata varsa Error fırlatır (hiçbir şey gönderilmez).
+function renkGirdisi() {
   const gucKutu = oge("guc");
   const gucHam = String((gucKutu && gucKutu.value) || "").trim();
   const guc = gucHam === "" ? 100 : (/^\d{1,3}$/.test(gucHam) ? Number(gucHam) : NaN);
@@ -765,6 +766,7 @@ function renkMesaji(secim) {
   const kameraKutu = oge("kamera");
   const kamera = String((kameraKutu && kameraKutu.value) || "").trim();
   if (kamera.length > 40 || /[\u0000-\u001f`]/.test(kamera)) throw new Error("Kamera: en çok 40 karakter, tek satır, ` işareti olmadan.");
+  const elle = {};
   const istenen = [];
   for (const n of NODLAR) {
     const parcalar = [];
@@ -776,9 +778,16 @@ function renkMesaji(secim) {
       if (!Number.isFinite(deger)) throw new Error(n.ad + " · " + ALAN_ETIKET[alan] + ": sayı yaz.");
       if (deger < alt || deger > ust) throw new Error(n.ad + " · " + ALAN_ETIKET[alan] + ": " + alt + " ile " + ust + " arasında olmalı.");
       parcalar.push(alan + "=" + deger);
+      (elle[n.ad] = elle[n.ad] || {})[alan] = deger;
     }
     if (parcalar.length > 0) istenen.push(n.ad + ": " + parcalar.join(", "));
   }
+  return {guc: guc, kamera: kamera, elle: elle, istenen: istenen};
+}
+
+// Yazılan değerlerden ve Güç'ten ekibe giden tek mesaj (Color Lab motoru ayarlı değilse ekip yazar). Hata varsa Error fırlatır.
+function renkMesaji(secim) {
+  const {guc, kamera, istenen} = renkGirdisi();
   const notKutu = oge("yaz");
   const not = String((notKutu && notKutu.value) || "").trim();
   const karsiliklar = NODLAR.filter((n) => n.alanlar.length > 0).map((n) => n.ad + " (" + n.alanlar.join(", ") + ")").join("; ");
@@ -797,6 +806,27 @@ function renkMesaji(secim) {
     + " Kısa tut.";
   if (metin.length > SOHBET_MESAJ_MAX) throw new Error("Not çok uzun; kısalt.");
   return metin;
+}
+
+// Color Lab motoru (0.5.2): aynı istekle yapılandırılmış seçimler de gider (Kamera, Yoğunluk, işaretli node'lar, elle yazılan değerler, motorun modeli,
+// oynatma çizgisinin saniyesi). Dialab motor ayarlıysa rengi motora yaptırır, değilse bu nesneyi yok sayıp metni ekibe verir. Plan metni gitmez.
+async function oynatmaOku() {
+  try {
+    const proje = await ppro.Project.getActiveProject();
+    const sira = proje ? await proje.getActiveSequence() : null;
+    const t = sira ? sn(await sira.getPlayerPosition()) : null;
+    return t !== null && t >= 0 ? t : null;
+  } catch (e) { return null; }
+}
+
+async function renkNesnesi(secim) {
+  const g = renkGirdisi();
+  return {kamera: g.kamera, yogunluk: g.guc, sadece: Array.isArray(secim) ? secim : [], elle: g.elle, model: MOTOR_MODEL, oynatma: await oynatmaOku()};
+}
+
+let MOTOR_MODEL = true;  // motorun kendi Claude çağrısı (klip başına en çok 2); kapalıysa yalnız ölçüm ve kurallar, çağrı yok
+function motorModelYaz() {
+  yazi("motor-model", "Motor modeli: " + (MOTOR_MODEL ? "açık" : "kapalı"));
 }
 
 let HEMEN = true;  // "Hemen uygula" (0.4.9): açılışta açık; Dialab küçük olmayan planı yine Onayla'ya bırakır
@@ -821,8 +851,12 @@ function gucYaz() {
 
 async function renkOlustur(secim) {
   let metin = "";
-  try { metin = renkMesaji(Array.isArray(secim) ? secim : null); } catch (e) { yazi("hata", e && e.message ? e.message : String(e)); return; }
-  await sohbetIstegi("mesaj", {metin: metin, plan_iste: true, hemen: HEMEN});
+  let renk = null;
+  try {
+    metin = renkMesaji(Array.isArray(secim) ? secim : null);
+    renk = await renkNesnesi(secim);
+  } catch (e) { yazi("hata", e && e.message ? e.message : String(e)); return; }
+  await sohbetIstegi("mesaj", {metin: metin, plan_iste: true, hemen: HEMEN, renk: renk});
   const notKutu = oge("yaz");
   if (notKutu) notKutu.value = "";
   yazi("hata", "");
@@ -974,7 +1008,7 @@ function sohbetCiz(anlik) {
     sohbetAltaKaydir();
   }
   const mesgul = anlik.mesgul === true;
-  yazi("is-durum", mesgul ? "Ekip yazıyor…" : "");
+  yazi("is-durum", mesgul ? (typeof anlik.asama === "string" && anlik.asama ? kisalt(anlik.asama, 80) : "Ekip yazıyor…") : "");
   kapat("gonder", mesgul);
   kapat("rengi-olustur", mesgul);
   kapat("secilenleri-ekle", mesgul);
@@ -1053,6 +1087,8 @@ function sohbetBagla() {
   gucYaz();
   tikla("hemen", async () => { HEMEN = !HEMEN; hemenYaz(); });
   hemenYaz();
+  tikla("motor-model", async () => { MOTOR_MODEL = !MOTOR_MODEL; motorModelYaz(); });
+  motorModelYaz();
   tikla("sekme-renk", async () => sekmeSec("renk"));
   tikla("sekme-sohbet", async () => sekmeSec("sohbet"));
   tikla("sekme-gelismis", async () => sekmeSec("gelismis"));
@@ -1111,7 +1147,7 @@ async function basla() {
 
 if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
   // Deneme ortamı (Node): sahte modüllerle çağrılabilir.
-  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, sekmeSec, saatMetni, NODLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
+  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, renkNesnesi, oynatmaOku, sekmeSec, saatMetni, NODLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
 } else {
   basla();
 }

@@ -8140,6 +8140,106 @@ def arac_premiere_hemen_uygun(plan: dict) -> str:
     return ""
 
 
+# Color Lab motoru (0.71.0, kullanıcı 24 Ara'da kartta "Evet, motorun modeliyle" dedi): Premiere'de Rengi oluştur'u Mac'teki Color Lab klasöründeki
+# premiere_cli.py üretir; Dialab yalnız onun JSON'unu doğrular ve Lumetri planına çevirir. Motorun iç kuralları (eşleme, stil, ders) depoya girmez.
+# Node adı -> motorun yazabileceği Lumetri alanları (paneldeki NODLAR ile aynı; 01, 04, 07-11 Lumetri'de karşılıksız).
+PREMIERE_MOTOR_NODLAR = {
+    "02 DENGE": ("pozlama", "sicaklik", "tint"),
+    "03 ELLE": ("soluk",),
+    "05 KONTRAST": ("kontrast", "parlak", "golge", "beyazlar", "siyahlar"),
+    "06 DOYGUNLUK": ("doygunluk", "canlilik"),
+}
+
+
+def _motor_metin(deger: Any, uzunluk: int) -> str:
+    """Motorun yazdığı kısa metin: denetim karakteri, ``` ve satır sonu yok (sohbete ve plan bloğuna girmesin)."""
+    if not isinstance(deger, str):
+        return ""
+    temiz = "".join(" " if (c in "\n\r\t" or unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs")) else c for c in deger).replace("`", "'")
+    return " ".join(temiz.split())[:uzunluk]
+
+
+def premiere_motor_dogrula(ham: Any) -> dict:
+    """Motorun JSON'unu doğrular (ValueError: kısa neden). Yalnız bilinen node ve alanlar, yalnız sayılar kalır; sınır dışı değer sınıra çekilir ve uyarı yazılır."""
+    if not isinstance(ham, dict):
+        raise ValueError("Motorun yanıtı okunamadı.")
+    if ham.get("tamam") is not True:
+        neden = _motor_metin(ham.get("hata"), 200)
+        raise ValueError(neden or "Motor değer üretemedi.")
+    nodlar_ham = ham.get("nodlar")
+    nodlar: dict[str, dict[str, float]] = {}
+    uyarilar: list[str] = []
+    for node, alanlar in (PREMIERE_MOTOR_NODLAR.items() if isinstance(nodlar_ham, dict) else ()):
+        kaynak = nodlar_ham.get(node)
+        if not isinstance(kaynak, dict):
+            continue
+        temiz: dict[str, float] = {}
+        for alan in alanlar:
+            deger = kaynak.get(alan)
+            if isinstance(deger, bool) or not isinstance(deger, (int, float)) or deger != deger or deger in (float("inf"), float("-inf")):
+                continue
+            _, _, alt, ust = ARAC_PREMIERE_RENK[alan]
+            if not alt <= deger <= ust:
+                uyarilar.append(f"{alan} sınıra çekildi ({deger:g})")
+                deger = min(max(deger, alt), ust)
+            temiz[alan] = round(float(deger), 2) if alan == "pozlama" else int(round(deger))
+        if temiz:
+            nodlar[node] = temiz
+    if not nodlar:
+        raise ValueError("Motor kullanılabilir değer üretmedi.")
+    puan = ham.get("puan")
+    puan = int(round(puan)) if isinstance(puan, (int, float)) and not isinstance(puan, bool) and 0 <= puan <= 10 else None
+    cagri = ham.get("model_cagri")
+    cagri = cagri if isinstance(cagri, int) and not isinstance(cagri, bool) and 0 <= cagri <= 2 else 0
+    for u in (ham.get("uyarilar") if isinstance(ham.get("uyarilar"), list) else [])[:5]:
+        temiz_u = _motor_metin(u, 120)
+        if temiz_u:
+            uyarilar.append(temiz_u)
+    return {"nodlar": nodlar, "puan": puan, "yorum": _motor_metin(ham.get("yorum"), 300), "model_cagri": cagri, "uyarilar": uyarilar[:5]}
+
+
+def premiere_hedef_klip(durum: Any, oynatma: Any) -> dict:
+    """Color Lab'in rengi vereceği klip: aktif sırada oynatma çizgisinin altındaki video klibi (üst iz kazanır); ValueError: nedeni.
+    `sira`: aktif sıranın kendisi renk kopyasıysa ya da onun kopyası yoksa "aktif" (plan kopya yapar), kopyası varsa onun adı (yeni kopya açılmaz)."""
+    if not isinstance(durum, dict) or not durum.get("proje"):
+        raise ValueError("Premiere'de açık proje yok.")
+    siralar = [s for s in (durum.get("siralar") or []) if isinstance(s, dict)]
+    aktif = next((s for s in siralar if s.get("aktif")), None)
+    if aktif is None:
+        raise ValueError("Premiere'de aktif sıra yok; bir sıra aç.")
+    zaman = oynatma if isinstance(oynatma, (int, float)) and not isinstance(oynatma, bool) else aktif.get("oynatma")
+    if not isinstance(zaman, (int, float)) or isinstance(zaman, bool) or zaman != zaman or zaman < 0:
+        raise ValueError("Oynatma çizgisi okunamadı. Çizgiyi bir klibin üstüne koy, paneli birkaç saniye sonra yine dene.")
+    adaylar = []
+    for k in aktif.get("klipler") or []:
+        if not isinstance(k, dict):
+            continue
+        iz, bas, son = k.get("iz"), k.get("bas"), k.get("son")
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (iz, bas, son)):
+            continue
+        if bas - 0.001 <= zaman < son:
+            adaylar.append({"iz": int(iz), "bas": bas, "son": son, "ad": k.get("ad") if isinstance(k.get("ad"), str) else ""})
+    if not adaylar:
+        raise ValueError("Oynatma çizgisinin altında klip yok. Çizgiyi rengi verilecek klibin üstüne koy.")
+    hedef = max(adaylar, key=lambda k: k["iz"])
+    sira = "aktif"
+    ad = aktif.get("ad") if isinstance(aktif.get("ad"), str) else ""
+    if not aktif.get("kopya") and ad:
+        kopyalar = [s for s in siralar if s.get("kopya") and not s.get("aktif") and isinstance(s.get("ad"), str) and s["ad"].startswith(ad)]
+        if kopyalar:
+            sira = kopyalar[-1]["ad"]
+    return {**hedef, "sira": sira}
+
+
+def premiere_motor_plan_metni(klip: dict, nodlar: dict, ad: str = "Color Lab motoru") -> str:
+    """Doğrulanmış motor değerlerinden ```arac planı metni: her node ayrı renk adımı (ayrı Lumetri katmanı), hepsi aynı klipte."""
+    adimlar = [
+        {"islem": "renk", "sira": klip["sira"], "iz": klip["iz"], "bas": klip["bas"], "node": node, **nodlar[node]}
+        for node in PREMIERE_MOTOR_NODLAR if node in nodlar
+    ]
+    return "Color Lab motorunun planı.\n```arac\n" + json.dumps({"arac": "premiere", "ad": ad, "adimlar": adimlar}, ensure_ascii=False) + "\n```\n"
+
+
 ARAC_PREMIERE_DIL = """ARAÇ: premiere (şu an AÇIK olan Premiere Pro projesine canlı bağlantı; Dialab eklentisi Premiere'in içinde çalışır). Premiere'i sen açmazsın: DURUM'da projeyi, sıraları, aktif sıranın kliplerini ve işaretleri görürsün. Kullanıcı planı onaylarsa uygulama eklentiye bırakır, eklenti Premiere'de uygular. Var olan sıraya, klibe ya da dosyaya dokunmaz: işaret ekler, dosya içe aktarır ve renk verir; renk HER ZAMAN sıranın KOPYASINDA yapılır, asıl sıra değişmez; hiçbir şey silinmez ya da kaydedilmez (kullanıcı Cmd+Z ile geri alır).
 {"islem":"isaret","sira":"aktif","zaman":12.5,"ad":"kesim","sure":0,"renk":2,"not":"Burada kes"} (zaman saniye; sira "aktif" ya da DURUM'daki bir sıra adı; sure, renk 0-7 ve not isteğe bağlı)
 {"islem":"ice_aktar","dosya":"cekim/a.mp4"} (klasöre göre göreli yol; .mp4 .mov .m4v .mp3 .wav .aif .aiff .m4a .png .jpg .jpeg; Project panelinde "Dialab" klasörüne gelir)
@@ -8805,7 +8905,7 @@ def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
 # Eklenti dosyaları static/ altında düz durur (güncelleyici yalnız orayı bilir); .ccx paketi çalışma anında kurulur.
 
 PREMIERE_EKLENTI_ID = "com.dialab.premiere"
-PREMIERE_EKLENTI_SURUM = "0.5.1"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
+PREMIERE_EKLENTI_SURUM = "0.5.2"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
 PREMIERE_EKLENTI_DOSYALAR = {"index.html": "premiere_panel.html", "index.js": "premiere_panel.js"}
 
 

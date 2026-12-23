@@ -36,7 +36,7 @@
   select { width: 100%; box-sizing: border-box; }
   input[type="range"] { width: 100%; box-sizing: border-box; }
   #rengi-olustur { width: 100%; box-sizing: border-box; margin: 8px 0 4px 0; padding: 8px 0; font-size: 14px; font-weight: bold; background-color: #e0a04a; color: #1b1b1b; }
-  #hemen { width: 100%; box-sizing: border-box; margin: 2px 0; }
+  #hemen, #motor-model { width: 100%; box-sizing: border-box; margin: 2px 0; }
   .secenekler label { margin-right: 10px; }
   #secilenleri-ekle { width: 100%; box-sizing: border-box; margin: 4px 0; }
   #mesajlar { max-height: 200px; }
@@ -66,7 +66,7 @@
   <div id="sayfa-renk">
     <div class="baslik">1 · KAMERA</div>
     <select id="kamera">
-      <option value="">Belirsiz (ekip ölçer)</option>
+      <option value="">Belirsiz</option>
       <option value="Sony S-Log3 SGamut3Cine">Sony S-Log3 SGamut3Cine</option>
       <option value="Sony S-Log3 S-Gamut3">Sony S-Log3 S-Gamut3</option>
       <option value="Sony S-Log2">Sony S-Log2</option>
@@ -86,6 +86,7 @@
     <input id="guc" type="range" min="0" max="100" value="100">
     <button id="rengi-olustur">Rengi oluştur</button>
     <button id="hemen">Hemen uygula: açık</button>
+    <button id="motor-model">Motor modeli: açık</button>
     <div class="baslik">YA DA SADECE İSTEDİĞİNİ EKLE</div>
     <div class="secenekler"><label><input id="sec-denge" type="checkbox"> Beyaz ayarı</label><label><input id="sec-isik" type="checkbox"> Işık</label><label><input id="sec-doygunluk" type="checkbox"> Doygunluk</label></div>
     <button id="secilenleri-ekle">Seçilenleri ekle</button>
@@ -101,7 +102,7 @@
     </div>
   </div>
   <div id="sayfa-sohbet" style="display:none">
-    <p class="soluk">Renk sekmesindeki değerler ve buradaki not ekibe gider; Hemen uygula kapalıysa ya da plan büyükse plan yine senin onayını bekler. Renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez; bu paneli açık bırak.</p>
+    <p class="soluk">Rengi Color Lab motoru yapar (Dialab'ta ayarlıysa), buradaki not ona gitmez; değilse değerler ve not ekibe gider. Hemen uygula kapalıysa ya da plan büyükse plan yine senin onayını bekler. Renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez; bu paneli açık bırak.</p>
     <div id="mesajlar"></div>
     <textarea id="yaz" rows="3" maxlength="4000" placeholder="Color Lab ekibine yaz (Cmd+Enter gönderir)"></textarea>
     <button id="gonder">Gönder</button>
