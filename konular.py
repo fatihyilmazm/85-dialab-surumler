@@ -2657,6 +2657,47 @@ def _ad_anahtar(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", bilgi_fold(name))
 
 
+# Sesli toplantı (0.29.1): kullanıcı sesle konuşur, ekip telefonda konuşur gibi kısa yanıt verir. "Söz düzeni"
+# Moderatör'ün kimi konuşturacağını seçer; kural yalnız istemlere eklenir, çağrı sayısını artırmaz.
+SESLI_DUZEN_VARSAYILAN = "soz"
+SESLI_DUZEN = {
+    "moderator": {
+        "ad": "Yalnız Moderatör",
+        "not": "Moderatör konuşur; ekip yalnız adı geçince. 1 çağrı.",
+        "kural": (
+            "- SESLİ TOPLANTI (yalnız Moderatör): kullanıcı seninle sesle konuşuyor. Sen yanıtla: KONUŞACAKLAR: yok "
+            "yaz (kullanıcı birinin adını söylediyse zaten yalnız o konuşur). Yanıtın en çok 2 kısa cümle, "
+            "telefonda konuşur gibi olsun.\n"
+        ),
+    },
+    "soz": {
+        "ad": "Moderatör söz verir",
+        "not": "Moderatör yanıtlar, gerekirse en çok 2 kişiye söz verir. 1-3 çağrı.",
+        "kural": (
+            "- SESLİ TOPLANTI (söz düzeni): kullanıcı seninle sesle konuşuyor, herkes konuşmak zorunda değil. Çoğu "
+            "zaman sen yanıtla ve KONUŞACAKLAR: yok yaz. Birinin uzmanlığı gerçekten gerekirse en çok 2 kişiye söz "
+            "ver ve söz verdiğini yanıtında doğal söyle (\"Resolve, bunda sen ne dersin?\"). Birinin katkısı olabilir "
+            "ama şart değilse söz verme: yanıtının sonunda tek cümleyle sor (\"Resolve de eklemek ister mi?\"); "
+            "kullanıcı evet derse sonraki mesajda söz ver. Yanıtın en çok 2 kısa cümle olsun.\n"
+        ),
+    },
+    "herkes": {
+        "ad": "Herkes kısa",
+        "not": "Odadaki herkes sırayla kısa konuşur. Çağrı: kişi sayısı + 1.",
+        "kural": (
+            "- SESLİ TOPLANTI (herkes kısa): kullanıcı seninle sesle konuşuyor. KONUŞACAKLAR satırına odadaki "
+            "herkesi yaz; her biri en çok 2 kısa cümleyle, sohbet eder gibi konuşur. Yanıtın en çok 1-2 kısa cümle olsun.\n"
+        ),
+    },
+}
+
+
+def sesli_toplanti_kurali(duzen: str) -> str:
+    """Moderatör istemine eklenen sesli toplantı kuralı; bilinmeyen ya da boş düzende hiçbir şey eklenmez."""
+    item = SESLI_DUZEN.get(duzen) if isinstance(duzen, str) else None
+    return item["kural"] if item else ""
+
+
 def yonetici_istemi(
     kisiler: list[dict],
     mesaj: str,
@@ -2667,13 +2708,16 @@ def yonetici_istemi(
     kullanici: str = "Kullanıcı",
     calisma_sor: bool = False,
     ek: tuple[str, str] | None = None,
+    sesli: str = "",
 ) -> str:
     """Yöneticiye giden istem. kisiler: {ad, motor, rol, son, gerekince, sabit(seviye adı ya da '')}.
 
     calisma_sor: odanın çalışma şekli "otomatik"se yönetici onu da seçer (altıncı satır).
     ek: moderatörlü projede (açıklama, biçim satırları): moderator_ek_istemi(); yönetici o zaman
     kullanıcıya yanıt da yazar ve alt odalara görev verir.
+    sesli: sesli toplantı söz düzeni ("moderator", "soz", "herkes"); boşsa istem eskisi gibidir.
     """
+    sesli_rule = sesli_toplanti_kurali(sesli)
     rows = []
     for index, person in enumerate(kisiler, 1):
         notes = []
@@ -2737,7 +2781,7 @@ NASIL KARAR VERİRSİN
 - Seviye: karar, son metin ve zor yapı işi "güçlü"; olağan katkı "dengeli"; kısa kontrol "hızlı". Seviyesini kullanıcının seçtiği kişiye seviye yazma.
 - Kullanıcıdan bir bilgi ya da karar gerekiyorsa SORU satırına yaz. Kullanıcının kendi yapması gereken bir iş varsa (dosya vermek, bir aracı çalıştırmak, seçim yapmak) GÖREV satırına yaz.
 - Kullanıcı yanıt vermeden ilerlemek boşa çağrı olacaksa KONUŞACAKLAR satırına yok yaz ve SORU satırını doldur.
-{mode_rule}{guide}
+{mode_rule}{guide}{sesli_rule}
 {format_head}
 {extra_lines.splitlines()[0] + chr(10) if extra_lines else ""}KONUŞACAKLAR: listedeki adlar, aynen, virgülle (ya da yok)
 SEVİYE: ad=güçlü, ad=dengeli, ad=hızlı

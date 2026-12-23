@@ -825,6 +825,25 @@ SESLI_KURAL = (
 )
 
 
+# Sesli toplantı: kullanıcı odaya sesle konuşur, konuşan herkes telefonda konuşur gibi kısa yanıt verir.
+SESLI_TOPLANTI_KURAL = (
+    "SESLİ TOPLANTI: Bu bir sesli toplantı; yanıtın yüksek sesle okunacak. Telefonda bir arkadaşınla konuşur "
+    "gibi kısa konuş: en çok 2 cümle. Selam verme, soruyu tekrarlama, öbürlerinin dediğini yineleme. Başlık, "
+    "madde işareti, tablo, kod, emoji ve bağlantı kullanma. Uzun bir şey gerekiyorsa yalnız ana noktayı söyle; "
+    "kullanıcı isterse açarsın."
+)
+
+
+def voice_room_request(config: dict[str, Any], duzen: Any) -> dict[str, Any]:
+    """Sesli toplantıda odaya konuşma: yalnız bu mesaj için ayar kopyası (söz düzeni + kısa yanıt kuralı)."""
+    if not isinstance(duzen, str) or duzen not in konular.SESLI_DUZEN:
+        raise ValueError("Söz düzeni Yalnız Moderatör, Moderatör söz verir ya da Herkes kısa olmalı.")
+    voice_config = json.loads(json.dumps(config))
+    voice_config["sesli"] = True
+    voice_config["sesli_duzen"] = duzen
+    return voice_config
+
+
 def voice_request(message: str, config: dict[str, Any], kime: Any) -> tuple[str, dict[str, Any]]:
     """Sesli konuşmada seçilen yapay zekâya giden mesaj ve yalnız bu iş için ayar."""
     if kime not in MODEL_ORDER:
@@ -3539,6 +3558,7 @@ def ask_moderator(
         config.get("sinir", 0),
         USER_NAME,
         calisma_sor=config.get("calisma") == "otomatik",
+        sesli=config.get("sesli_duzen", ""),
     )
     prompt = profile_block(moderator=True) + prompt
     with CALL_LOCK:
@@ -3845,7 +3865,8 @@ def run_speakers(
         document = konular.onceki_belge_duzelt(document)
         bring_rule = konular.ONCEKI_KURAL
     if config.get("sesli"):
-        bring_rule = "\n".join(rule for rule in (bring_rule, SESLI_KURAL) if rule)
+        spoken_rule = SESLI_TOPLANTI_KURAL if config.get("sesli_duzen") else SESLI_KURAL
+        bring_rule = "\n".join(rule for rule in (bring_rule, spoken_rule) if rule)
     mode = resolve_mode(config, user_message, info, chosen_mode)
     graph = None if info["directed"] else room_graph(config)
     graph_plan = None
@@ -4217,6 +4238,7 @@ def ask_room_moderator(
         ek=konular.moderator_ek_istemi(
             children, budget, parent, konular.toplanti_bilgi(KONULAR_DIR, ctx().konu, ctx().oda) if ctx().konu else None
         ),
+        sesli=config.get("sesli_duzen", ""),
     )
     prompt = profile_block(moderator=True) + yol_room_block() + resolve_moderator_block() + arac_moderator_block() + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
     with CALL_LOCK:
@@ -13733,6 +13755,13 @@ class AppHandler(BaseHTTPRequestHandler):
             if kime is not None:
                 try:
                     message, config = voice_request(message, config, kime)
+                except ValueError as exc:
+                    self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+            duzen = body.get("sesli_duzen")
+            if duzen is not None and kime is None:
+                try:
+                    config = voice_room_request(config, duzen)
                 except ValueError as exc:
                     self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                     return

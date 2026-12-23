@@ -1,23 +1,23 @@
 {
-  "surum": "0.65.3",
-  "notlar": "Premiere panelinde node listesi artık Gelişmiş sekmesinde; ana ekranda yalnız Kamera, Güç ve Rengi oluştur kalıyor.",
+  "surum": "0.66.0",
+  "notlar": "Toplantı ekranına 🎧 Sesli toplantı eklendi: mikrofonla konuşursun, Moderatör söz verir, ekip yalnız gerekince kısa ve kendi sesiyle yanıtlar; söz düzenini (yalnız Moderatör, söz verir, herkes kısa) kendin seçersin ve çağrı sayısı artmaz.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "ebc40353e00fce1e7bec3a7ad85db2585b9f83d55575c4cf30401ce117bccd67",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "8af4323ccda3b4783d8916854d5ebfbaff87259ad85b8d784d0af0aa51daf967",
-    "app.py": "ea89894e172a2ba88963b2563614a94e4108275cbda62ae19819e27f5725fbdf",
+    "VERSION": "26cab1c740ba1a059762639ed3ccf7c3ee447b60f0806d5e6d683bfc22191f5d",
+    "app.py": "5bd0cafe946eda5d93fa97093006a04fa8ede94f51bc3f277d126631fddedbe9",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
-    "konular.py": "3ff80eea974b29224943b89c718c1d90e9198c397758cca74672c46a808bb458",
-    "static/app.js": "9281055ca2de113e070e372bdc0b39f4e593b6eb281ad55d92ca37bbc9c84736",
+    "konular.py": "fe72795069388d4b3a35b1c313d84d0b7695a383b6f22252e757498cd3538c9f",
+    "static/app.js": "aee4abb78ecc5824494550ee252f81b3ab72623f40459968ad450b845ed8dc5c",
     "static/arac.js": "0b17b0a307be40c66a7620d116ae9b03e964c95dd51ab2ca628b7edb4a7c78a7",
-    "static/degisiklikler.js": "5a6a228052c68ba7c1691ccde468dd2e76d6dbfc2ccdaaa55556a379c80dd8fe",
+    "static/degisiklikler.js": "174d6f07099a60317fcd69c9f82f0cbe37b7a21f1ad0d5a57cc6a36a501b7002",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "d6aa03e9bfae9856fb830f847f711465d1c87c47be7a688c6169eeaecd6be0f0",
+    "static/dil_en.js": "78f20f18fed8e794ce3553519e32fc28fb7e1a451c48c2f6d5cd39e3c34211a7",
     "static/gorev.js": "0655081dcdca51e5577e5d599be682b3975c6f08a9dca358ae0bd33898397ea0",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
-    "static/index.html": "01f5a6eeab158e9769197f01767545b9ec58c174a4f11dd2664c02d7f7ff8984",
+    "static/index.html": "95c6508b82644d5b58b04c4766f1b1026e88e8346889987f71a9ff7684c974b8",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "a03326d0359b7c4cc0a23256503fce5a58a6b6923ae792e6fdad18ae4d98529e",
     "static/premiere_panel.js": "58b4eaf8776b8244c784a15904b541ad78d3864787de19d282601587cd900f6b",
@@ -25,6 +25,6 @@
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "cfe49d464871b667458c9a7fd9c85089c3151e70da253993c4bcf4c918c76a44",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "6f85d6134afa1662ac116340aa866096082f17ff773c9cffc486880b7785b120"
+    "static/styles.css": "718daf33ea24f0eb0f2a7fc40cce6fd240057367c1e458bf267600be76008b7b"
   }
 }

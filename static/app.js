@@ -651,14 +651,24 @@ const VOICE_PAUSE_MS = 1800;
 const VOICE_PAUSE_MAC_MS = 2400;
 const VOICE_KEY = "sesliKim";
 const VOICE_MODELS = ["claude", "gpt", "gemini"];
+// Sesli toplantıda söz düzeni (kimler konuşur). Kimlikler sunucudaki konular.SESLI_DUZEN ile aynıdır.
+const VOICE_DUZEN_KEY = "sesliDuzen";
+const VOICE_DUZENLER = [
+  { id: "moderator", label: "Yalnız Moderatör", note: "Moderatör konuşur; ekip yalnız adı geçince. 1 çağrı." },
+  { id: "soz", label: "Moderatör söz verir", note: "Moderatör yanıtlar, gerekirse en çok 2 kişiye söz verir. 1-3 çağrı." },
+  { id: "herkes", label: "Herkes kısa", note: "Odadaki herkes sırayla kısa konuşur. Çağrı: kişi sayısı + 1." },
+];
 const MAC_DICTATION = "🌐 (Fn) tuşuna iki kez bas";
 const voice = {
   on: false, state: "kapali", engine: SpeechRec ? "tarayici" : "mac", kim: "claude",
   rec: null, timer: null, sentAt: 0, sentCount: 0, spoken: new Set(), queue: 0,
   utterances: [], watchdog: null, idle: 0, quickEnds: 0, note: "", localFails: 0,
+  duzen: "soz", sendDuzen: null, heard: false,
 };
 try {
   voice.kim = window.localStorage.getItem(VOICE_KEY) || "claude";
+  const savedOrder = window.localStorage.getItem(VOICE_DUZEN_KEY);
+  if (VOICE_DUZENLER.some((d) => d.id === savedOrder)) voice.duzen = savedOrder;
 } catch {
   /* tarayıcı saklamaya izin vermiyor */
 }
@@ -666,6 +676,7 @@ const voiceButton = document.querySelector("#voiceButton");
 const vp = {
   panel: document.querySelector("#voicePanel"),
   who: document.querySelector("#voiceWho"),
+  duzen: document.querySelector("#voiceDuzen"),
   orb: document.querySelector("#voiceOrb"),
   state: document.querySelector("#voiceState"),
   live: document.querySelector("#voiceLive"),
@@ -722,6 +733,38 @@ function renderVoiceWho() {
     button.append(name, note);
     button.addEventListener("click", () => voicePick(option.id));
     vp.who.append(button);
+  }
+  renderVoiceDuzen();
+}
+
+// Söz düzeni yalnız Moderatörlü projede, "Moderatör" ile konuşurken görünür.
+function renderVoiceDuzen() {
+  const show = voice.kim === "oda" && Boolean(projectState);
+  vp.duzen.hidden = !show;
+  vp.duzen.replaceChildren();
+  if (!show) return;
+  for (const option of VOICE_DUZENLER) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "vp-person";
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-checked", String(option.id === voice.duzen));
+    button.classList.toggle("active", option.id === voice.duzen);
+    const name = document.createElement("b");
+    name.textContent = option.label;
+    const note = document.createElement("small");
+    note.textContent = option.note;
+    button.append(name, note);
+    button.addEventListener("click", () => {
+      voice.duzen = option.id;
+      try {
+        window.localStorage.setItem(VOICE_DUZEN_KEY, option.id);
+      } catch {
+        /* saklanamadı: bu açılışta geçerli */
+      }
+      renderVoiceDuzen();
+    });
+    vp.duzen.append(button);
   }
 }
 
@@ -1275,7 +1318,10 @@ function voiceSend() {
 
 // Gönderme işleyicisinden: dinleme durur, yanıt beklenir. Dönen: istekte "kime" (yapay zekâ seçildiyse).
 function voiceOnSubmit() {
+  voice.sendDuzen = null;
   if (!voice.on || voice.state !== "dinle") return null;
+  voice.sendDuzen = voice.kim === "oda" ? voice.duzen : null; // odaya sesle konuşuldu: yanıtlar kısa olsun
+  voice.heard = false;
   voiceStopListening();
   if (voice.engine === "mac") ui.input.blur(); // Mac diktesi kapanır; okunan yanıtı yazmasın
   voice.sentAt = Date.now();
@@ -1323,8 +1369,9 @@ function voiceSpeakDone() {
   if (voice.on && voice.state === "oku") voiceResume();
 }
 
-function voiceSpeak(text) {
+function voiceSpeak(text, who = "") {
   const clean = speechText(text);
+  const persona = who ? personVoice(who) : null; // Moderatör asıl sesle, ekip üyeleri kendi sesiyle konuşur
   if (!window.speechSynthesis || !clean) return;
   const sentences = clean.match(/[^.!?…]+[.!?…]*\s*/g) || [clean];
   const chunks = [];
@@ -1336,8 +1383,10 @@ function voiceSpeak(text) {
   for (const chunk of chunks) {
     const utterance = new SpeechSynthesisUtterance(chunk);
     utterance.lang = DIL.tag();
-    utterance.rate = voicePrefs().hiz || 1;
-    if (turkishVoice) utterance.voice = turkishVoice;
+    utterance.rate = persona ? persona.rate * (voicePrefs().hiz || 1) : voicePrefs().hiz || 1;
+    if (persona) utterance.pitch = persona.pitch;
+    if (persona && persona.voice) utterance.voice = persona.voice;
+    else if (turkishVoice) utterance.voice = turkishVoice;
     voice.queue += 1;
     voice.utterances.push(utterance); // Chrome, tutulmayan okumanın bitişini bildirmeyebiliyor
     const done = () => {
@@ -1358,30 +1407,51 @@ function voiceSpeak(text) {
   }, 700);
 }
 
-function voiceRead(message) {
+function voiceRead(message, who = "") {
   voiceCaption(speechText(message.text).slice(0, 300), "", `${message.label || actorNames[message.actor] || voiceName()} diyor`);
-  voiceSpeak(message.text);
+  voiceSpeak(message.text, who);
 }
 
-function isSummaryMessage(message) {
-  const label = message.label || "";
-  return label === MODERATOR_NAME || label === "Moderatör" || label === "Şef" || label.endsWith(" raporu");
+// Toplantı sesi ("Moderatör" / "Odadaki ekip"): her yanıt geldikçe, söyleyenin kendi sesiyle sırayla okunur;
+// bütün yanıtlar okunup toplantı bitince söz sana geçer. Moderatör asıl sesle, ekip üyeleri kendi sesiyle konuşur.
+function voiceRoomMessages(fresh) {
+  let started = false;
+  for (const x of fresh) {
+    if (voice.spoken.has(x.index)) continue;
+    voice.spoken.add(x.index);
+    voice.heard = true;
+    started = true;
+    const label = x.message.label || "";
+    const chair = label === MODERATOR_NAME || label === "Moderatör" || label === "Şef";
+    const report = label.endsWith(" raporu");
+    const firstTwo = (text) => (speechText(text).match(/[^.!?…]+[.!?…]*\s*/g) || [speechText(text)]).slice(0, 2).join("");
+    const clipped = report ? { ...x.message, text: firstTwo(x.message.text) } : x.message; // uzun rapor: ilk iki cümle
+    voiceRead(clipped, chair ? "" : label || actorNames[x.message.actor] || "");
+  }
+  if (started) voiceSetState("oku", "Toplantı konuşuyor…", "Sözünü kesmek için daireye bas.");
+  if (running || Date.now() - voice.sentAt < 1200) return;
+  if (!voice.heard) {
+    voice.note = `Yanıt gelmedi. ${ui.statusText.textContent || ""}`.trim();
+    voiceResume();
+    return;
+  }
+  if (voice.queue === 0) {
+    if (voice.state === "oku") voiceSpeakDone();
+    else voiceResume();
+  }
 }
 
-// Moderatör ya da Şef ile konuşurken onun yanıtı ve raporlar geldikçe okunur; yapay zekâyla konuşurken onun yanıtı.
+// Bir yapay zekâyla konuşurken (Claude, ChatGPT, Gemini) onun yanıtı okunur; odayla konuşurken yukarıdaki toplantı sesi çalışır.
 function voiceOnMessages() {
-  if (!voice.on || voice.state !== "bekle") return;
+  if (!voice.on) return;
+  if (voice.state !== "bekle" && !(voice.kim === "oda" && voice.state === "oku")) return; // toplantıda okurken de yeni yanıt gelir
   const fresh = lastMessages
     .map((message, index) => ({ message, index }))
     .slice(voice.sentCount)
     .filter((x) => x.message.actor !== "fatih");
-  if (projectState && voice.kim === "oda") {
-    for (const x of fresh) {
-      if (!voice.spoken.has(x.index) && isSummaryMessage(x.message)) {
-        voice.spoken.add(x.index);
-        voiceRead(x.message);
-      }
-    }
+  if (voice.kim === "oda") {
+    voiceRoomMessages(fresh);
+    return;
   }
   if (running || Date.now() - voice.sentAt < 1200) return;
   if (!voice.spoken.size && fresh.length) {
@@ -3325,7 +3395,8 @@ ui.composer.addEventListener("submit", async (event) => {
   const kime = voiceOnSubmit(); // sesli konuşmada seçilen yapay zekâ (yoksa null)
   ui.send.disabled = true;
   try {
-    const answer = await api("/api/send", { method: "POST", body: JSON.stringify(kime ? { message, kime } : { message }) });
+    const body = kime ? { message, kime } : voice.sendDuzen ? { message, sesli_duzen: voice.sendDuzen } : { message };
+    const answer = await api("/api/send", { method: "POST", body: JSON.stringify(body) });
     ui.input.value = "";
     resizeInput();
     refreshCost();
@@ -6799,6 +6870,7 @@ const meet = {
   start: document.querySelector("#meetStart"),
   talk: document.querySelector("#meetTalk"),
   dict: document.querySelector("#meetDict"),
+  voice: document.querySelector("#meetVoice"),
   add: document.querySelector("#meetAdd"),
   share: document.querySelector("#meetShare"),
   cam: document.querySelector("#meetCam"),
@@ -6956,8 +7028,12 @@ window.setInterval(tickMeetClock, 1000);
 function personVoice(name) {
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  const voices = (window.speechSynthesis.getVoices() || []).filter((v) => v.lang && v.lang.toLowerCase().startsWith(DIL.kisa()));
-  return { voice: voices.length ? voices[hash % voices.length] : null, pitch: 0.75 + (hash % 9) * 0.08, rate: 0.95 + ((hash >> 3) % 4) * 0.05 };
+  const all = (window.speechSynthesis.getVoices() || []).filter((v) => v.lang && v.lang.toLowerCase().startsWith(DIL.kisa()));
+  // Önce kurulu Gelişmiş/Premium yerel sesler, yoksa yerel sesler; internet sesleri yerel varken seçilmez.
+  const local = all.filter((v) => v.localService);
+  const good = local.filter((v) => SesSec.puan(v) > 0);
+  const voices = good.length ? good : local.length ? local : all;
+  return { voice: voices.length ? voices[hash % voices.length] : null, pitch: 0.88 + (hash % 7) * 0.06, rate: 0.95 + ((hash >> 3) % 4) * 0.05 };
 }
 
 function meetSpeak(name, text, queue = false) {
@@ -7053,6 +7129,11 @@ function renderMeet() {
   meet.talk.hidden = ended;
   meet.dict.hidden = ended;
   meet.dict.disabled = !SpeechRec;
+  meet.voice.hidden = ended;
+  const voiceMeeting = voice.on && voice.kim === "oda";
+  meet.voice.textContent = voiceMeeting ? "🎧 Sesli toplantı açık" : "🎧 Sesli toplantı";
+  meet.voice.classList.toggle("on", voiceMeeting);
+  meet.voice.setAttribute("aria-pressed", voiceMeeting ? "true" : "false");
   meet.stop.hidden = !here;
   meet.add.hidden = ended;
   meet.add.disabled = busy;
@@ -7275,6 +7356,11 @@ meet.talk.addEventListener("click", () => {
   ui.input.scrollIntoView({ block: "center", behavior: "smooth" });
 });
 meet.dict.addEventListener("click", () => ui.dictButton.click());
+meet.voice.addEventListener("click", () => {
+  if (voice.on && voice.kim === "oda") voiceStop("Sesli toplantı kapandı.");
+  else voicePick("oda");
+  renderMeet();
+});
 meet.stop.addEventListener("click", () => ui.stop.click());
 meet.hide.addEventListener("click", () => toggleMeet(false));
 meet.button.addEventListener("click", () => toggleMeet(!meetVisible()));
