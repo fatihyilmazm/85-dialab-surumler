@@ -7,14 +7,47 @@
   h1 { font-size: 13px; margin: 0 0 8px 0; }
   p { margin: 4px 0; line-height: 1.5; }
   .soluk { color: #9a9a9a; }
+  .hata { color: #ff8a80; }
+  #mesajlar { max-height: 240px; overflow-y: auto; margin: 6px 0; }
+  .mesaj { padding: 6px 8px; margin: 4px 0; border-radius: 4px; line-height: 1.45; }
+  .mesaj .ad { color: #9a9a9a; font-size: 11px; margin-bottom: 2px; }
+  .mesaj.sen { background: #2c3e55; }
+  .mesaj.ekip { background: #333333; }
+  .mesaj.arac { background: #2d4a35; }
+  #bekleyen { border: 1px solid #5a5a5a; border-radius: 4px; padding: 8px; margin: 8px 0; }
+  #plan-ad { font-weight: bold; margin-bottom: 4px; }
+  #plan-ozet { color: #cfcfcf; margin-bottom: 6px; }
+  textarea { width: 100%; box-sizing: border-box; margin: 6px 0 4px 0; }
+  button { margin-right: 6px; }
 </style>
 </head>
 <body>
-<h1>Dialab köprüsü</h1>
+<h1>Dialab · Color Lab</h1>
 <p id="durum">Başlıyor…</p>
+<p id="sohbet-durum" class="soluk"></p>
+<div id="sohbet-baslat" style="display:none">
+  <p id="aday"></p>
+  <p class="soluk">Başla'ya basınca Color Lab ekibi bu panelden Premiere'i kullanabilir. Yalnız bu proje için açılır; plan her seferinde senin onayını bekler.</p>
+  <button id="baslat">Başla</button>
+</div>
+<div id="sohbet" style="display:none">
+  <p id="oda" class="soluk"></p>
+  <div id="mesajlar"></div>
+  <p id="is-durum" class="soluk"></p>
+  <div id="bekleyen" style="display:none">
+    <div id="plan-ad"></div>
+    <div id="plan-ozet"></div>
+    <button id="onayla">Onayla ve uygula</button>
+    <button id="vazgec">Vazgeç</button>
+  </div>
+  <div id="is" class="soluk"></div>
+  <p id="hata" class="hata"></p>
+  <textarea id="yaz" rows="3" maxlength="4000" placeholder="Color Lab ekibine yaz (Cmd+Enter gönderir)"></textarea>
+  <button id="gonder">Gönder</button>
+</div>
 <p id="son" class="soluk">Henüz iş yok.</p>
 <p id="surum" class="soluk"></p>
-<p class="soluk">Bu paneli açık bırak. Dialab, onayınla işaret koyar ve dosya içe aktarır; sıraları bozmaz, hiçbir şeyi silmez. Geri almak için Cmd+Z.</p>
+<p class="soluk">Bu paneli açık bırak. Renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez. Geri almak için Cmd+Z.</p>
 <script src="index.js"></script>
 </body>
 </html>

@@ -8638,6 +8638,10 @@ def arac_ayar_yaz(body: Any) -> dict[str, dict[str, Any]]:
             raise ValueError("Önce bir konu aç.")
         others = [t for t in a["konular"] if t != topic]
         a["konular"] = others + [topic] if body["bu_konu"] else others
+    return arac_ayar_kaydet(tum)
+
+
+def arac_ayar_kaydet(tum: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     atomic_write_json(DATA_DIR / ARAC_DOSYA, {"araclar": tum})
     ARAC_ONBELLEK.clear()
@@ -9695,7 +9699,7 @@ def premiere_klasor() -> Path:
 
 def premiere_hazirla() -> Path:
     kok = premiere_klasor()
-    for alt in ("", "gelen", "giden"):
+    for alt in ("", "gelen", "giden", PREMIERE_SOHBET_GELEN):
         yol = kok / alt if alt else kok
         yol.mkdir(parents=True, exist_ok=True)
         try:
@@ -10077,6 +10081,322 @@ def arac_islem(body: Any) -> dict[str, Any]:
     if not durum.get("hazir"):
         raise ValueError(str(durum.get("hata") or f"{ad} hazır değil."))
     return arac_is_baslat(plan, a)
+
+
+# ---- Premiere panelinde Color Lab sohbeti (0.55.0) ----
+# Premiere'in içindeki panel istekleri DATA_DIR/premiere/sohbet_gelen/ klasörüne dosya olarak bırakır; Dialab birkaç saniyede bir okur,
+# işler ve anlık görüntüyü sohbet.json'a yazar (ağ ve port yok; yalnız Premiere açıkken, yani eklenti nabız atarken). Model çağrısı
+# EKLENMEZ: panelden yazılan mesaj Dialab'ta yazılanla aynı akışı (run_job) projenin odasında çalıştırır, aynı çağrıyı harcar.
+# Plan onayı da panelden gelir ama istekte plan metni olmaz, yalnız kimlik: uygulanan, modelin yazdığı ve Dialab'ın doğruladığı plandır
+# (bir kez, 30 dakika içinde). "Başla" aracı yalnız bu proje için açar ve araç klasörü boşsa özel klasörü (DATA_DIR/premiere) seçer.
+PREMIERE_SOHBET_GELEN = "sohbet_gelen"
+PREMIERE_SOHBET_DOSYA = "sohbet.json"
+PREMIERE_SOHBET_ISTEK_MAX = 16_384
+PREMIERE_SOHBET_MESAJ_MAX = 4_000
+PREMIERE_SOHBET_OMUR = 1800  # bekleyen planın onaylanabileceği süre (sn)
+PREMIERE_SOHBET_SON = 12  # panele giden son mesaj sayısı
+PREMIERE_SOHBET_METIN = 1500  # panelde bir mesajın en çok karakteri
+PREMIERE_SOHBET_OKU = 60_000  # sohbet dosyasının sonundan okunan bayt
+PREMIERE_SOHBET_YAZI = 5.0  # değişmese de anlık görüntüyü en az bu sıklıkta tazele (panel "Dialab kapalı" demesin)
+PREMIERE_SOHBET_ARALIK = 2.0
+PREMIERE_SOHBET_AD = re.compile(r"^[A-Za-z0-9._-]{1,80}\.json$")
+PREMIERE_SOHBET_BASLIK = re.compile(rf"^\[({_HEADER_ALT}|[^\[\]\n·]{{1,30}} · {re.escape(USER_NAME)})\]\s*$", re.MULTILINE)
+PREMIERE_SOHBET_PLAN_BLOK = re.compile(r"```arac[ \t]*\n.*?```", re.S | re.I)
+PREMIERE_SOHBET: dict[str, Any] = {"bekleyen": None, "mesgul": False, "is": None, "hata": "", "yazildi": 0.0, "imza": ""}
+PREMIERE_SOHBET_KILIT = threading.RLock()
+
+
+def premiere_sohbet_sec(kume: list[str] | None) -> dict[str, str] | None:
+    """Sohbetin gideceği proje ve oda. Adında "Color Lab" geçen proje (birden çoksa en son kullanılan); kume verilmişse yalnız onlardan,
+    içlerinde Color Lab yoksa sonuncusu; kume yoksa ve Color Lab da yoksa ekranda seçili proje. Oda: ana oda, yoksa ekrandaki, yoksa ilki."""
+    try:
+        tum = konular.list_all(KONULAR_DIR)
+    except OSError:
+        return None
+    if kume is not None:
+        sira = {tid: i for i, tid in enumerate(kume)}
+        tum = sorted((t for t in tum if t["id"] in sira), key=lambda t: sira[t["id"]])
+    renkli = [t for t in tum if "color lab" in " ".join(re.findall(r"[a-z0-9]+", konular.bilgi_fold(t["name"])))]
+    if renkli:
+        sec = max(renkli, key=lambda t: t.get("son") or 0)
+    elif kume is not None:
+        sec = tum[-1] if tum else None
+    else:
+        sec = next((t for t in tum if t["id"] == ACTIVE["konu"]), None)
+    if sec is None or not sec["rooms"]:
+        return None
+    oda_idler = [r["id"] for r in sec["rooms"]]
+    oda = sec.get("ana_oda") or (ACTIVE["oda"] if sec["id"] == ACTIVE["konu"] and ACTIVE["oda"] in oda_idler else oda_idler[0])
+    return {"konu": sec["id"], "ad": sec["name"], "oda": oda, "oda_ad": next(r["name"] for r in sec["rooms"] if r["id"] == oda)}
+
+
+def premiere_sohbet_hedef() -> dict[str, str] | None:
+    """Panel sohbetinin hazır olduğu oda: araç açık ve bu proje için açılmış olmalı."""
+    a = arac_ayar()["premiere"]
+    if not a["acik"] or not a["konular"]:
+        return None
+    return premiere_sohbet_sec(a["konular"])
+
+
+def premiere_sohbet_baslat() -> None:
+    sec = premiere_sohbet_sec(None)
+    if sec is None:
+        raise ValueError("Dialab'ta açık bir proje yok. Dialab'ta bir proje aç, sonra yine Başla'ya bas.")
+    tum = arac_ayar()
+    a = tum["premiere"]
+    a["acik"] = True
+    if sec["konu"] not in a["konular"]:
+        a["konular"] = [*a["konular"], sec["konu"]][-50:]
+    if not a["klasor"]:  # izin soran Masaüstü/İndirilenler değil, uygulamanın kendi özel klasörü
+        a["klasor"] = arac_klasor_dogrula(str(premiere_hazirla()))
+    arac_ayar_kaydet(tum)
+
+
+def premiere_sohbet_oda_boylari(konu: str) -> dict[str, int]:
+    boylar: dict[str, int] = {}
+    entry = topic_entry(konu)
+    for r in (entry["rooms"] if entry else []):
+        try:
+            boylar[r["id"]] = konular.paths(KONULAR_DIR, konu, r["id"])["chat"].stat().st_size
+        except OSError:
+            boylar[r["id"]] = 0
+    return boylar
+
+
+def premiere_sohbet_mesaj(ham: Any) -> None:
+    hedef = premiere_sohbet_hedef()
+    if hedef is None:
+        raise ValueError("Önce panelde Başla'ya bas: Color Lab bu projede Premiere'i kullanabilsin.")
+    if not isinstance(ham, str):
+        raise ValueError("Mesaj yazı olmalı.")
+    if len(ham) > PREMIERE_SOHBET_MESAJ_MAX:
+        raise ValueError(f"Mesaj çok uzun (en çok {PREMIERE_SOHBET_MESAJ_MAX} karakter).")
+    metin = "".join(c for c in ham if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cs")).strip()
+    if not metin:
+        raise ValueError("Mesaj boş.")
+    room = room_ctx(hedef["konu"], hedef["oda"])
+    try:
+        config = room_config_for(room)
+    except RuntimeError as exc:
+        raise ValueError(str(exc)) from None
+    job_id = uuid.uuid4().hex
+    with run_state.lock:
+        if not run_state.begin(job_id):
+            raise ValueError("Dialab'ta bir iş sürüyor; bitince yaz.")
+    mark_activity()
+    offsetler = premiere_sohbet_oda_boylari(hedef["konu"])
+    with PREMIERE_SOHBET_KILIT:
+        PREMIERE_SOHBET.update(bekleyen=None, mesgul=True, **{"is": None})
+    threading.Thread(
+        target=premiere_sohbet_calistir, args=(job_id, metin, config, room, offsetler), daemon=True, name=f"premiere-sohbet-{job_id[:8]}"
+    ).start()
+
+
+def premiere_sohbet_calistir(job_id: str, metin: str, config: dict[str, Any], room: Oda, offsetler: dict[str, int]) -> None:
+    try:
+        run_job(job_id, metin, config, room)
+    except Exception as exc:  # panel akışı hiçbir zaman askıda kalmasın
+        hata_kaydet("premiere sohbeti", f"Akış: {exc}")
+    finally:
+        try:
+            premiere_sohbet_plan_ara(room.konu or "", offsetler)
+        except Exception as exc:
+            hata_kaydet("premiere sohbeti", f"Plan arama: {exc}")
+        finally:
+            with PREMIERE_SOHBET_KILIT:
+                PREMIERE_SOHBET["mesgul"] = False
+
+
+def premiere_sohbet_plan_ara(konu: str, offsetler: dict[str, int]) -> None:
+    """Bu turda yazılan yanıtlarda (projenin bütün odalarında) Premiere planı arar; sonuncusunu doğrulayıp onay için saklar."""
+    bulunan: tuple[str, str] | None = None
+    hata = ""
+    for oda_id, once in offsetler.items():
+        try:
+            with konular.paths(KONULAR_DIR, konu, oda_id)["chat"].open("rb") as handle:
+                handle.seek(once)
+                taze = handle.read(PREMIERE_SOHBET_OKU * 4).decode("utf-8", "replace")
+        except OSError:
+            continue
+        parcalar = ACTOR_LINE.split(taze)
+        for baslik, govde in zip(parcalar[1::2], parcalar[2::2]):
+            if baslik == DISPLAY_NAMES["fatih"]:
+                continue
+            try:
+                ham = konular.arac_plan_ayikla(govde)
+            except ValueError as exc:
+                hata = f"Plan okunamadı: {exc}"
+                continue
+            if ham is not None and ham.get("arac") == "premiere":
+                bulunan = (oda_id, govde)
+    if bulunan is None:
+        if hata:
+            PREMIERE_SOHBET["hata"] = hata[:300]
+        return
+    oda_id, govde = bulunan
+    try:
+        with odada(room_ctx(konu, oda_id)):
+            onizleme = arac_islem({"islem": "onizle", "metin": govde})
+    except ValueError as exc:
+        PREMIERE_SOHBET["hata"] = f"Plan uygulanamaz: {exc}"[:300]
+        return
+    if onizleme.get("uyari"):
+        PREMIERE_SOHBET["hata"] = str(onizleme["uyari"])[:300]
+        return
+    kimlik = hashlib.sha256(f"{konu}/{oda_id}/{govde}".encode("utf-8")).hexdigest()[:12]
+    with PREMIERE_SOHBET_KILIT:
+        PREMIERE_SOHBET["bekleyen"] = {
+            "id": kimlik, "konu": konu, "oda": oda_id, "metin": govde, "ad": str(onizleme["ad"]),
+            "ozet": [str(s)[:300] for s in onizleme["ozet"]][:30], "zaman": time.time(),
+        }
+
+
+def premiere_sohbet_onay(plan_id: Any) -> None:
+    with PREMIERE_SOHBET_KILIT:
+        bekleyen = PREMIERE_SOHBET["bekleyen"]
+        if not isinstance(plan_id, str) or bekleyen is None or bekleyen["id"] != plan_id:
+            raise ValueError("Bu plan artık bekleyen plan değil (yeni mesaj yazıldı ya da plan zaten uygulandı).")
+        if time.time() - bekleyen["zaman"] > PREMIERE_SOHBET_OMUR:
+            PREMIERE_SOHBET["bekleyen"] = None
+            raise ValueError("Plan eski (30 dakikadan fazla); ekibe yeniden yaz.")
+    with odada(room_ctx(bekleyen["konu"], bekleyen["oda"])):
+        sonuc = arac_islem({"islem": "uygula", "metin": bekleyen["metin"], "onay": True})
+    with PREMIERE_SOHBET_KILIT:
+        if PREMIERE_SOHBET["bekleyen"] is bekleyen:
+            PREMIERE_SOHBET["bekleyen"] = None  # bir kez; uygulanamazsa (ValueError) plan bekler
+        PREMIERE_SOHBET["is"] = sonuc.get("is")
+
+
+def premiere_sohbet_islem(istek: dict[str, Any]) -> None:
+    tur = istek.get("tur")
+    with PREMIERE_SOHBET_KILIT:
+        PREMIERE_SOHBET["hata"] = ""
+    try:
+        if tur == "baslat":
+            premiere_sohbet_baslat()
+        elif tur == "mesaj":
+            premiere_sohbet_mesaj(istek.get("metin"))
+        elif tur == "onay":
+            premiere_sohbet_onay(istek.get("plan"))
+        elif tur == "iptal":
+            with PREMIERE_SOHBET_KILIT:
+                PREMIERE_SOHBET["bekleyen"] = None
+    except ValueError as exc:
+        with PREMIERE_SOHBET_KILIT:
+            PREMIERE_SOHBET["hata"] = str(exc)[:300]
+
+
+def premiere_sohbet_istek_oku(yol: Path) -> dict[str, Any] | None:
+    """İstek dosyasını okur ve HER ZAMAN siler (bozuk, büyük ya da bağ olsa da). Bağ izlenmez: yalnız bağın kendisi silinir."""
+    veri: Any = None
+    try:
+        if not yol.is_symlink() and yol.is_file() and yol.stat().st_size <= PREMIERE_SOHBET_ISTEK_MAX:
+            veri = json.loads(yol.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        veri = None
+    try:
+        yol.unlink()
+    except OSError:
+        pass
+    return veri if isinstance(veri, dict) else None
+
+
+def premiere_sohbet_tara() -> None:
+    klasor = premiere_klasor() / PREMIERE_SOHBET_GELEN
+    try:
+        adlar = sorted(p for p in klasor.iterdir() if PREMIERE_SOHBET_AD.match(p.name))[:5]
+    except OSError:
+        return
+    for yol in adlar:
+        istek = premiere_sohbet_istek_oku(yol)
+        if istek is not None:
+            premiere_sohbet_islem(istek)
+
+
+def premiere_sohbet_metin(govde: str) -> str:
+    metin = PREMIERE_SOHBET_PLAN_BLOK.sub("[Plan hazır: onay panelin altında bekliyor]", govde).strip()
+    return metin[:PREMIERE_SOHBET_METIN]
+
+
+def premiere_sohbet_mesajlar(hedef: dict[str, str]) -> list[dict[str, str]]:
+    yol = konular.paths(KONULAR_DIR, hedef["konu"], hedef["oda"])["chat"]
+    try:
+        boy = yol.stat().st_size
+        with yol.open("rb") as handle:
+            handle.seek(max(0, boy - PREMIERE_SOHBET_OKU))
+            metin = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    parcalar = PREMIERE_SOHBET_BASLIK.split(metin)
+    cikti = []
+    for baslik, govde in zip(parcalar[1::2], parcalar[2::2]):
+        if not govde.strip():
+            continue
+        kim = "sen" if baslik == DISPLAY_NAMES["fatih"] else ("arac" if baslik.startswith("Araç sonucu") else "ekip")
+        cikti.append({"kim": kim, "ad": baslik, "metin": premiere_sohbet_metin(govde)})
+    return cikti[-PREMIERE_SOHBET_SON:]
+
+
+def premiere_sohbet_anlik() -> dict[str, Any]:
+    hedef = premiere_sohbet_hedef()
+    with PREMIERE_SOHBET_KILIT:
+        durum = dict(PREMIERE_SOHBET)
+        bekleyen = durum["bekleyen"]
+        if bekleyen is not None and time.time() - bekleyen["zaman"] > PREMIERE_SOHBET_OMUR:
+            PREMIERE_SOHBET["bekleyen"] = bekleyen = None
+    anlik: dict[str, Any] = {
+        "surum": 1, "zaman": int(time.time() * 1000), "dialab": APP_VERSION, "hazir": hedef is not None,
+        "mesgul": bool(durum["mesgul"]), "hata": str(durum["hata"]), "mesajlar": [],
+        "bekleyen": {"id": bekleyen["id"], "ad": bekleyen["ad"], "ozet": bekleyen["ozet"]} if bekleyen else None, "is": None,
+    }
+    if hedef is not None:
+        anlik["oda"] = {"konu": hedef["ad"], "ad": hedef["oda_ad"]}
+        anlik["mesajlar"] = premiere_sohbet_mesajlar(hedef)
+    else:
+        aday = premiere_sohbet_sec(None)
+        anlik["aday"] = aday["ad"] if aday else ""
+    with ARAC_KILIT:
+        is_ = ARAC_ISLER.get(durum["is"]) if isinstance(durum["is"], str) else None
+        if is_ is not None:
+            anlik["is"] = {"durum": is_["durum"], "adim": is_.get("adim", 0), "toplam": is_.get("toplam", 0), "ozet": [str(s)[:300] for s in is_.get("ozet", [])][:12]}
+    return anlik
+
+
+def premiere_sohbet_yaz() -> None:
+    anlik = premiere_sohbet_anlik()
+    imza = hashlib.sha256(json.dumps({k: v for k, v in anlik.items() if k != "zaman"}, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    yol = premiere_klasor() / PREMIERE_SOHBET_DOSYA
+    simdi = time.time()
+    if imza == PREMIERE_SOHBET["imza"] and simdi - PREMIERE_SOHBET["yazildi"] < PREMIERE_SOHBET_YAZI and yol.exists():
+        return
+    gecici = yol.with_suffix(".json.tmp")
+    gecici.write_text(json.dumps(anlik, ensure_ascii=False), encoding="utf-8")
+    os.chmod(gecici, 0o600)
+    gecici.replace(yol)
+    PREMIERE_SOHBET.update(imza=imza, yazildi=simdi)
+
+
+def premiere_sohbet_bir_tur() -> None:
+    """Premiere paneli açıkken (eklenti nabız atıyorsa) istekleri işler ve anlık görüntüyü tazeler; kapalıyken hiçbir şey yazmaz."""
+    if premiere_durum_oku() is None:
+        return
+    premiere_hazirla()
+    premiere_sohbet_tara()
+    premiere_sohbet_yaz()
+
+
+def premiere_sohbet_loop() -> None:
+    time.sleep(4)
+    while True:
+        try:
+            premiere_sohbet_bir_tur()
+        except Exception as exc:  # döngü hiç ölmesin; aynı hatayı sık sık yazma
+            if time.time() - PREMIERE_SOHBET.get("hata_zamani", 0.0) > 600:
+                PREMIERE_SOHBET["hata_zamani"] = time.time()
+                hata_kaydet("premiere sohbeti", f"Döngü: {exc}")
+        if RESTART.is_set():
+            return
+        time.sleep(PREMIERE_SOHBET_ARALIK)
 
 
 # ---- Rapor köprüsü (0.30.0): oda raporları ve Resolve sonuçları Mac'te bir klasöre düşer, Claude projesi oradan okur ----
@@ -13554,6 +13874,7 @@ def main() -> None:
         threading.Thread(target=auto_update_loop, daemon=True, name="oto-guncelleme").start()
     threading.Thread(target=zamanli_loop, daemon=True, name="zamanli-tur-dongusu").start()
     threading.Thread(target=gelen_loop, daemon=True, name="gelen-kutusu").start()
+    threading.Thread(target=premiere_sohbet_loop, daemon=True, name="premiere-sohbeti").start()
     global YOL_GENISLET
     YOL_GENISLET = True
     start_login_check()  # kurulu araçların giriş durumu (ücretsiz, arka planda)

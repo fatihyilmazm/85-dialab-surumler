@@ -1,5 +1,5 @@
 {
- "surum": "1.2.0",
+ "surum": "1.3.0",
  "cekirdek": "1. Her sahnede biri bir şey ister, engelle karşılaşır ve sahne sonunda bir şey değişir.\n2. Yalnız görülen ve duyulan yazılır; duygu davranışa, nesneye ya da seçime çevrilir.\n3. Sahneye geç gir, erken çık.\n4. Olaylar \"bu yüzden\" ya da \"ama\" ile bağlanır, \"ve sonra\" ile değil.\n5. Kahramanın somut bir isteği, iç ihtiyacı ve kusuru vardır; seçer ve bedel öder.\n6. Karakterler asıl istediklerini doğrudan söylemez; her biri kendi sesiyle konuşur.\n7. Bilgi çatışmanın içinde ve gerektiği anda verilir.\n8. Sonda kullanılan her şey önceden kurulur; çözüm tesadüfle gelmez.\n9. Aksiyon satırı şimdiki zamanda, kısa paragraflarla, kamera yönergesi olmadan yazılır.\n10. Biçim sırası: sahne başlığı, aksiyon, KARAKTER, replik. Türkçe başlığın başına nokta: .İÇ. EV - GECE\n11. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
  "alanlar": {
   "renk": "1. Sıra: önce dönüştür ve dengele (renk uzayı, pozlama, beyaz dengesi, kontrast), sonra klipleri birbirine uydur, en son look ver.\n2. Karar ölçüyle verilir: parade, waveform ve vektörskop gözün yanıldığı yeri gösterir; yalnız ekrana bakıp karar verme.\n3. Ten tonu ve nötr (gri, beyaz) alanlar ölçü noktasıdır; look bunları bozacaksa bilerek bozar.\n4. Look hikâyeye, türe ve teslim ortamına hizmet eder; \"sinematik\" tek başına gerekçe değildir.\n5. Teslim ortamında (telefon, TV, SDR ya da HDR) kontrol edilmeyen renk bitmemiştir.\n6. Yorumda gözlemi (ne görüyorsun), olası nedeni ve denenecek ayarı ayrı söyle; sayıyı \"başlangıç değeri\" diye ver.\n7. Ölçülmeyeni ölçülmüş gibi söyleme; sayı, işlev ya da sürüm bilgisi uydurma, emin değilsen \"denenmedi\" ya da \"doğrulanmalı\" yaz.\n8. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
@@ -795,6 +795,44 @@
     "hakem"
    ],
    "metin": "KURAL: Renk, teslim edilen ortamda doğru görününceye kadar bitmez. Teslim uzayı (SDR Rec.709 ya da HDR), gama (2.4 ya da 2.2/sRGB) ve seviyeler (siyah ile beyaz sınırı) açıkça seçilir. Telefon ekranı parlaktır ve görüntüyü doygun gösterir.\nUYGULA: SDR teslimde siyah ve beyazı sınır içinde tut (0–100 IRE; 10 bitte 64–940); kırpılan beyaz ve ezilen siyah geri gelmez, ölçerek kontrol et. HDR'den SDR'ye çevirmeyi ayrı bir adım ve ayrı bir kontrol say. Reels ve web işini gerçek telefonda ve ikinci bir ekranda aç; oynatıcıya göre parlaklık değişiyorsa gama etiketine bak. Çıkan dosyada renk etiketlerinin (Rec.709 vb.) doğru yazıldığını kontrol et.\nHATA: Yalnız referans monitörde bakıp bırakmak; \"telefonda canlı olsun\" diye doygunluğu sınırsız artırmak (ten ve logo taşar); bakmadığı ortamı \"denenmedi\" demeden tamam saymak."
+  },
+  {
+   "id": "premiere-color-mode",
+   "konu": "renk",
+   "baslik": "Premiere 27: Color Mode ve Lumetri, eklentiden ne yazılır",
+   "etiket": [
+    "premiere color mode",
+    "color mode premiere",
+    "premiere renk sistemi",
+    "lumetri",
+    "premiere de renk",
+    "premiere renk"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Premiere 27'nin Color sayfası (Color Mode) rengi \"operation\" sırasıyla kurar: Adjust (düzeltme), Style (look) ve LUT. Her operation bir katman ya da node gibi çalışır ama bağlı bir ağ değil, düz bir sıradır: önce klip operation'ları, sonra grup, en son sıra (sequence). Maske yalnız klip operation'ında olur. Lumetri efekti durur, Lumetri paneli kalkmıştır; Adobe aynı klipte ikisini birlikte kullanmayı önermez.\nUYGULA: Eklentiden Color Mode'a YAZILAMAZ: Adobe açık arayüz vermedi (27.0 ve 27.1 beta tiplerinde yok; yerel MCP 2027 başında özel beta). Dialab'ın Premiere aracı Lumetri efektiyle çalışır. Kullanıcı o klipte Color Mode kullanıyorsa Lumetri yazmadan önce söyle. \"Yapamıyoruz\" deme: \"şimdilik Lumetri katmanlarıyla yapıyoruz, Adobe arayüzü açınca Color Mode'a geçeriz\" de.\nHATA: Color Mode'a yazıldığını varsaymak; aynı klipte ikisini birden kullanıp rengi iki kez düzeltmek."
+  },
+  {
+   "id": "premiere-node-katmanlari",
+   "konu": "renk",
+   "baslik": "DaVinci node'larını Premiere'de kurmak",
+   "etiket": [
+    "premiere node",
+    "premiere de node",
+    "node katmani",
+    "node sirasi premiere",
+    "lumetri katmani",
+    "node lumetri"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Premiere'de gerçek node ağı yoktur; DaVinci node'unun karşılığı klipte sırayla dizilmiş ayrı bir Lumetri Color katmanıdır. Dialab planında renk adımına `node` adı yazılır (örnek \"02 DENGE\"); her farklı ad ayrı katman olur, aynı ad sonraki planda aynı katmanı günceller. Sıra Color Lab sırasıdır: CST IN, DENGE, ELLE, DRT, KONTRAST, DOYGUNLUK, RENK AYRIMI, RENK TONU, KORUMA.\nUYGULA: Karşılıklar: DENGE = pozlama, sicaklik, tint; KONTRAST = kontrast, parlak, golge, beyazlar, siyahlar; DOYGUNLUK = doygunluk, canlilik; look = soluk. CST IN, DRT (renk yönetimi, Input LUT), RENK AYRIMI, RENK TONU ve KORUMA'nın Premiere'de yazılabilir karşılığı yok: kullanıcıya bunları elle ya da Resolve'da yapacağını söyle. Katmanlar Premiere'de adsız durur (ad yalnız Dialab'ta tutulur). Her yazıştan sonra olc ile ölç, Parade ve ten kuralına bak.\nHATA: Bütün ayarı tek katmana yığmak; karşılığı olmayan node'u yapılmış saymak; Resolve'daki CST ve DRT'yi Premiere'de de var sanmak."
   },
   {
    "id": "sahne-amaci",

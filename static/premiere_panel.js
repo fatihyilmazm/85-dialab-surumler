@@ -3,10 +3,13 @@
 // planı sabit işlemlerle uygulamak. Plan metni kod olarak ÇALIŞTIRILMAZ; yalnız aşağıdaki işlemler vardır.
 // Hiçbir şeyi silmez, kaydetmez, kapatmaz; var olan bir sırayı bozmaz (işaret ve içe aktarma geri alınır: Cmd+Z).
 // Renk (0.2.0): Lumetri Color ayarı YALNIZ sıranın kopyasında yazılır; asıl sıranın klibine dokunulmaz.
+// Sohbet (0.3.0): panelde Color Lab ekibiyle yazışma. Dialab ile yine yalnız klasör vardır: istekler sohbet_gelen/ içine dosya olarak
+// bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.2.1";
-const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100};
+const EKLENTI_SURUM = "0.3.0";
+const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
+const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
 // Renk verilecek klibin dosyası bunlardan biri olmalı (resim, yazı, grafik ve ayar katmanı atlanır).
 const VIDEO_UZANTI = [".mp4", ".mov", ".m4v", ".mxf", ".avi", ".mkv", ".mts", ".m2ts", ".mpg", ".mpeg", ".r3d", ".braw", ".ari"];
@@ -63,7 +66,7 @@ async function varMi(yol) {
 
 async function klasorHazirla() {
   const kok = klasorYolu();
-  for (const alt of ["", "/gelen", "/giden"]) {
+  for (const alt of ["", "/gelen", "/giden", "/sohbet_gelen"]) {
     if (!(await varMi(kok + alt))) {
       try { await fs.mkdir(kok + alt, {recursive: true}); } catch (e) { /* üst klasör yoksa Dialab henüz kurulmamış */ }
     }
@@ -106,6 +109,22 @@ async function isaretleriOku(sira) {
   return sonuc;
 }
 
+// Klibin efekt zinciri (yalnız okuma): hangi efektler var, Premiere'nin yeni Color Mode renk adımları da burada görünüyor mu diye bakmak için.
+async function zinciriOku(klip) {
+  const adlar = [];
+  try {
+    const zincir = await klip.getComponentChain();
+    const n = zincir.getComponentCount();
+    for (let i = 0; i < Math.min(n, SINIR.zincir_bilesen); i++) {
+      let ad = "?";
+      try { ad = kisalt(await zincir.getComponentAtIndex(i).getDisplayName(), 60); } catch (e) { ad = "?"; }
+      adlar.push(ad);
+    }
+    if (n > SINIR.zincir_bilesen) adlar.push("(+" + (n - SINIR.zincir_bilesen) + ")");
+  } catch (e) { /* zincir okunamadı */ }
+  return adlar;
+}
+
 async function klipleriOku(sira) {
   const klipler = [];
   let kesildi = false;
@@ -119,12 +138,14 @@ async function klipleriOku(sira) {
       const ogeler = (await iz.getTrackItems(ppro.Constants.TrackItemType.CLIP, false)) || [];
       for (const o of ogeler) {
         if (klipler.length >= SINIR.klip) { kesildi = true; break; }
-        klipler.push({
+        const bu = {
           iz: i + 1,
           ad: kisalt(await o.getName(), SINIR.metin),
           bas: sn(await o.getStartTime()),
           son: sn(await o.getEndTime()),
-        });
+        };
+        if (klipler.length < SINIR.zincir_klip) bu.zincir = await zinciriOku(o);
+        klipler.push(bu);
       }
     }
   } catch (e) { /* video izleri okunamadı */ }
@@ -232,7 +253,8 @@ function renkAdimiDogrula(adim) {
   if (typeof adim.sira !== "string" || adim.sira.length === 0 || adim.sira.length > SINIR.metin) return "renk: sira yok";
   if (!Number.isInteger(adim.iz) || adim.iz < 1 || adim.iz > 50) return "renk: iz 1-50 olmalı";
   if (!sayi(adim.bas, 0, 86400)) return "renk: bas geçersiz";
-  const izinli = ["islem", "sira", "iz", "bas", "olc"].concat(RENK_SIRA);
+  const izinli = ["islem", "sira", "iz", "bas", "olc", "node"].concat(RENK_SIRA);
+  if (adim.node !== undefined && (typeof adim.node !== "string" || adim.node.length === 0 || adim.node.length > SINIR.node || !NODE_RE.test(adim.node))) return "renk: node geçersiz";
   for (const k of Object.keys(adim)) if (izinli.indexOf(k) < 0) return "renk: bilinmeyen alan " + k;
   let ayar = 0;
   for (const ad of RENK_SIRA) {
@@ -426,6 +448,45 @@ async function lumetriBul(proje, klip) {
   return await ara();
 }
 
+// Node katmanları (0.3.0): her (klip, node adı) çifti kendi Lumetri katmanıdır. Premiere bileşene ad vermeye izin vermez, bu yüzden
+// hangi katman hangi node'dur diye zincir sırası (indeks) nodlar.json'da tutulur. Kayıttaki yer artık bir Lumetri değilse
+// (kullanıcı katmanı silmiş ya da yerini değiştirmiş) ona dokunulmaz, yeni katman eklenir.
+async function nodKayitlariOku() {
+  try {
+    const nesne = JSON.parse(await fs.readFile(klasorYolu() + "/nodlar.json", {encoding: "utf-8"}));
+    return nesne && typeof nesne === "object" && !Array.isArray(nesne) ? nesne : {};
+  } catch (e) { return {}; }
+}
+
+async function nodKayitYaz(kayit) {
+  const anahtarlar = Object.keys(kayit);
+  for (const a of anahtarlar.slice(0, Math.max(0, anahtarlar.length - SINIR.nod_sira))) delete kayit[a];
+  await jsonYaz(klasorYolu() + "/nodlar.json", kayit);
+}
+
+async function lumetriMi(zincir, indeks) {
+  if (!Number.isInteger(indeks) || indeks < 0 || indeks >= zincir.getComponentCount()) return null;
+  const c = zincir.getComponentAtIndex(indeks);
+  return (await c.getMatchName()) === "AE.ADBE Lumetri" ? c : null;
+}
+
+async function nodBul(proje, hedef, klip, bas, adim) {
+  const kayit = await nodKayitlariOku();
+  const siraKaydi = (kayit[siraAnahtari(hedef)] = kayit[siraAnahtari(hedef)] || {});
+  const klipKaydi = (siraKaydi[adim.iz + "@" + bas] = siraKaydi[adim.iz + "@" + bas] || {});
+  const zincir = await klip.getComponentChain();
+  const var_ = await lumetriMi(zincir, klipKaydi[adim.node]);
+  if (var_) return var_;
+  const yeni = await asama("Lumetri oluşturma", () => ppro.VideoFilterFactory.createComponent("AE.ADBE Lumetri"));
+  await asama("node katmanı ekleme", () => islemYap(proje, "Dialab: node katmanı", (ca) => { ca.addAction(zincir.createAppendComponentAction(yeni)); }));
+  const sonIndeks = zincir.getComponentCount() - 1;
+  const eklenen = await lumetriMi(zincir, sonIndeks);
+  if (!eklenen) throw new Error("node katmanı eklendi ama zincirde bulunamadı");
+  klipKaydi[adim.node] = sonIndeks;
+  await nodKayitYaz(kayit);
+  return eklenen;
+}
+
 async function kareAl(sira, saniye, ad, cikti) {
   let w = KARE_UZUN_KENAR;
   let h = Math.round(KARE_UZUN_KENAR * 9 / 16);
@@ -483,7 +544,7 @@ async function renkUygula(proje, adim, no, baglam) {
   if (adim.olc && degerler.length > 0) kareler.once = await kareAl(hedef, orta, "kare_" + no + "_once.png", baglam.cikti);
   const uyarilar = [];
   if (degerler.length > 0) {
-    const lumetri = await asama("Lumetri", () => lumetriBul(proje, bulunan.klip));
+    const lumetri = await asama("Lumetri", () => (adim.node ? nodBul(proje, hedef, bulunan.klip, bulunan.bas, adim) : lumetriBul(proje, bulunan.klip)));
     if (!lumetri) return {tamam: false, not: "Lumetri Color bulunamadı."};
     for (const [alan] of degerler) {
       const p = lumetri.getParam(RENK_ALANLAR[alan][0]);
@@ -509,7 +570,7 @@ async function renkUygula(proje, adim, no, baglam) {
   if (adim.olc) kareler.sonra = await kareAl(hedef, orta, "kare_" + no + ".png", baglam.cikti);
   if (adim.olc) kayit.kare = kareler;
   const yazilan = degerler.map(([a, d]) => a + " " + degerMetni(d)).join(", ");
-  kayit.not = etiket + (yazilan ? ": " + yazilan : ": ölçüldü")
+  kayit.not = etiket + (adim.node && degerler.length > 0 ? " [node " + adim.node + "]" : "") + (yazilan ? ": " + yazilan : ": ölçüldü")
     + (kayit.kopya ? " (kopya: " + kayit.kopya + (yeniKopya ? ", yeni" : "") + ")" : "")
     + (uyarilar.length ? " [" + uyarilar.join("; ") + "]" : "");
   return kayit;
@@ -586,6 +647,204 @@ async function planlariIsle() {
   }
 }
 
+// ---- sohbet (0.3.0) ---------------------------------------------------------------------------------------
+
+const SOHBET_ESKI_MS = 20000;
+const SOHBET_MESAJ_MAX = 4000;
+const SOHBET_GOSTER = 12;
+const SOHBET_METIN_MAX = 2000;
+const SOHBET_ARALIK_MS = 1500;
+let SOHBET_BEKLEYEN = null;
+let SOHBET_ISTENDI = null;  // bu plan için onay ya da vazgeç isteği yazıldı (çift tık ikinci istek yazmaz)
+let SOHBET_ISTEK_ZAMANI = 0;
+let SOHBET_SON_IMZA = "";
+
+function oge(kimlik) {
+  try { return document.getElementById(kimlik); } catch (e) { return null; }
+}
+
+function gorunur(kimlik, ac) {
+  const o = oge(kimlik);
+  if (o) o.style.display = ac ? "block" : "none";
+}
+
+function yazi(kimlik, metin) {
+  const o = oge(kimlik);
+  if (o) o.textContent = String(metin == null ? "" : metin);
+}
+
+function kapat(kimlik, kapali) {
+  const o = oge(kimlik);
+  if (o) o.disabled = !!kapali;
+}
+
+function bosalt(o) {
+  while (o.firstChild) o.removeChild(o.firstChild);
+}
+
+// Çok satırlı metin: her satır ayrı kutu (Premiere paneli satır sonunu korumayabilir). Her zaman düz metin (textContent).
+function satirlarYaz(kap, metin) {
+  const satirlar = String(metin == null ? "" : metin).split("\n");
+  for (const s of satirlar) {
+    const d = document.createElement("div");
+    d.textContent = s.length === 0 ? " " : s;
+    kap.appendChild(d);
+  }
+}
+
+function satirlarKutusu(kimlik, satirlar) {
+  const o = oge(kimlik);
+  if (!o) return;
+  bosalt(o);
+  if (satirlar.length > 0) satirlarYaz(o, satirlar.join("\n"));
+}
+
+// sohbet.json: yok ya da bozuksa null; Dialab 20 sn'dir yazmıyorsa {eski: true}.
+async function sohbetOku() {
+  try {
+    const metin = await fs.readFile(klasorYolu() + "/sohbet.json", {encoding: "utf-8"});
+    if (typeof metin !== "string" || metin.length > 200000) return null;
+    const o = JSON.parse(metin);
+    if (!o || typeof o !== "object" || typeof o.zaman !== "number") return null;
+    if (Date.now() - o.zaman > SOHBET_ESKI_MS) return {eski: true};
+    return o;
+  } catch (e) { return null; }
+}
+
+// İstek = tek dosya; adı ad kuralına uyar, Dialab okuyunca siler. Plan metni hiçbir zaman gönderilmez.
+async function sohbetIstegi(tur, ek) {
+  const kimlik = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  await jsonYaz(klasorYolu() + "/sohbet_gelen/" + kimlik + ".json", Object.assign({surum: 1, tur: tur}, ek || {}));
+}
+
+function metinKirp(deger, uzunluk) {
+  return kisalt(typeof deger === "string" ? deger : "", uzunluk);
+}
+
+function sohbetCiz(anlik) {
+  if (!anlik || anlik.eski) {
+    yazi("sohbet-durum", anlik && anlik.eski ? "Dialab yanıt vermiyor (kapalı olabilir). Dialab'ı aç." : "Dialab'tan haber yok. Dialab açık mı?");
+    gorunur("sohbet-baslat", false);
+    gorunur("sohbet", false);
+    return;
+  }
+  yazi("sohbet-durum", "");
+  if (!anlik.hazir) {
+    gorunur("sohbet", false);
+    gorunur("sohbet-baslat", true);
+    yazi("aday", anlik.aday ? "Color Lab ekibi: " + metinKirp(anlik.aday, 80) : "Dialab'ta açık proje yok. Önce Dialab'ta bir proje aç.");
+    return;
+  }
+  gorunur("sohbet-baslat", false);
+  gorunur("sohbet", true);
+  const oda = anlik.oda && typeof anlik.oda === "object" ? anlik.oda : {};
+  yazi("oda", "Oda: " + metinKirp(oda.konu, 60) + " › " + metinKirp(oda.ad, 60));
+  const kap = oge("mesajlar");
+  if (kap) {
+    bosalt(kap);
+    const liste = Array.isArray(anlik.mesajlar) ? anlik.mesajlar.slice(-SOHBET_GOSTER) : [];
+    for (const m of liste) {
+      if (!m || typeof m !== "object") continue;
+      const kim = m.kim === "sen" ? "sen" : (m.kim === "arac" ? "arac" : "ekip");
+      const d = document.createElement("div");
+      d.className = "mesaj " + kim;
+      if (m.ad) {
+        const baslik = document.createElement("div");
+        baslik.className = "ad";
+        baslik.textContent = metinKirp(m.ad, 60);
+        d.appendChild(baslik);
+      }
+      satirlarYaz(d, metinKirp(m.metin, SOHBET_METIN_MAX));
+      kap.appendChild(d);
+    }
+    try { kap.scrollTop = kap.scrollHeight; } catch (e) { /* kaydırma yoksa önemli değil */ }
+  }
+  const mesgul = anlik.mesgul === true;
+  yazi("is-durum", mesgul ? "Ekip yazıyor…" : "");
+  kapat("gonder", mesgul);
+  const b = anlik.bekleyen && typeof anlik.bekleyen === "object" && typeof anlik.bekleyen.id === "string" ? anlik.bekleyen : null;
+  if (b) {
+    // Yeni plan, ya da istek yazılalı 4 sn geçti ve plan hâlâ bekliyor (Dialab reddetmiş olabilir: nedeni "hata" satırında): yeniden denenebilir.
+    if (SOHBET_BEKLEYEN !== b.id || (SOHBET_ISTENDI === b.id && Date.now() - SOHBET_ISTEK_ZAMANI > 4000)) {
+      SOHBET_ISTENDI = null;
+      kapat("onayla", false);
+      kapat("vazgec", false);
+    }
+    SOHBET_BEKLEYEN = b.id;
+    gorunur("bekleyen", true);
+    yazi("plan-ad", "Plan: " + metinKirp(b.ad, 80));
+    satirlarKutusu("plan-ozet", (Array.isArray(b.ozet) ? b.ozet : []).slice(0, 30).map((x) => metinKirp(x, 300)));
+  } else {
+    SOHBET_BEKLEYEN = null;
+    SOHBET_ISTENDI = null;
+    gorunur("bekleyen", false);
+  }
+  const is_ = anlik.is && typeof anlik.is === "object" ? anlik.is : null;
+  satirlarKutusu("is", is_ ? ["İş: " + metinKirp(is_.durum, 20)].concat(Array.isArray(is_.ozet) ? is_.ozet.slice(0, 12).map((x) => metinKirp(x, 300)) : []) : []);
+  yazi("hata", metinKirp(anlik.hata, 300));
+}
+
+async function sohbetTazele() {
+  const anlik = await sohbetOku();
+  let imza = "";
+  try { imza = JSON.stringify(anlik, (k, v) => (k === "zaman" ? undefined : v)); } catch (e) { imza = ""; }
+  if (imza !== SOHBET_SON_IMZA || !anlik) {
+    SOHBET_SON_IMZA = imza;
+    sohbetCiz(anlik);
+  }
+}
+
+async function sohbetGonder() {
+  const kutu = oge("yaz");
+  if (!kutu) return;
+  const metin = String(kutu.value || "").trim();
+  if (!metin) return;
+  if (metin.length > SOHBET_MESAJ_MAX) {
+    yazi("hata", "Mesaj çok uzun (en çok " + SOHBET_MESAJ_MAX + " karakter).");
+    return;
+  }
+  await sohbetIstegi("mesaj", {metin: metin});
+  kutu.value = "";
+  yazi("hata", "");
+  kapat("gonder", true);  // Dialab "ekip yazıyor" deyince zaten kapalı kalır; çift gönderme olmasın
+}
+
+async function sohbetPlanIstegi(tur) {
+  if (!SOHBET_BEKLEYEN || SOHBET_ISTENDI === SOHBET_BEKLEYEN) return;
+  const kimlik = SOHBET_BEKLEYEN;
+  SOHBET_ISTENDI = kimlik;
+  SOHBET_ISTEK_ZAMANI = Date.now();
+  kapat("onayla", true);
+  kapat("vazgec", true);
+  await sohbetIstegi(tur, {plan: kimlik});
+}
+
+function sohbetBagla() {
+  const tikla = (kimlik, is) => {
+    const o = oge(kimlik);
+    if (o) o.addEventListener("click", () => is().catch((e) => yazi("hata", "Hata: " + kisalt(e && e.message ? e.message : e, 200))));
+  };
+  tikla("baslat", () => sohbetIstegi("baslat"));
+  tikla("gonder", sohbetGonder);
+  tikla("onayla", () => sohbetPlanIstegi("onay"));
+  tikla("vazgec", () => sohbetPlanIstegi("iptal"));
+  const kutu = oge("yaz");
+  if (kutu) {
+    kutu.addEventListener("keydown", (e) => {
+      if (e && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        return sohbetGonder();
+      }
+      return undefined;
+    });
+  }
+}
+
+async function sohbetDongusu() {
+  try { await sohbetTazele(); } catch (e) { yazi("sohbet-durum", "Sohbet hatası: " + kisalt(e && e.message ? e.message : e, 200)); }
+  setTimeout(sohbetDongusu, SOHBET_ARALIK_MS);
+}
+
 async function durumDongusu() {
   try {
     await durumYaz();
@@ -606,8 +865,10 @@ async function basla() {
     modulleriYukle();
     await klasorHazirla();
     ekrana("surum", "Dialab köprüsü " + EKLENTI_SURUM);
+    sohbetBagla();
     durumDongusu();
     planDongusu();
+    sohbetDongusu();
   } catch (e) {
     ekrana("durum", "Başlatılamadı: " + kisalt(e && e.message ? e.message : e, 200));
   }
@@ -615,7 +876,7 @@ async function basla() {
 
 if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
   // Deneme ortamı (Node): sahte modüllerle çağrılabilir.
-  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
+  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
 } else {
   basla();
 }

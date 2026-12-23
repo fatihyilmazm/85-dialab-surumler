@@ -7799,6 +7799,7 @@ Sınır: yalnız düz kesme ve tek video izi; geçiş, efekt, renk, yazı, hız 
 
 ARAC_MEDYA_UZANTI = (".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg")  # panel JS'indeki MEDYA_UZANTI ile aynı
 ARAC_PREMIERE_ADIM_MAX = 50
+ARAC_ETIKET_RE = re.compile(r"^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$")
 # Lumetri Color ayarları (0.52.0): alan adı -> [Lumetri parametre indeksi, Premiere'deki ad, en az, en çok]. Panel JS'indeki RENK_ALANLAR ile
 # AYNI olmalı (test denetler). Indeks ve ad birlikte denetlenir: aynı ad Lumetri'de birkaç yerde geçer (ör. ikinci Temperature HSL bölümündedir).
 ARAC_PREMIERE_RENK = {
@@ -7817,8 +7818,10 @@ ARAC_PREMIERE_RENK = {
 ARAC_PREMIERE_DIL = """ARAÇ: premiere (şu an AÇIK olan Premiere Pro projesine canlı bağlantı; Dialab eklentisi Premiere'in içinde çalışır). Premiere'i sen açmazsın: DURUM'da projeyi, sıraları, aktif sıranın kliplerini ve işaretleri görürsün. Kullanıcı planı onaylarsa uygulama eklentiye bırakır, eklenti Premiere'de uygular. Var olan sıraya, klibe ya da dosyaya dokunmaz: işaret ekler, dosya içe aktarır ve renk verir; renk HER ZAMAN sıranın KOPYASINDA yapılır, asıl sıra değişmez; hiçbir şey silinmez ya da kaydedilmez (kullanıcı Cmd+Z ile geri alır).
 {"islem":"isaret","sira":"aktif","zaman":12.5,"ad":"kesim","sure":0,"renk":2,"not":"Burada kes"} (zaman saniye; sira "aktif" ya da DURUM'daki bir sıra adı; sure, renk 0-7 ve not isteğe bağlı)
 {"islem":"ice_aktar","dosya":"cekim/a.mp4"} (klasöre göre göreli yol; .mp4 .mov .m4v .mp3 .wav .aif .aiff .m4a .png .jpg .jpeg; Project panelinde "Dialab" klasörüne gelir)
-{"islem":"renk","sira":"aktif","iz":1,"bas":12.5,"pozlama":0.3,"kontrast":10,"sicaklik":-4,"doygunluk":96,"olc":true} (BİR klibe Lumetri Color ayarı; klip DURUM'daki V<iz> ve başlangıç saniyesidir (bas). Yalnız yazdığın alanlar değişir. Aralıklar: pozlama -5..5; kontrast, parlak (highlights), golge, beyazlar, siyahlar, sicaklik, tint, canlilik -100..100; doygunluk 0..200; soluk (faded film) 0..100. Asıl sırayı yazarsan plan başına TEK kopya ("… Copy") yapılır ve renk adımlarının hepsi onda çalışır; sonraki planda o kopyanın adını yazarsan yeni kopya yapılmaz, aynı kopyada ayarlamaya devam edersin (DURUM'da "renk kopyası" yazar). olc true: klibin ortasındaki kare önce ve sonra ölçülür, sonuçta sayılar gelir (Y yüzdelikleri, RGB, doygunluk, gölge teal; 0-1023 ölçeği, yalnız görünen pikseller); ölçüm için araç klasörü seçili olmalı. Renk yazmayıp yalnız olc yazarsan hiçbir şey değişmez, sadece ölçer. Videoyu sen görmezsin: yalnız bu sayılara güven. Yazı, grafik, ayar katmanı, iç içe sıra ve resim klipleri "atlandı" olur.)
-Sınır: kesme, silme, klip yerleştirme yok; sıra kurmak için kurgu aracı (XML) var. LUT yükleme ve ayar katmanı (adjustment layer) açma YOK: gerekirse kullanıcıya elle yapmasını söyle. En çok 50 adım. Premiere'de olanı kendin görmedin: DURUM'a ve sonuca güven, görmediğini 'denenmedi' de."""
+{"islem":"renk","sira":"aktif","iz":1,"bas":12.5,"node":"02 DENGE","pozlama":0.3,"sicaklik":-4,"olc":true} (BİR klibe Lumetri Color ayarı; klip DURUM'daki V<iz> ve başlangıç saniyesidir (bas). Yalnız yazdığın alanlar değişir. Aralıklar: pozlama -5..5; kontrast, parlak (highlights), golge, beyazlar, siyahlar, sicaklik, tint, canlilik -100..100; doygunluk 0..200; soluk (faded film) 0..100. Asıl sırayı yazarsan plan başına TEK kopya ("… Copy") yapılır ve renk adımlarının hepsi onda çalışır; sonraki planda o kopyanın adını yazarsan yeni kopya yapılmaz, aynı kopyada ayarlamaya devam edersin (DURUM'da "renk kopyası" yazar). olc true: klibin ortasındaki kare önce ve sonra ölçülür, sonuçta sayılar gelir (Y yüzdelikleri, RGB, doygunluk, gölge teal; 0-1023 ölçeği, yalnız görünen pikseller); ölçüm için araç klasörü seçili olmalı. Renk yazmayıp yalnız olc yazarsan hiçbir şey değişmez, sadece ölçer. Videoyu sen görmezsin: yalnız bu sayılara güven. Yazı, grafik, ayar katmanı, iç içe sıra ve resim klipleri "atlandı" olur.)
+node (isteğe bağlı; en çok 30 karakter: harf, rakam, boşluk, . _ -): DaVinci'deki node gibi çalışır. Her farklı node adı o klibe AYRI bir Lumetri Color katmanı ekler; katmanlar yazılış sırasıyla dizilir ve sırayla işlenir ("02 DENGE", "05 KONTRAST"). Aynı klibe sonraki planda aynı node adını yazarsan o katman güncellenir, yeni katman eklenmez. node yazmazsan klibin tek Lumetri katmanı kullanılır. Katmanlar Premiere'de ad taşımaz, Efekt Denetimi'nde sırayla durur.
+Premiere 27'nin yeni Color Mode sayfası (Adjust, Style, LUT operation'ları; klip, grup ve sıra seviyesi) gerçektir ama eklentiden YAZILAMAZ (Adobe'nin açık arayüzünde yok). Sen Lumetri katmanlarıyla çalışırsın; Adobe aynı klipte ikisini birlikte kullanmamayı öneriyor, kullanıcı o klipte Color Mode kullanıyorsa söyle. DaVinci node'larının Premiere karşılığı: DENGE (pozlama, sicaklik, tint), KONTRAST (kontrast, parlak, golge, beyazlar, siyahlar), DOYGUNLUK (doygunluk, canlilik), look (soluk). CST IN, DRT, renk ayrımı, renk tonu ve koruma node'larının karşılığı YOK.
+Sınır: kesme, silme, klip yerleştirme yok; sıra kurmak için kurgu aracı (XML) var. LUT yükleme ve ayar katmanı (adjustment layer) açma YOK: gerekirse kullanıcıya elle yapmasını söyle (Input LUT ve renk yönetimi de elle). En çok 50 adım. Premiere'de olanı kendin görmedin: DURUM'a ve sonuca güven, görmediğini 'denenmedi' de."""
 
 
 def _arac_kurgu_kontrol(adim: dict) -> None:
@@ -7966,7 +7969,7 @@ ARAC_KATALOG: dict[str, dict] = {
             "renk": {
                 "etiket": "Renk", "degistirir": False, "uretir": False,  # asıl sıra değişmez: renk yalnız kopyaya yazılır
                 "alanlar": {
-                    "sira": ("metin", 60), "iz": ("tam", 1, 50), "bas": ("sayi", 0, 86400),
+                    "sira": ("metin", 60), "iz": ("tam", 1, 50), "bas": ("sayi", 0, 86400), "node": ("etiket", 30),
                     **{ad: ("sayi", alt, ust) for ad, (_, _, alt, ust) in ARAC_PREMIERE_RENK.items()},
                     "olc": ("evet",),
                 },
@@ -8074,6 +8077,10 @@ def _arac_deger(ad: str, tur: tuple, deger: Any) -> Any:
         return deger
     if kind == "metin":
         return _resolve_temiz_satir(deger, ad, tur[1])
+    if kind == "etiket":  # kısa ad: harf, rakam, boşluk, nokta, alt çizgi, tire (``` ve satır sonu giremez)
+        if not isinstance(deger, str) or not 1 <= len(deger.strip()) <= tur[1] or not ARAC_ETIKET_RE.match(deger.strip()):
+            raise ValueError(f"{ad} harf, rakam, boşluk, . _ - içeren en çok {tur[1]} karakterlik bir ad olmalı.")
+        return deger.strip()
     if kind == "secim":
         if isinstance(deger, (int, float)) and not isinstance(deger, bool):
             deger = f"{deger:g}"  # fps: 25 ile "25" aynı şey
@@ -8203,6 +8210,8 @@ def arac_plan_ozet(plan: dict) -> list[str]:
         renkler = [a for a in plan["adimlar"] if a["islem"] == "renk"]
         if any(k in a for a in renkler for k in ARAC_PREMIERE_RENK):
             lines.append("Renk, sıranın KOPYASINA yazılır; asıl sıraya dokunulmaz. Yazı, grafik, ayar katmanı ve resim klipleri atlanır.")
+            if any("node" in a for a in renkler):
+                lines.append("Her node, klipte ayrı bir Lumetri Color katmanı olur ve katmanlar yazılış sırasıyla dizilir (Premiere'de gerçek bir node ekranı yoktur).")
         elif renkler:
             lines.append("Renk adımları yalnız ölçer (kare dışa aktarılır); hiçbir şey değişmez.")
     for sira, adim in enumerate(plan["adimlar"], 1):
@@ -8457,7 +8466,7 @@ def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
 # Eklenti dosyaları static/ altında düz durur (güncelleyici yalnız orayı bilir); .ccx paketi çalışma anında kurulur.
 
 PREMIERE_EKLENTI_ID = "com.dialab.premiere"
-PREMIERE_EKLENTI_SURUM = "0.2.1"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
+PREMIERE_EKLENTI_SURUM = "0.3.0"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
 PREMIERE_EKLENTI_DOSYALAR = {"index.html": "premiere_panel.html", "index.js": "premiere_panel.js"}
 
 
@@ -8475,10 +8484,10 @@ def premiere_manifest() -> dict[str, Any]:
                 "type": "panel",
                 "id": "dialabPanel",
                 "label": {"default": "Dialab"},
-                "minimumSize": {"width": 230, "height": 140},
-                "maximumSize": {"width": 800, "height": 900},
-                "preferredDockedSize": {"width": 280, "height": 220},
-                "preferredFloatingSize": {"width": 320, "height": 260},
+                "minimumSize": {"width": 240, "height": 260},
+                "maximumSize": {"width": 900, "height": 1200},
+                "preferredDockedSize": {"width": 320, "height": 520},
+                "preferredFloatingSize": {"width": 380, "height": 560},
             }
         ],
         "icons": [{"path": "icons/icon.png", "width": 24, "height": 24, "scale": [1], "theme": ["all"], "species": ["pluginList"]}],
