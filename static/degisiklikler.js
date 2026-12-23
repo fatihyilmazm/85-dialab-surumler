@@ -2,6 +2,7 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
+  {"surum": "0.69.0", "tarih": "2026-12-24", "tur": "surum", "ozet": "Premiere panelinin Renk sekmesi Resolve'daki Color Lab penceresine benziyor: Kamera listesi, Yoğunluk kaydırıcısı, büyük Rengi oluştur ve \"sadece istediğini ekle\" (Beyaz ayarı, Işık, Doygunluk).", "katki": "Fatih", "kayit": null},
   {"surum": "0.68.1", "tarih": "2026-12-24", "tur": "duzeltme", "ozet": "Premiere'de Hemen uygula daha sağlam: ekip artık tek klip için renk ve ölçümü tek planda yazıyor, yalnız ölçen planlar da onay beklemeden çalışıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.68.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Şef iş verirken ya da toplantı kurarken hangi düzenle çalışılacağını tek satırla söylüyor (ör. \"Düzen: sırayla, herkes öncekinin üstüne ekler\"); ek çağrı yok.", "katki": "Fatih", "kayit": null},
   {"surum": "0.67.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Premiere panelinde Rengi oluştur artık küçük renk planını beklemeden uygular (Hemen uygula açıkken Onayla gerekmez); büyük plan, işaret ya da içe aktarma yine onay bekler. Renk yine yalnız sıranın kopyasına yazılır, Cmd+Z geri alır.", "katki": "Fatih", "kayit": null},

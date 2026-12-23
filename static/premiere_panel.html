@@ -31,7 +31,14 @@
   button { margin-right: 6px; }
   #sekmeler button { margin-right: 4px; }
   #sekmeler .acik { font-weight: bold; }
-  #rengi-olustur { font-weight: bold; }
+  .baslik { margin: 8px 0 3px 0; font-size: 11px; letter-spacing: 1px; color: #9a9a9a; }
+  .baslik span { color: #e0a04a; font-weight: bold; letter-spacing: 0; }
+  select { width: 100%; box-sizing: border-box; }
+  input[type="range"] { width: 100%; box-sizing: border-box; }
+  #rengi-olustur { width: 100%; box-sizing: border-box; margin: 8px 0 4px 0; padding: 8px 0; font-size: 14px; font-weight: bold; background-color: #e0a04a; color: #1b1b1b; }
+  #hemen { width: 100%; box-sizing: border-box; margin: 2px 0; }
+  .secenekler label { margin-right: 10px; }
+  #secilenleri-ekle { width: 100%; box-sizing: border-box; margin: 4px 0; }
   #mesajlar { max-height: 200px; }
 </style>
 </head>
@@ -57,10 +64,32 @@
   <p id="hata" class="hata"></p>
   <p id="sekmeler"><button id="sekme-renk">Renk</button> <button id="sekme-sohbet">Sohbet</button> <button id="sekme-gelismis">Gelişmiş</button></p>
   <div id="sayfa-renk">
-    <p>Kamera <input id="kamera" type="text" value="" size="16"></p>
-    <p>Güç % <input id="guc" type="text" value="100" size="4"> <button id="rengi-olustur">Rengi oluştur</button></p>
-    <p><button id="hemen">Hemen uygula: açık</button></p>
-    <p class="soluk">Node değerlerini istersen Gelişmiş sekmesinden seç; boş bırakırsan ekip seçer. Küçük plan hemen uygulanır.</p>
+    <div class="baslik">1 · KAMERA</div>
+    <select id="kamera">
+      <option value="">Belirsiz (ekip ölçer)</option>
+      <option value="Sony S-Log3 SGamut3Cine">Sony S-Log3 SGamut3Cine</option>
+      <option value="Sony S-Log3 S-Gamut3">Sony S-Log3 S-Gamut3</option>
+      <option value="Sony S-Log2">Sony S-Log2</option>
+      <option value="ARRI LogC3">ARRI LogC3</option>
+      <option value="ARRI LogC4">ARRI LogC4</option>
+      <option value="RED Log3G10 REDWideGamutRGB">RED Log3G10 REDWideGamutRGB</option>
+      <option value="Blackmagic Film Gen 5">Blackmagic Film Gen 5</option>
+      <option value="Canon Log 3">Canon Log 3</option>
+      <option value="Panasonic V-Log">Panasonic V-Log</option>
+      <option value="DJI D-Log">DJI D-Log</option>
+      <option value="Apple Log">Apple Log</option>
+      <option value="Fujifilm F-Log2">Fujifilm F-Log2</option>
+      <option value="Nikon N-Log">Nikon N-Log</option>
+      <option value="Rec.709 (log değil)">Rec.709 (log değil)</option>
+    </select>
+    <div class="baslik">2 · YOĞUNLUK <span id="guc-deger">100</span></div>
+    <input id="guc" type="range" min="0" max="100" value="100">
+    <button id="rengi-olustur">Rengi oluştur</button>
+    <button id="hemen">Hemen uygula: açık</button>
+    <div class="baslik">YA DA SADECE İSTEDİĞİNİ EKLE</div>
+    <div class="secenekler"><label><input id="sec-denge" type="checkbox"> Beyaz ayarı</label><label><input id="sec-isik" type="checkbox"> Işık</label><label><input id="sec-doygunluk" type="checkbox"> Doygunluk</label></div>
+    <button id="secilenleri-ekle">Seçilenleri ekle</button>
+    <p class="soluk">Node değerlerini istersen Gelişmiş sekmesinden seç; boş bırakırsan ekip seçer.</p>
     <p id="son" class="soluk">Henüz iş yok.</p>
     <p id="surum" class="soluk"></p>
     <p class="soluk">Bu paneli açık bırak. Renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez. Geri almak için Cmd+Z.</p>

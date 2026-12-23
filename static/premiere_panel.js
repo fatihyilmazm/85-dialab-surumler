@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.4.9";
+const EKLENTI_SURUM = "0.5.0";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -212,7 +212,9 @@ async function durumYaz() {
     durum = {surum: 1, eklenti: EKLENTI_SURUM, zaman: Date.now(), proje: null, siralar: [], hata: kisalt(e && e.message ? e.message : e, 300)};
   }
   await jsonYaz(klasorYolu() + "/durum.json", durum);
-  ekrana("durum", durum.hata ? "Hata: " + durum.hata : (durum.proje ? "Bağlı: " + durum.proje : "Bağlı. Açık proje yok."));
+  const aktifSira = (durum.siralar || []).find((s) => s && s.aktif);
+  const siraYazi = aktifSira ? " · Sıra: " + kisalt(aktifSira.ad, 40) + (Array.isArray(aktifSira.klipler) ? " (" + aktifSira.klipler.length + " klip)" : "") : "";
+  ekrana("durum", durum.hata ? "Hata: " + durum.hata : (durum.proje ? "Bağlı: " + durum.proje + siraYazi : "Bağlı. Açık proje yok."));
 }
 
 // ---- plan doğrulama (Dialab da doğrular; burada ikinci kapı) ----------------------------------------
@@ -749,7 +751,7 @@ async function nodYenile() {
 }
 
 // Yazılan değerlerden ve Güç'ten ekibe giden tek mesaj. Hata varsa Error fırlatır (hiçbir şey gönderilmez).
-function renkMesaji() {
+function renkMesaji(secim) {
   const gucKutu = oge("guc");
   const gucHam = String((gucKutu && gucKutu.value) || "").trim();
   const guc = gucHam === "" ? 100 : (/^\d{1,3}$/.test(gucHam) ? Number(gucHam) : NaN);
@@ -780,6 +782,7 @@ function renkMesaji() {
   const metin = "[Premiere paneli] Rengi oluştur. Güç: %" + guc + "." + kameraNotu
     + (istenen.length > 0 ? " İstediğim değerler (aralığın dışına çıkma): " + istenen.join(" | ") + "." : " Değerleri sen seç.")
     + (not ? " Not: " + not.replace(/[\s.!?]+$/, "") + "." : "")
+    + (secim && secim.length > 0 ? " Planda YALNIZ şu node'lar: " + secim.join(", ") + " (başka node yazma)." : "")
     + " Node sırası: " + NODLAR.map((n) => n.ad).join(", ") + ". Premiere'de karşılığı olanlar (alan adları plandaki gibi): " + karsiliklar + ". Karşılığı olmayanları plana koyma, açıklamada öner."
     + " Planı yanıtının SONUNA ```arac bloğu olarak yaz (Premiere aracı, renk işlemi, olc: true). Hedef klip notumda yazıyorsa o, yazmıyorsa aktif sıranın ilk klibi."
     + " DURUM'da bir renk kopyası varsa planda sıra olarak o kopyanın adını yaz (aynı node adları aynı katmanları günceller, yeni kopya açılmaz); yoksa asıl sırayı yaz."
@@ -795,15 +798,31 @@ function hemenYaz() {
   yazi("hemen", "Hemen uygula: " + (HEMEN ? "açık" : "kapalı"));
 }
 
-async function renkOlustur() {
+// Resolve'daki Color Lab penceresindeki "ya da sadece istediğini ekle" (0.5.0): işaretlenen gruplar ilgili node'lara çevrilir, istek yine
+// tek mesajdır (ek çağrı yok). Stil/Look ve CST Premiere'de karşılıksız olduğu için seçenek yok.
+const SECENEKLER = [["sec-denge", "02 DENGE"], ["sec-isik", "05 KONTRAST"], ["sec-doygunluk", "06 DOYGUNLUK"]];
+
+async function secilenleriEkle() {
+  const secim = SECENEKLER.filter(([kimlik]) => { const o = oge(kimlik); return !!(o && o.checked); }).map(([, ad]) => ad);
+  if (secim.length === 0) { yazi("hata", "En az birini işaretle: Beyaz ayarı, Işık ya da Doygunluk."); return; }
+  await renkOlustur(secim);
+}
+
+function gucYaz() {
+  const o = oge("guc");
+  yazi("guc-deger", o ? String(o.value) : "");
+}
+
+async function renkOlustur(secim) {
   let metin = "";
-  try { metin = renkMesaji(); } catch (e) { yazi("hata", e && e.message ? e.message : String(e)); return; }
+  try { metin = renkMesaji(Array.isArray(secim) ? secim : null); } catch (e) { yazi("hata", e && e.message ? e.message : String(e)); return; }
   await sohbetIstegi("mesaj", {metin: metin, plan_iste: true, hemen: HEMEN});
   const notKutu = oge("yaz");
   if (notKutu) notKutu.value = "";
   yazi("hata", "");
   kapat("gonder", true);
   kapat("rengi-olustur", true);  // Dialab "ekip yazıyor" deyince zaten kapalı kalır; çift gönderme olmasın
+  kapat("secilenleri-ekle", true);
   sekmeSec("sohbet");  // ekip burada yazar
 }
 
@@ -935,6 +954,7 @@ function sohbetCiz(anlik) {
   yazi("is-durum", mesgul ? "Ekip yazıyor…" : "");
   kapat("gonder", mesgul);
   kapat("rengi-olustur", mesgul);
+  kapat("secilenleri-ekle", mesgul);
   const b = anlik.bekleyen && typeof anlik.bekleyen === "object" && typeof anlik.bekleyen.id === "string" ? anlik.bekleyen : null;
   if (b) {
     // Yeni plan, ya da istek yazılalı 4 sn geçti ve plan hâlâ bekliyor (Dialab reddetmiş olabilir: nedeni "hata" satırında): yeniden denenebilir.
@@ -999,7 +1019,14 @@ function sohbetBagla() {
   };
   tikla("baslat", () => sohbetIstegi("baslat"));
   tikla("gonder", sohbetGonder);
-  tikla("rengi-olustur", renkOlustur);
+  tikla("rengi-olustur", () => renkOlustur());
+  tikla("secilenleri-ekle", secilenleriEkle);
+  const gucKutu = oge("guc");
+  if (gucKutu) {
+    gucKutu.addEventListener("input", gucYaz);
+    gucKutu.addEventListener("change", gucYaz);
+  }
+  gucYaz();
   tikla("hemen", async () => { HEMEN = !HEMEN; hemenYaz(); });
   hemenYaz();
   tikla("sekme-renk", async () => sekmeSec("renk"));
