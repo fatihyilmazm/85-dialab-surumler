@@ -8703,6 +8703,9 @@ RESOLVE_ONBELLEK_SURE = 45  # saniye: aynı mesajın çağrıları Resolve'u yen
 RESOLVE_OKU_ZAMAN = 25
 RESOLVE_UYGULA_ZAMAN = 120
 RESOLVE_KILIT = threading.Lock()
+RESOLVE_UYGULA_KILIT = threading.Lock()  # Resolve'a aynı anda yalnız bir plan yazılır (çift tık, yenile ve tıkla, otomatik tur + elle)
+RESOLVE_SON: dict[str, Any] = {"parmak": "", "bitti": 0.0, "sonuc": None, "satirlar": []}
+RESOLVE_TEKRAR_SURE = 30  # saniye: yazan aynı plan bu süre içinde ikinci kez yazılmaz
 RESOLVE_ZINCIR_MAX = 12  # otomatik tur sayısının üst sınırı (her tur kendi çağrı sınırıyla çalışır)
 RESOLVE_ZINCIR_KISI = 4
 
@@ -8953,17 +8956,31 @@ def resolve_islem(body: Any) -> dict[str, Any]:
 
 
 def resolve_plani_uygula(plan: dict[str, Any], ayar: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """Doğrulanmış planı Resolve'a uygular; sonucu odaya "Resolve sonucu" olarak ve köprü klasörüne yazar."""
-    result = resolve_calistir("uygula", plan, ayar["serbest_proje"])
-    RESOLVE_ONBELLEK.update({"zaman": 0.0, "durum": None})
-    lines = resolve_sonuc_satirlari(plan, result)
-    text = "\n".join(lines)
-    try:
-        append_message("fatih", text, label="Resolve sonucu", olay={"tur": "resolve"})
-    except (OSError, ValueError):
-        pass
-    kopru_yaz("resolve", f"Resolve sonucu: {plan['ad']}", text)
-    return result, lines
+    """Doğrulanmış planı Resolve'a uygular; sonucu odaya "Resolve sonucu" olarak ve köprü klasörüne yazar.
+
+    Planlar sırayla yazılır. Resolve'a yazan aynı plan RESOLVE_TEKRAR_SURE içinde ikinci kez gelirse (çift tık, sayfayı
+    yenileyip yeniden tıklama, otomatik tur + elle) yeniden yazılmaz; ilk sonuç `tekrar` işaretiyle döner.
+    Hiçbir şey yazmayan planlar (yalnız ölçüm) ve Resolve'a hiç ulaşmamış denemeler her zaman yeniden çalışır."""
+    parmak = hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    yazar = any(step.get("islem") != "olc" for step in plan.get("adimlar") or [])
+    with RESOLVE_UYGULA_KILIT:
+        son = RESOLVE_SON
+        if yazar and son["sonuc"] is not None and son["parmak"] == parmak and time.time() - son["bitti"] < RESOLVE_TEKRAR_SURE:
+            return dict(son["sonuc"], tekrar=True), ["Bu plan az önce uygulandı; ikinci kez yazılmadı."] + list(son["satirlar"])
+        result = resolve_calistir("uygula", plan, ayar["serbest_proje"])
+        RESOLVE_ONBELLEK.update({"zaman": 0.0, "durum": None})
+        lines = resolve_sonuc_satirlari(plan, result)
+        text = "\n".join(lines)
+        try:
+            append_message("fatih", text, label="Resolve sonucu", olay={"tur": "resolve"})
+        except (OSError, ValueError):
+            pass
+        kopru_yaz("resolve", f"Resolve sonucu: {plan['ad']}", text)
+        if yazar and result.get("baglandi") is not False:
+            son.update(parmak=parmak, bitti=time.time(), sonuc=result, satirlar=lines)
+        else:
+            son.update(parmak="", bitti=0.0, sonuc=None, satirlar=[])
+        return result, lines
 
 
 RESOLVE_ZINCIR_METNI = (
