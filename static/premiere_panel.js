@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.5.0";
+const EKLENTI_SURUM = "0.5.1";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -39,6 +39,12 @@ let SON_IS = "-";
 let KLASOR = null;
 let CALISIYOR = false;
 let SON_DURUM_SURESI = 0;
+
+// 24 saatlik saat (Türkçe): toLocaleTimeString Premiere'de 12 saatlik "1:03:33 AM" veriyordu.
+function saatMetni(d) {
+  const iki = (n) => String(n).padStart(2, "0");
+  return iki(d.getHours()) + ":" + iki(d.getMinutes()) + ":" + iki(d.getSeconds());
+}
 
 function ekrana(kimlik, metin) {
   try {
@@ -640,7 +646,7 @@ async function planlariIsle() {
         ekrana("son", "Çalışıyor: " + plan.adimlar.length + " adım");
         sonuc = await planiUygula(plan);
       }
-      SON_IS = (sonuc.tamam ? "Tamam" : "Hata") + " (" + new Date().toLocaleTimeString() + ")";
+      SON_IS = (sonuc.tamam ? "Tamam" : "Hata") + " (" + saatMetni(new Date()) + ")";
       ekrana("son", "Son iş: " + SON_IS);
       await jsonYaz(klasorYolu() + "/giden/" + kimlik + ".json", sonuc);
     }
@@ -857,11 +863,20 @@ function sekmeSec(ad) {
     const o = oge("sekme-" + k);
     if (o) o.className = k === ad ? "acik" : "";
   }
+  if (ad === "sohbet") {
+    sohbetAltaKaydir();
+    setTimeout(sohbetAltaKaydir, 80);
+  }
 }
 
+// Boşken yer tutmaz (0.5.1, gerçek Premiere turu: üç boş kutu ~70 pt boşluk bırakıp Gelişmiş'te son alanı pencere dışına itiyordu).
+const BOSKEN_GIZLI = new Set(["is-durum", "hata"]);
 function yazi(kimlik, metin) {
   const o = oge(kimlik);
-  if (o) o.textContent = String(metin == null ? "" : metin);
+  if (!o) return;
+  const yazilan = String(metin == null ? "" : metin);
+  o.textContent = yazilan;
+  if (BOSKEN_GIZLI.has(kimlik)) o.style.display = yazilan.length > 0 ? "block" : "none";
 }
 
 function kapat(kimlik, kapali) {
@@ -888,6 +903,7 @@ function satirlarKutusu(kimlik, satirlar) {
   if (!o) return;
   bosalt(o);
   if (satirlar.length > 0) satirlarYaz(o, satirlar.join("\n"));
+  if (kimlik === "is") o.style.display = satirlar.length > 0 ? "block" : "none";
 }
 
 // sohbet.json: yok ya da bozuksa null; Dialab 20 sn'dir yazmıyorsa {eski: true}.
@@ -910,6 +926,13 @@ async function sohbetIstegi(tur, ek) {
 
 function metinKirp(deger, uzunluk) {
   return kisalt(typeof deger === "string" ? deger : "", uzunluk);
+}
+
+// Sohbet sekmesi en yeni mesajda açılır (0.5.1: gerçek Premiere'de en eskiden başlıyordu). Sekme gösterilince yerleşim biraz geç kurulur: ikinci kez de denenir.
+function sohbetAltaKaydir() {
+  const kap = oge("mesajlar");
+  if (!kap) return;
+  try { kap.scrollTop = kap.scrollHeight; } catch (e) { /* kaydırma yoksa önemli değil */ }
 }
 
 function sohbetCiz(anlik) {
@@ -948,7 +971,7 @@ function sohbetCiz(anlik) {
       satirlarYaz(d, metinKirp(m.metin, SOHBET_METIN_MAX));
       kap.appendChild(d);
     }
-    try { kap.scrollTop = kap.scrollHeight; } catch (e) { /* kaydırma yoksa önemli değil */ }
+    sohbetAltaKaydir();
   }
   const mesgul = anlik.mesgul === true;
   yazi("is-durum", mesgul ? "Ekip yazıyor…" : "");
@@ -972,7 +995,8 @@ function sohbetCiz(anlik) {
     SOHBET_ISTENDI = null;
     gorunur("bekleyen", false);
   }
-  const is_ = anlik.is && typeof anlik.is === "object" ? anlik.is : null;
+  // Onay bekleyen plan varken eski iş sonucu gösterilmez (0.5.1: kart + sonuç pencereyi doldurup Renk sekmesinin altını kesiyordu).
+  const is_ = !b && anlik.is && typeof anlik.is === "object" ? anlik.is : null;
   satirlarKutusu("is", is_ ? ["İş: " + metinKirp(is_.durum, 20)].concat(Array.isArray(is_.ozet) ? is_.ozet.slice(0, 12).map((x) => metinKirp(x, 300)) : []) : []);
   yazi("hata", metinKirp(anlik.hata, 300));
 }
@@ -1087,7 +1111,7 @@ async function basla() {
 
 if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
   // Deneme ortamı (Node): sahte modüllerle çağrılabilir.
-  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, sekmeSec, NODLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
+  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, sekmeSec, saatMetni, NODLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
 } else {
   basla();
 }

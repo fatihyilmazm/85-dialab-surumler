@@ -2,6 +2,7 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
+  {"surum": "0.70.1", "tarih": "2026-12-24", "tur": "duzeltme", "ozet": "Premiere panelinde gerçek denemede görülen kusurlar düzeltildi: boş kutular boşluk bırakmıyor, Gelişmiş sekmesinde son alanlar pencereye sığıyor, Sohbet en yeni mesajda açılıyor, saat 24 saatlik.", "katki": "Fatih", "kayit": null},
   {"surum": "0.70.0", "tarih": "2026-12-24", "tur": "surum", "ozet": "Yeni Şirket ekranı: Şef ortada, bütün projeler, odalar ve kişiler çevresinde, çalışan yol parlıyor ve \"kim ne yapıyor\" canlı yazıyor (yalnız bakmak için, çağrı harcamaz); haritaya beş yeni ücretsiz hazır şekil eklendi (Yaz-denetle-düzelt, Sen seç, Yan yana, Sorun çıkarsa ikinci göz, Kısa zincir).", "katki": "Fatih", "kayit": null},
   {"surum": "0.69.0", "tarih": "2026-12-24", "tur": "surum", "ozet": "Premiere panelinin Renk sekmesi Resolve'daki Color Lab penceresine benziyor: Kamera listesi, Yoğunluk kaydırıcısı, büyük Rengi oluştur ve \"sadece istediğini ekle\" (Beyaz ayarı, Işık, Doygunluk).", "katki": "Fatih", "kayit": null},
   {"surum": "0.68.1", "tarih": "2026-12-24", "tur": "duzeltme", "ozet": "Premiere'de Hemen uygula daha sağlam: ekip artık tek klip için renk ve ölçümü tek planda yazıyor, yalnız ölçen planlar da onay beklemeden çalışıyor.", "katki": "Fatih", "kayit": null},

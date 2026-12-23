@@ -11871,7 +11871,7 @@ def premiere_sohbet_tara() -> None:
 
 
 def premiere_sohbet_metin(govde: str) -> str:
-    metin = PREMIERE_SOHBET_PLAN_BLOK.sub("[Plan hazır: onay kartı panelin en üstünde]", govde).strip()
+    metin = PREMIERE_SOHBET_PLAN_BLOK.sub("[Plan hazırlandı; onay gerekirse panelin üstünde görünür]", govde).strip()
     return metin[:PREMIERE_SOHBET_METIN]
 
 

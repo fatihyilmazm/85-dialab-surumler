@@ -14,10 +14,10 @@
   .mesaj.sen { background: #2c3e55; }
   .mesaj.ekip { background: #333333; }
   .mesaj.arac { background: #2d4a35; }
-  .nod { padding: 1px 6px; line-height: 1.25; cursor: pointer; border-radius: 3px; }
+  .nod { padding: 1px 6px; line-height: 1.2; cursor: pointer; border-radius: 3px; }
   .nod.secili { background: #2c3e55; }
   .nod.bos { color: #7a7a7a; }
-  #nod-detay { margin: 6px 0; }
+  #nod-detay { margin: 6px 0; max-height: 210px; overflow-y: auto; }
   #nod-detay .ad { font-weight: bold; margin-bottom: 4px; }
   #nod-detay .alan { display: flex; flex-direction: row; align-items: center; margin: 2px 0; }
   #nod-detay .alan span { width: 76px; flex-shrink: 0; }
@@ -25,8 +25,8 @@
   #nodlar { border: 1px solid #5a5a5a; border-radius: 4px; padding: 6px; margin: 6px 0; }
   #bekleyen { border: 1px solid #5a5a5a; border-radius: 4px; padding: 8px; margin: 8px 0; }
   #plan-ad { font-weight: bold; margin-bottom: 4px; }
-  #plan-ozet { color: #cfcfcf; margin-bottom: 6px; max-height: 110px; overflow-y: auto; }
-  #is { max-height: 72px; overflow-y: auto; }
+  #plan-ozet { color: #cfcfcf; margin-bottom: 6px; max-height: 80px; overflow-y: auto; }
+  #is { max-height: 48px; overflow-y: auto; }
   textarea { width: 100%; max-width: 100%; height: 64px; box-sizing: border-box; margin: 6px 0 4px 0; }
   button { margin-right: 6px; }
   #sekmeler button { margin-right: 4px; }
@@ -59,9 +59,9 @@
     <button id="onayla">Onayla ve uygula</button>
     <button id="vazgec">Vazgeç</button>
   </div>
-  <p id="is-durum" class="soluk"></p>
-  <div id="is" class="soluk"></div>
-  <p id="hata" class="hata"></p>
+  <p id="is-durum" class="soluk" style="display:none"></p>
+  <div id="is" class="soluk" style="display:none"></div>
+  <p id="hata" class="hata" style="display:none"></p>
   <p id="sekmeler"><button id="sekme-renk">Renk</button> <button id="sekme-sohbet">Sohbet</button> <button id="sekme-gelismis">Gelişmiş</button></p>
   <div id="sayfa-renk">
     <div class="baslik">1 · KAMERA</div>
@@ -89,20 +89,19 @@
     <div class="baslik">YA DA SADECE İSTEDİĞİNİ EKLE</div>
     <div class="secenekler"><label><input id="sec-denge" type="checkbox"> Beyaz ayarı</label><label><input id="sec-isik" type="checkbox"> Işık</label><label><input id="sec-doygunluk" type="checkbox"> Doygunluk</label></div>
     <button id="secilenleri-ekle">Seçilenleri ekle</button>
-    <p class="soluk">Node değerlerini istersen Gelişmiş sekmesinden seç; boş bırakırsan ekip seçer.</p>
     <p id="son" class="soluk">Henüz iş yok.</p>
     <p id="surum" class="soluk"></p>
-    <p class="soluk">Bu paneli açık bırak. Renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez. Geri almak için Cmd+Z.</p>
+    <p class="soluk">Yalnız sıranın kopyasına yazar. Geri al: Cmd+Z.</p>
   </div>
   <div id="sayfa-gelismis" style="display:none">
     <div id="nodlar">
-      <p class="soluk">Node'lar: her biri ayrı Lumetri katmanı. Boş alanı ekip seçer.</p>
+      <p class="soluk">Her node ayrı Lumetri. Boş alanı ekip seçer.</p>
       <div id="nod-liste"></div>
       <div id="nod-detay"></div>
     </div>
   </div>
   <div id="sayfa-sohbet" style="display:none">
-    <p class="soluk">Renk sekmesindeki değerler ve buradaki not ekibe gider; Hemen uygula kapalıysa ya da plan büyükse plan yine senin onayını bekler.</p>
+    <p class="soluk">Renk sekmesindeki değerler ve buradaki not ekibe gider; Hemen uygula kapalıysa ya da plan büyükse plan yine senin onayını bekler. Renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez; bu paneli açık bırak.</p>
     <div id="mesajlar"></div>
     <textarea id="yaz" rows="3" maxlength="4000" placeholder="Color Lab ekibine yaz (Cmd+Enter gönderir)"></textarea>
     <button id="gonder">Gönder</button>
