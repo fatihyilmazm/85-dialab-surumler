@@ -7959,7 +7959,8 @@ ARAC_PREMIERE_HEMEN_ADIM = 12  # 11 node + bir pay; tek klip
 def arac_premiere_hemen_uygun(plan: dict) -> str:
     """Doğrulanmış Premiere planı Onayla beklemeden uygulanabilir mi? Uygunsa "", değilse nedeni (kısa Türkçe cümle).
 
-    Yalnız renk adımları, tek klip (iz + başlangıç aynı), en çok ARAC_PREMIERE_HEMEN_ADIM adım ve her değer küçük aralıkta olmalı.
+    Yalnız renk adımları, renk değeri tek klibe (iz + başlangıç aynı; yalnız ölçen adımlar her klipte olabilir), en çok ARAC_PREMIERE_HEMEN_ADIM adım
+    ve her değer küçük aralıkta olmalı.
     İşaret ve içe aktarma hiçbir zaman kendiliğinden gitmez. Renk zaten yalnız sıranın kopyasına yazılır ve Cmd+Z ile geri alınır."""
     if plan.get("arac") != "premiere":
         return "plan Premiere planı değil"
@@ -7968,7 +7969,9 @@ def arac_premiere_hemen_uygun(plan: dict) -> str:
         return f"plan {ARAC_PREMIERE_HEMEN_ADIM} adımdan uzun"
     if any(a.get("islem") != "renk" for a in adimlar):
         return "planda renk dışında iş var (işaret ya da içe aktarma)"
-    if len({(a.get("iz"), a.get("bas")) for a in adimlar}) > 1:
+    # Yalnız ölçen adım (renk değeri yok, olc) hiçbir şeyi değiştirmez: her klipte serbest. Renk değeri tek klibe gidebilir.
+    renkli = [a for a in adimlar if any(a.get(alan) is not None for alan in ARAC_PREMIERE_RENK)]
+    if len({(a.get("iz"), a.get("bas")) for a in renkli}) > 1:
         return "plan birden çok klibe renk veriyor"
     for a in adimlar:
         for alan, (alt, ust) in ARAC_PREMIERE_HEMEN.items():

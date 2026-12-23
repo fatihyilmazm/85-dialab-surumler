@@ -11556,6 +11556,13 @@ def premiere_plan_yazari(config: dict[str, Any]) -> str | None:
     return next((t for t in acik if "premiere" in t), None)
 
 
+# Hemen uygula açıkken isteme eklenir (0.67.1): gerçek denemede ekip (Kamera boşken) yalnız ölçen iki klipli plan yazdı, renk gelmedi.
+PREMIERE_HEMEN_ISTEM = (
+    " Hemen uygulanacak: tek plan yaz, planda renk değeri yalnız tek klibe olsun (tek klip) ve o klip için aynı planda bir ölçüm adımı (olc: true) da koy;"
+    " ayrı ölçüm planı yazma, ölçüm sonucu uygulamadan sonra gelir. Kamera belirsizse ölçmeyi beklemeden küçük değerler yaz."
+)
+
+
 def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False, hemen: bool = False) -> None:
     hedef = premiere_sohbet_hedef()
     if hedef is None:
@@ -11572,6 +11579,8 @@ def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False, hemen: bool = False
         config = room_config_for(room)
     except RuntimeError as exc:
         raise ValueError(str(exc)) from None
+    if plan_iste and hemen:
+        metin += PREMIERE_HEMEN_ISTEM
     if plan_iste and not MENTION_ANY.search(metin):  # kendi @etiketi varsa ona dokunulmaz
         yazar = premiere_plan_yazari(config)
         if yazar:
