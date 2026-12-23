@@ -408,7 +408,9 @@ function renderCost() {
   if (!lastEstimate) return;
   if (lastEstimate.kapi) {
     ui.costLine.textContent = lastEstimate.motor
-      ? `Şef: 1 çağrı · ekiplere iş vermeden önce sorar${realCallsText()}`
+      ? lastEstimate.oto
+        ? `Şef: 1 çağrı · gerekince ekipleri kendisi başlatır${realCallsText()}`
+        : `Şef: 1 çağrı · ekiplere iş vermeden önce sorar${realCallsText()}`
       : "Bağlı yapay zekâ yok: Şef yalnız yol gösterir (ücretsiz).";
     ui.costLine.classList.toggle("high", false);
     ui.costLine.title = "";
