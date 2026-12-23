@@ -5720,8 +5720,9 @@ def harita_maliyet(edges: list[dict], kisiler: list[dict]) -> dict:
     return {"kisi": len(low), "en_cok": len(high)}
 
 
-def _secenek(ad: str, neden: str, edges: list[dict], kisiler: list[dict], yeni=None, cikar=None) -> dict:
+def _secenek(ad: str, neden: str, edges: list[dict], kisiler: list[dict], yeni=None, cikar=None, kimlik: str = "") -> dict:
     return {
+        "id": kimlik,
         "ad": ad,
         "neden": neden,
         "baglar": edges,
@@ -5729,6 +5730,30 @@ def _secenek(ad: str, neden: str, edges: list[dict], kisiler: list[dict], yeni=N
         "cikar": cikar or [],
         "maliyet": harita_maliyet(edges, kisiler),
     }
+
+
+# Şef ekip kurarken bu kimliklerden birini seçebilir (EKIP satırının 4. alanı); kimlikler harita_sekilleri'nde.
+SEKIL_IDLERI = (
+    "sirayla", "bagimsiz", "taslak-elestiri", "yalin", "denetle", "sen-sec", "ikinci-goz", "yan-yana", "kisa-zincir",
+)
+KAPI_SEKIL_ISTEM = (
+    "  EKIP satırının isteğe bağlı 4. alanı düzendir (ücretsiz, çağrıyı artırmaz, boşsa uygulama seçer; kullanıcı haritadan değiştirir): "
+    "sirayla (herkes öncekinin üstüne koyar), bagimsiz (ayrı düşünür, sonda toparlanır), taslak-elestiri (biri taslak yazar, ötekiler bakar), "
+    "yalin (yalnız ilk ve son kişi konuşur), denetle (yazar, denetler, düzeltir; 3 kişi), sen-sec (toparlamadan önce kullanıcıya sorulur), "
+    "ikinci-goz (ikinci kişi yalnız sorun çıkarsa konuşur), yan-yana (toparlama yok), kisa-zincir (yalnız kararlar taşınır). "
+    "Kullanıcı \"onayımı al\" ya da \"en ucuzu\" derse ona göre seç; yoksa alanı boş bırak."
+)
+
+
+def sekil_bul(text: Any) -> str:
+    """\"Sen seç\", \"kısa zincir\", \"ikinci_goz\" gibi yazılışı kimliğe çevirir; bilinmiyorsa boş."""
+    key = re.sub(r"[\s_]+", "-", bilgi_fold(str(text or "")).strip(" .;:"))
+    return key if key in SEKIL_IDLERI else ""
+
+
+def harita_sekil_sec(kisiler: list[dict], kimlik: str) -> dict | None:
+    """Bu kadroyla kurulabilen şekillerden kimliği verileni (yoksa None)."""
+    return next((s for s in harita_sekilleri(kisiler) if s.get("id") == kimlik), None)
 
 
 def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
@@ -5745,13 +5770,13 @@ def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
     options.append(_secenek(
         "Sırayla, üst üste",
         "Herkes öncekinin yazdığını görüp üstüne koyar. Bir metni ya da planı adım adım geliştirmek için.",
-        harita_otomatik([{"ad": k["ad"], "son": k.get("son")} for k in kisiler], "sirayla"), kisiler,
+        harita_otomatik([{"ad": k["ad"], "son": k.get("son")} for k in kisiler], "sirayla"), kisiler, kimlik="sirayla",
     ))
     if len(makers) >= 2 and closers:
         options.append(_secenek(
             "Bağımsız düşün, sonra toparla",
             "Üretenler birbirini görmeden düşünür, toparlayan birleştirir. Farklı fikir ve gerçek uzlaşı için.",
-            harita_otomatik([{"ad": k["ad"], "son": k.get("son")} for k in kisiler], "bagimsiz"), kisiler,
+            harita_otomatik([{"ad": k["ad"], "son": k.get("son")} for k in kisiler], "bagimsiz"), kisiler, kimlik="bagimsiz",
         ))
     if len(makers) >= 3 and closers:
         edges: list[dict] = []
@@ -5765,7 +5790,7 @@ def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
         options.append(_secenek(
             "Önce taslak, sonra paralel eleştiri",
             f"{makers[0]} taslağı yazar; ötekiler birbirini görmeden ona bakar; toparlayan son hâli yazar.",
-            edges, kisiler,
+            edges, kisiler, kimlik="taslak-elestiri",
         ))
     if len(makers) >= 2 and closers:
         edges = []
@@ -5775,7 +5800,7 @@ def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
         options.append(_secenek(
             "Yalın, en az çağrı",
             f"Yalnız {makers[0]} ve {closers[-1]} konuşur; ötekiler oka bağlı olmadığı için kredi harcamaz.",
-            edges, kisiler,
+            edges, kisiler, kimlik="yalin",
         ))
     # Daha çok birleşim (hepsi ücretsiz: yalnız ok ve ayar değişir, kişi eklenmez, çağrı en çok kişi sayısı kadardır).
     plain = [k["ad"] for k in kisiler if not k.get("son") and not k.get("tetik")]
@@ -5792,7 +5817,7 @@ def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
         options.append(_secenek(
             "Yaz, denetle, düzelt",
             f"{pool[0]} yazar, {pool[1]} onu denetler, {closers[0]} ikisini görüp düzeltir. Üç kişilik temiz bir hat.",
-            edges, kisiler,
+            edges, kisiler, kimlik="denetle",
         ))
         edges = []
         for name in pool[:4]:
@@ -5804,7 +5829,7 @@ def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
         options.append(_secenek(
             "Sen seç, sonra toparlansın",
             f"Önce herkes ayrı düşünür; {closers[0]} çalışmadan önce sana sorar. Beğenmezsen orada biter, toparlama çağrısı harcanmaz.",
-            edges, kisiler,
+            edges, kisiler, kimlik="sen-sec",
         ))
         edges = []
         add(HARITA_MOD, pool[0], edges)
@@ -5817,7 +5842,7 @@ def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
         options.append(_secenek(
             "Sorun çıkarsa ikinci göz",
             f"{pool[0]} yazar; {pool[1]} yalnız {pool[0]}'in yazdığında risk, sorun ya da eksik geçerse konuşur. Sorun yoksa bir çağrı kalır.",
-            edges, kisiler,
+            edges, kisiler, kimlik="ikinci-goz",
         ))
     if len(pool) >= 2:
         edges = []
@@ -5827,7 +5852,7 @@ def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
         options.append(_secenek(
             "Yan yana, toparlama yok",
             "Herkes birbirini görmeden kendi cevabını yazar; seçeneklere sen bakıp karar verirsin. Toparlama çağrısı yok.",
-            edges, kisiler,
+            edges, kisiler, kimlik="yan-yana",
         ))
     chain = makers + closers
     if len(chain) >= 2:
@@ -5839,7 +5864,7 @@ def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
         options.append(_secenek(
             "Kısa zincir, yalnız kararlar",
             "Herkes öncekinin yalnız kararlarını görür, bütün metnini değil. Çağrı sayısı aynı, istemler kısa kalır.",
-            edges, kisiler,
+            edges, kisiler, kimlik="kisa-zincir",
         ))
     return options
 
@@ -6317,6 +6342,7 @@ KONU: proje adı | paket | iş açıklaması
 EKIP: proje adı | oda adı | odanın amacı
 KİŞİ: ad | claude, gpt ya da gemini | görevi (o kişiye "sen" diye, 1-3 cümle)
   Kişiye özel odaları ve ekibi sen yazarsın (kurmak ücretsiz); paketlere bağlı değilsin, her meslek ve iş olur. Her kişiye işine en uygun yapay zekâyı ver; son kişi en güçlü modelle yazar. Kullanıcı kendine özel ekip isterse ya da işi pakete tam uymuyorsa paket yerine bunu kullan. KİŞİ satırları odasının hemen altında olur, son kişi toparlar. En çok {OZEL_ODA_MAX} oda, odada 2-{OZEL_KISI_MAX} kişi; gereksiz kişi açma (konuşan her kişi 1 çağrı). Proje yoksa açılır.
+{KAPI_SEKIL_ISTEM}
 TOPLANTI: tür | kişiler (virgülle, boşsa türün kişileri) | gündem | proje adı (boşsa son çalışılan ya da yeni)
   Toplantı odası kurar ve kullanıcıyı oraya götürür (kurmak ücretsiz; konuşmak çağrı harcar). Türler:
 {meetings}
@@ -6437,9 +6463,14 @@ def kapi_coz(text: str, en_cok: int = KAPI_EYLEM_MAX) -> dict:
             if name:
                 actions.append({"tur": "konu", "ad": name[:60], "paket": paket_bul(pack), "is": job[:KAPI_METIN_MAX]})
         elif key == "ekip":
-            topic, name, purpose = _kapi_parcalar(value, 3)
+            topic, name, purpose, shape = _kapi_parcalar(value, 4)
+            if shape and not sekil_bul(shape):
+                purpose, shape = f"{purpose} | {shape}", ""  # amaçta " | " varmış: eskisi gibi tek amaç
             if topic and name and sum(a["tur"] == "ekip" for a in actions) < OZEL_ODA_MAX:
-                team = {"tur": "ekip", "konu": topic[:60], "ad": name[:60], "amac": purpose[:KAPI_METIN_MAX], "uyeler": []}
+                team = {
+                    "tur": "ekip", "konu": topic[:60], "ad": name[:60], "amac": purpose[:KAPI_METIN_MAX],
+                    "duzen": sekil_bul(shape), "uyeler": [],
+                }
                 actions.append(team)
         elif key == "toplanti":
             kind, people, agenda, topic = _kapi_parcalar(value, 4)

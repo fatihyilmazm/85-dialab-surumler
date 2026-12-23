@@ -3218,6 +3218,9 @@ window.DIL_EN = {
 "{0} kişilik kadro · {1}": "{0} people on the roster · {1}",
 "{0} iş onay bekliyor": "{0} jobs are waiting for your approval",
 "{0}/{1} yapı taşı kullanımda": "{0} of {1} building blocks in use",
+"• Düzen, {0}: {1}. Mesaj başına {2} çağrı.": "• Setup, {0}: {1}. {2} calls per message.",
+"• Düzen, {0}: {1}. Mesaj başına {2}, en çok {3} çağrı.": "• Setup, {0}: {1}. {2} calls per message, up to {3}.",
+"• {0}: istenen düzen bu kadroyla kurulamadı; otomatik düzenle kurdum.": "• {0}: the setup you asked for doesn't fit this cast; I built it with the automatic setup.",
 "{0} yazar, {1} onu denetler, {2} ikisini görüp düzeltir. Üç kişilik temiz bir hat.": "{0} writes, {1} checks it, {2} sees both and fixes it. A clean line of three.",
 "Önce herkes ayrı düşünür; {0} çalışmadan önce sana sorar. Beğenmezsen orada biter, toparlama çağrısı harcanmaz.": "Everyone thinks separately first; {0} asks you before working. If you don't like it, it ends there and the wrap-up call is not spent.",
 "{0} yazar; {1} yalnız {2}'in yazdığında risk, sorun ya da eksik geçerse konuşur. Sorun yoksa bir çağrı kalır.": "{0} writes; {1} speaks only if {2}'s text mentions a risk, problem or gap. If there is no problem, one call is saved."

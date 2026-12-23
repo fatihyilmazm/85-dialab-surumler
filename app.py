@@ -6953,6 +6953,7 @@ def front_team(rooms: list[dict[str, Any]], made: dict[str, str]) -> list[str]:
     ready = [m for m in MODEL_ORDER if available.get(m, {}).get("available")]
     taken = {konular._ad_anahtar(r["name"]) for r in topic["rooms"]}
     fresh: list[dict[str, Any]] = []
+    shape_lines: list[str] = []
     for room in rooms:
         members, names = [], set()
         for person in room["uyeler"]:
@@ -6969,13 +6970,24 @@ def front_team(rooms: list[dict[str, Any]], made: dict[str, str]) -> list[str]:
             taken.add(room_key)
             members[-1]["son"] = len(members) > 1
             members[-1]["seviye"] = "guclu"  # işi toparlayan en güçlü modelle yazar
-            fresh.append({"ad": room["ad"], "amac": room["amac"], "uyeler": members})
+            item = {"ad": room["ad"], "amac": room["amac"], "uyeler": members}
+            if room.get("duzen"):  # Şef hazır şekillerden birini seçti: ücretsiz, kimse eklenmez, çağrı artmaz
+                shape = konular.harita_sekil_sec(members, room["duzen"])
+                if shape:
+                    item["harita"] = shape["baglar"]
+                    cost = shape["maliyet"]
+                    calls = f"{cost['kisi']}, en çok {cost['en_cok']}" if cost["en_cok"] > cost["kisi"] else f"{cost['kisi']}"
+                    shape_lines.append(f"• Düzen, {room['ad']}: {shape['ad']}. Mesaj başına {calls} çağrı.")
+                else:
+                    shape_lines.append(f"• {room['ad']}: istenen düzen bu kadroyla kurulamadı; otomatik düzenle kurdum.")
+            fresh.append(item)
     if fresh:
         ortam = konular.ortam_dogrula({"odalar": fresh, "sinir": OZEL_SINIR if created else 0})
         with file_lock:
             ortam_build("", ortam, topic=topic["id"], activate=False)
         people = sum(len(r["uyeler"]) for r in fresh)
         lines.append(f"✓ {topic['name']}: {len(fresh)} oda, {people} kişilik özel ekip kurdum ({', '.join(r['ad'] for r in fresh)}).")
+        lines.extend(shape_lines)
         remember_work_topic(topic["id"])
     return lines
 
