@@ -2499,7 +2499,13 @@ window.DIL_EN = {
 "Güçlü yanı:": "Strengths:",
 "Kişiliğe ekle": "Add to personality",
 "Bu zaten kişilikte yazılı.": "This is already in the personality.",
-"Kişiliğe eklendi. Kaydedince geçerli olur.": "Added to the personality. Takes effect once you save."
+"Kişiliğe eklendi. Kaydedince geçerli olur.": "Added to the personality. Takes effect once you save.",
+"• Düzen: tek kişi yapacak, ekip toplamaya gerek yok.": "• Setup: one person does it, no need to gather a team.",
+"• Düzen: Moderatör yönlendirir, yalnız gereken kişiler konuşur.": "• Setup: the Moderator steers it, only the people needed speak.",
+"• Düzen: odanın haritasındaki sırayla, harita öyle çizilmiş.": "• Setup: in the order of the room's map, as the map is drawn.",
+"• Düzen: sırayla, herkes öncekinin üstüne ekler.": "• Setup: one after another, each builds on the one before.",
+"• Düzen: önce herkes ayrı düşünür, fikirler benzemesin; sonda biri birleştirir.": "• Setup: everyone thinks apart first so ideas stay different; one joins them at the end.",
+"• Düzen: elden ele, her kişi kendi adımını yapıp devreder.": "• Setup: hand to hand, each does their own step and passes it on."
 },
 "k": {
 "Belge: {0}": "Document: {0}",

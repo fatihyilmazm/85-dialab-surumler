@@ -6849,6 +6849,35 @@ def front_team(rooms: list[dict[str, Any]], made: dict[str, str]) -> list[str]:
     return lines
 
 
+# Şef'in iş verirken söylediği düzen satırı. Koddan çıkar: model çağrısı yok, Şef'in istemi uzamaz.
+SEF_DUZEN = {
+    "tek": "tek kişi yapacak, ekip toplamaya gerek yok.",
+    "moderator": "Moderatör yönlendirir, yalnız gereken kişiler konuşur.",
+    "harita": "odanın haritasındaki sırayla, harita öyle çizilmiş.",
+    "sirayla": "sırayla, herkes öncekinin üstüne ekler.",
+    "bagimsiz": "önce herkes ayrı düşünür, fikirler benzemesin; sonda biri birleştirir.",
+    "devir": "elden ele, her kişi kendi adımını yapıp devreder.",
+}
+
+
+def sef_duzen(topic_id: str, room: str, task: str) -> str:
+    """Görev bu odaya verilince işin hangi düzenle yürüyeceği (çalıştırmadaki kurallarla aynı)."""
+    with odada(room_ctx(topic_id, room)):
+        config = load_effective_config()
+        info = plan_for(task, config)
+        present = [p for p in participants(config) if p["acik"]]
+        moderated = is_moderated(topic_id) and (len(present) > 1 or child_rooms(topic_entry(topic_id), room))
+        if not info["directed"] and (moderator_applies(config, [], present) or moderated):
+            key = "moderator"
+        elif len(info["plan"]) == 1:
+            key = "tek"
+        elif not info["directed"] and room_graph(config) is not None:
+            key = "harita"
+        else:
+            key = resolve_mode(config, task, info)
+    return f"• Düzen: {SEF_DUZEN[key]}"
+
+
 def front_meeting(action: dict[str, Any], made: dict[str, str]) -> str:
     """TOPLANTI eylemi: toplantı odası (moderatörlü konuda ana odanın altında), kişiler, açılış mesajı;
     kullanıcı oraya götürülür. Kurmak ücretsizdir, konuşmak çağrı harcar."""
@@ -6888,7 +6917,8 @@ def front_meeting(action: dict[str, Any], made: dict[str, str]) -> str:
             )
     go_to(topic["id"], room)
     add_front_card("toplanti", f"{name} ({topic['name']})", konu=topic["id"], oda=room, durum="bilgi")
-    return f"✓ {kind['ad']} kurdum ({topic['name']}): {', '.join(m['ad'] for m in members)}. Seni toplantıya götürüyorum."
+    said = f"✓ {kind['ad']} kurdum ({topic['name']}): {', '.join(m['ad'] for m in members)}. Seni toplantıya götürüyorum."
+    return f"{said}\n{sef_duzen(topic['id'], room, agenda)}"
 
 
 def technician() -> tuple[list[str], list[dict[str, str]]]:
@@ -8724,10 +8754,12 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
                         set_front_card(card["id"], "sirada")  # Şef'in bu mesajı bitince başlar
                         sef_yaz(cagri=sef_ayar()["cagri"] + cost)
                         lines.append(f"▶ Kendim başlatıyorum: {card['baslik']} (en çok {cost} çağrı). Durdurmak için Durdur'a bas.")
+                        lines.append(sef_duzen(topic["id"], room, task))
                         continue
                     if why:
                         lines.append(f"• {why}")
                     lines.append(f"• İşi {who or topic['name'] + ' ekibine'} vermek için onayını bekliyorum (en çok {cost} çağrı). Kartta Başlat'a bas ya da \"başlat\" de.")
+                    lines.append(sef_duzen(topic["id"], room, task))
             elif kind == "ekran":
                 add_front_card("ekran", konular.KAPI_EKRANLAR[action["ekran"]], ekran=action["ekran"])
             elif kind in ("hata", "oneri"):
