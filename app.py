@@ -7604,6 +7604,242 @@ def _gel_baslat(args, kaynak):
     return f"Geliştirici şu işi yapsın (kredi harcar): {text[:200]}{publish}", True, run
 
 
+# ---- Bilgisayar işleri: Mac'teki Claude Code -------------------------------------------------------------
+# Moderatör'ün "bilgisayar.is" işi: kullanıcının seçtiği tek klasörde Claude Code dosya okur, yazar, komut çalıştırır.
+# Varsayılan kapalı (klasör yok); klasörü yalnız kullanıcı seçer; her iş onay kartında tam metniyle bekler.
+
+BILGISAYAR_DOSYA = "bilgisayar.json"
+BILGISAYAR_HAZIR_KLASOR = "Dialab_Isler"
+BILGISAYAR_EN_AZ = (2, 1, 345)  # kum havuzu ve klasör dışını okumama ayarları bu sürümde güvenilir
+BILGISAYAR_ZAMAN = 15 * 60
+BILGISAYAR_CIKTI_MAX = 4000
+# Kum havuzu yoksa Claude Code hiç başlamaz; komutlar yalnız klasöre yazar, internete çıkamaz, kum havuzu dışına çıkamaz.
+BILGISAYAR_AYARLARI = {
+    "sandbox": {
+        "enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+        "failIfUnavailable": True, "network": {"strictAllowlist": True},
+    },
+    "permissions": {"blockReadsOutsideWorkingDirectories": True},
+}
+
+
+def bilgisayar_ayar() -> dict[str, str]:
+    try:
+        raw = json.loads((DATA_DIR / BILGISAYAR_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    folder = raw.get("klasor") if isinstance(raw, dict) else ""
+    return {"klasor": folder if isinstance(folder, str) else ""}
+
+
+def _icinde(inner: Path, outer: Path) -> bool:
+    """inner, outer'ın kendisi ya da altında mı (büyük küçük harf ve bağlantı farkına bakmadan)."""
+    for candidate in (inner, *inner.parents):
+        try:
+            if os.path.samefile(candidate, outer):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def bilgisayar_klasor_denetle(raw: Any) -> Path:
+    """Yalnız ev klasörünün (ya da takılı diskin) içindeki sıradan bir klasör; Dialab'ın kendi dosyaları olmaz."""
+    value = raw.strip() if isinstance(raw, str) else ""
+    if not value or len(value) > 300 or any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+        raise ValueError("Klasör yolu boş ya da geçersiz.")
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        raise ValueError("Klasörün tam yolunu yaz (örnek: /Users/ad/Dialab_Isler).")
+    try:
+        path = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise ValueError("Klasör bulunamadı.") from None
+    if not path.is_dir():
+        raise ValueError("Bu bir klasör değil.")
+    home = Path.home().resolve()
+    if home in path.parents:
+        parts = path.relative_to(home).parts
+    elif len(path.parts) > 3 and path.parts[1] == "Volumes":
+        parts = path.parts[3:]
+    else:
+        raise ValueError("Ev klasörünün içinde bir klasör seç (evin tamamı olmaz).")
+    if parts[0].casefold() == "library" or any(part.startswith(".") for part in parts):
+        raise ValueError("Gizli ya da sistem klasörü olmaz.")
+    bridge = kopru_ayar()["klasor"]
+    for own in (ROOT, DATA_DIR, Path(bridge).expanduser() if bridge else None):
+        if own is not None and own.exists() and (_icinde(path, own) or _icinde(own, path)):
+            raise ValueError("Dialab'ın kendi dosyalarını ya da köprü klasörünü içeren klasör olmaz.")
+    return path
+
+
+def bilgisayar_klasoru() -> Path:
+    folder = bilgisayar_ayar()["klasor"]
+    if not folder:
+        raise ValueError("Önce Ayarlar › Araçlar'da iş klasörünü seç (tek dokunuş: Hazır klasör kur).")
+    return bilgisayar_klasor_denetle(folder)
+
+
+def bilgisayar_claude() -> str:
+    """Kurulu Claude Code'un sürümü; yoksa ya da eskiyse ValueError."""
+    extend_path()
+    if shutil.which("claude") is None:
+        raise ValueError("Claude Code kurulu değil. Ayarlar › Yapay zekâ bağlantıları'ndan bağla.")
+    code, out = _komut(["claude", "--version"], timeout=30)
+    found = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+    if code != 0 or found is None or tuple(int(x) for x in found.groups()) < BILGISAYAR_EN_AZ:
+        need = ".".join(str(x) for x in BILGISAYAR_EN_AZ)
+        raise ValueError(f"Claude Code eski ya da çalışmıyor; güncelle (en az {need}).")
+    return found.group(0)
+
+
+def bilgisayar_durum() -> dict[str, str]:
+    result = {"klasor": bilgisayar_ayar()["klasor"], "claude": "", "sorun": ""}
+    try:
+        result["claude"] = bilgisayar_claude()
+    except ValueError as exc:
+        result["sorun"] = str(exc)
+    return result
+
+
+def bilgisayar_ayar_yaz(raw: Any) -> dict[str, str]:
+    """Yalnız kullanıcının ekrandan seçimi (YONET eylemi yok). Klasör değişince bekleyen iş kartları düşer."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("klasor"), str):
+        raise ValueError("Klasör yolu yazı olmalı (kapatmak için boş bırak).")
+    value = raw["klasor"].strip()
+    folder = str(bilgisayar_klasor_denetle(value)) if value else ""
+    changed = folder != bilgisayar_ayar()["klasor"]
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = DATA_DIR / (BILGISAYAR_DOSYA + ".tmp")
+    tmp.write_text(json.dumps({"klasor": folder}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(DATA_DIR / BILGISAYAR_DOSYA)
+    if changed:  # kartta eski klasör yazıyor: onaylanırsa başka yerde çalışmasın
+        with file_lock:
+            cards = front_cards()
+            for card in cards:
+                if card.get("durum") == "bekliyor" and (card.get("degisiklik") or {}).get("anahtar") == "bilgisayar.is":
+                    card["durum"] = "vazgecildi"
+            _save_front_cards(cards)
+    return bilgisayar_durum()
+
+
+def bilgisayar_islem(body: Any) -> dict[str, str]:
+    """/api/bilgisayar: ayar (klasör), kur (hazır klasör), kapat."""
+    action = body.get("islem") if isinstance(body, dict) else None
+    if action == "ayar":
+        return bilgisayar_ayar_yaz(body)
+    if action == "kur":
+        folder = Path.home() / BILGISAYAR_HAZIR_KLASOR
+        try:
+            folder.mkdir(exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"Klasör kurulamadı: {exc}") from None
+        return bilgisayar_ayar_yaz({"klasor": str(folder)})
+    if action == "kapat":
+        return bilgisayar_ayar_yaz({"klasor": ""})
+    raise ValueError("Geçersiz istek.")
+
+
+def bilgisayar_komutu(model: str = "") -> list[str]:
+    command = [
+        "claude", "-p", "--restricted", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands",
+        "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--permission-mode", "acceptEdits", "--permission-prompts", "none",
+        "--settings", json.dumps(BILGISAYAR_AYARLARI),
+    ]
+    return command + ["--model", model] if model else command
+
+
+def bilgisayar_calistir(folder: Path, text: str) -> tuple[bool, str]:
+    """Claude Code'u iş klasöründe çalıştırır. (tamam mı, yanıtı ya da hata). Durdur düğmesi süreci keser."""
+    name = konular.model_adi(load_config().get("modeller"), "claude", "dengeli")
+    model = name if name and konular.MODEL_AD_RE.match(name) and MODEL_FLAGS.get("claude", True) else ""
+    prompt = (
+        f"Kullanıcının bilgisayarında, yalnız şu klasörde çalışıyorsun: {folder}\n"
+        "Klasörün dışını okuyamaz, internete çıkamazsın; deneme.\n"
+        "Dosyayı kalıcı silme: silinmesi gerekeni klasör içindeki _silinecek/ klasörüne taşı.\n"
+        "Bitince ne yaptığını kısa ve sade Türkçe yaz; oluşan ve değişen dosyaları say.\n\n"
+        f"Kullanıcının onayladığı iş:\n{text}"
+    )
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    extend_path()
+    try:
+        process = subprocess.Popen(
+            bilgisayar_komutu(model), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", cwd=folder, start_new_session=True,
+        )
+    except OSError as exc:
+        return False, f"Claude Code başlatılamadı: {exc}"
+    with run_state.lock:
+        run_state.current_process = process
+        run_state.processes.add(process)
+    try:
+        stdout, stderr = process.communicate(prompt, timeout=BILGISAYAR_ZAMAN)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
+        process.communicate()
+        return False, f"{BILGISAYAR_ZAMAN // 60} dakikada bitmedi, durdurdum. Yarım kalan değişiklik olabilir."
+    finally:
+        with run_state.lock:
+            run_state.processes.discard(process)
+            if run_state.current_process is process:
+                run_state.current_process = None
+    record_usage("Bilgisayar", "claude", ModelResult(ok=process.returncode == 0, text=stdout or "", model=model), prompt)
+    if run_state.cancel_event.is_set():
+        return False, "Durduruldu. Yarım kalan değişiklik olabilir, klasöre bak."
+    if process.returncode != 0:
+        detail = (stderr or stdout or "").strip()[-600:]
+        return False, f"Claude Code hata verdi: {detail}" + baglanti_ipucu("claude", detail)
+    return True, (stdout or "").strip() or "(Claude bir şey yazmadı.)"
+
+
+def _bilgisayar_calis(job_id: str, folder: Path, text: str) -> None:
+    try:
+        ok, out = bilgisayar_calistir(folder, text)
+    except Exception as exc:  # beklenmedik hata işi durdurur, uygulamayı değil
+        hata_kaydet("bilgisayar", f"{type(exc).__name__}: {exc}")
+        ok, out = False, temiz_hata(exc)
+    if len(out) > BILGISAYAR_CIKTI_MAX:
+        out = out[:BILGISAYAR_CIKTI_MAX] + "\n… (kısaltıldı)"
+    try:
+        front_post(("✓ Bilgisayar işi bitti:" if ok else "• Bilgisayar işi yapılamadı:") + "\n" + out)
+    finally:
+        run_state.update(phase="idle", notice="Hazır.", model=None)
+        finish_job(job_id)
+
+
+def bilgisayar_baslat(folder: Path, text: str) -> None:
+    job_id = "bilgisayar-" + uuid.uuid4().hex[:8]
+    if not run_state.begin(job_id):
+        raise ValueError("Bir iş sürüyor; bitince tekrar iste.")
+    run_state.update(phase="bilgisayar", model="claude", notice="Claude Code bilgisayarında çalışıyor. Durdur ile kesebilirsin.")
+    threading.Thread(target=_bilgisayar_calis, args=(job_id, folder, text), daemon=True, name=job_id).start()
+
+
+def _bilgisayar_is(args, kaynak):
+    if kaynak != "moderator":
+        raise ValueError("Bilgisayar işi yalnız Moderatör'den istenir.")
+    text = _satirli(args)
+    if len(text) < 5:
+        raise ValueError("İş tarifi boş.")
+    folder = bilgisayar_klasoru()
+    bilgisayar_claude()
+
+    def run():
+        bilgisayar_baslat(folder, text)
+        return "başladı; bitince buraya yazacağım, Durdur ile kesebilirsin"
+
+    return (
+        f"Claude Code bilgisayarında şunu yapsın: {text} (Klasör: {folder}. Yalnız bu klasörde dosya yazar ve "
+        "komut çalıştırır; Claude kullanım hakkından düşer.)",
+        True,
+        run,
+    )
+
+
 # ad, değerler (Moderatör istemine girer: kısa tut), plan, risk, köprüde her zaman kart
 _yonet("uygulama.bildirim", "ac|kapat", _bildirim)
 _yonet("uygulama.uzunluk", "|".join(konular.UZUNLUK_IDS), _uzunluk)
@@ -7671,6 +7907,7 @@ _yonet("arac.premiere_kur", "", _premiere_kur, risk="o")
 _yonet("arac.durdur", "", _arac_durdur)
 _yonet("kopru.claude_code", "", _claude_code, risk="o")
 _yonet("gelistirici.baslat", "iş tarifi", _gel_baslat, risk="o")
+_yonet("bilgisayar.is", "iş tarifi", _bilgisayar_is, risk="o")
 _yonet("hesap.cikis", "", _hesap_cikis, risk="o")
 
 
@@ -12079,6 +12316,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/arac":
             self.send_json(arac_payload())
             return
+        if path == "/api/bilgisayar":
+            self.send_json(bilgisayar_durum())
+            return
         if path == "/api/gelen":
             self.send_json({"say": gelen_say()})
             return
@@ -12444,6 +12684,9 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json({**front_payload(), "not": line})
             return
         if card["tur"] == "yonet" and card.get("durum") == "bekliyor":  # ayar onayı: model çağrısı yok
+            if (card.get("degisiklik") or {}).get("anahtar") == "bilgisayar.is" and run_state.snapshot()["running"]:
+                self.send_json({"error": "Bir iş sürüyor; bitince Uygula'ya bas."}, HTTPStatus.CONFLICT)
+                return
             claimed = claim_front_card(card["id"], "uygulaniyor")
             if claimed is None:
                 self.send_json({"error": "Bu kart onay beklemiyor."}, HTTPStatus.BAD_REQUEST)
@@ -12797,6 +13040,13 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/arac":
             try:
                 self.send_json(arac_islem(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/bilgisayar":
+            try:
+                self.send_json(bilgisayar_islem(body))
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return

@@ -429,7 +429,41 @@
     meta.append(button);
   };
 
-  window.aracAyarYukle = yukle;
+  // ---- Bilgisayar işleri: iş klasörünü yalnız kullanıcı seçer (boş = kapalı) ----
+  const bilgisayar = {
+    klasor: $("#bilgisayarKlasor"),
+    durum: $("#bilgisayarDurum"),
+    kaydet: $("#bilgisayarKaydet"),
+    hazir: $("#bilgisayarHazir"),
+    kapat: $("#bilgisayarKapat"),
+  };
+
+  function bilgisayarCiz(data) {
+    bilgisayar.klasor.value = data.klasor || "";
+    bilgisayar.kapat.disabled = !data.klasor;
+    bilgisayar.durum.textContent = data.sorun || (data.klasor ? "Açık. Moderatör'e işi söyle." : "Kapalı. Bir klasör seç.");
+  }
+
+  async function bilgisayarIstek(body) {
+    if (!bilgisayar.klasor) return;
+    try {
+      bilgisayarCiz(await api("/api/bilgisayar", body ? { method: "POST", body: JSON.stringify(body) } : undefined));
+      if (body) ayarSay("Kaydedildi.");
+    } catch (error) {
+      ayarSay(error.message, true);
+    }
+  }
+
+  if (bilgisayar.klasor) {
+    bilgisayar.kaydet.addEventListener("click", () => bilgisayarIstek({ islem: "ayar", klasor: bilgisayar.klasor.value }));
+    bilgisayar.hazir.addEventListener("click", () => bilgisayarIstek({ islem: "kur" }));
+    bilgisayar.kapat.addEventListener("click", () => bilgisayarIstek({ islem: "kapat" }));
+  }
+
+  window.aracAyarYukle = () => {
+    yukle();
+    bilgisayarIstek();
+  };
 
   el.kapat.addEventListener("click", paneliKapat);
   el.vazgec.addEventListener("click", paneliKapat);

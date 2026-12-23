@@ -6116,6 +6116,7 @@ AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir, yonetici, yo
   UYE ve AYAR çağrıyı artırıyorsa, kişi çıkarıyorsa ya da sınırı gevşetiyorsa kullanıcıya onay kartı çıkar (yeni çağrı sayısı yazılı); gerisi hemen yapılır. Kartın çıkacağını yanıtında kısaca söyle.
 YONET: ad | değer | değer
   Uygulamanın bütün ayarlarını ve araçlarını sen kullanırsın; kullanıcıya "Ayarlar'dan kendin yap" ya da "yapamıyorum" deme. ! işaretli olanlar (silme, kredi, yayın, yetki) kullanıcıya onay kartı çıkarır, gerisi hemen olur. Gizli anahtar ve jeton yazamazsın, sohbete de yazdırma.
+  Kullanıcı bilgisayarında dosya ya da komut işi isterse (klasör düzenle, dosyaları topla, betik çalıştır): YONET: bilgisayar.is | işin eksiksiz tarifi, tek satırda. Onaydan sonra Claude Code yalnız kullanıcının seçtiği iş klasöründe, internetsiz çalışır; klasörü sen seçemezsin.
 {durum.get('yonetim', '')}
 - Şu anki ayarlar: {durum.get('ayarlar', '')}
 

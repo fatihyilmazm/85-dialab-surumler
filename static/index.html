@@ -1101,6 +1101,18 @@
           <section class="as-sec" data-sec="araclar" data-title="Araçlar" hidden>
             <p class="field-hint">Odadaki yapay zekâlar Blender gibi programlar için plan yazabilir. Yanıtın altında "Araç planını çalıştır" düğmesi çıkar; planı görüp onaylarsan uygulama programı çalıştırır. Yapay zekâlar yine yalnız metin yazar ve ek çağrı harcanmaz. Onay vermeden hiçbir şey çalışmaz. Orijinal dosyalarına hiç yazılmaz: değişiklikler ve çıktılar çalışma klasörünün içindeki Dialab_Cikti altına yeni kopya olarak gider. Blender gibi programlar bu bilgisayarda, internete çıkmadan çalışır. Kurgu listesi program açmaz: klasördeki videoların süre ve kare hızını okuyup Premiere ya da DaVinci Resolve'a açabileceğin yeni bir XML dosyası yazar; videolara dokunmaz. Premiere (canlı), Premiere'in içine kurduğun küçük Dialab eklentisiyle çalışır: açık projeyi görür, işaret koyar, dosya içe aktarır ve sıranın KOPYASINDA renk verir (Lumetri ayarı, her klipten sonra kare ölçümü); asıl sıraya dokunmaz, hiçbir şeyi silmez ya da kaydetmez, geri almak için Cmd+Z. Higgsfield ve Magnific internete çıkar: kendi anahtarını girersin ve her istek hesabından ücret düşer. Anahtar yalnız bu bilgisayarda durur, yapay zekâlara gitmez; anahtar girmedikçe internete hiçbir şey gitmez.</p>
             <div id="aracListe"></div>
+            <div class="arac-blok">
+              <h3>Bilgisayar işleri (Claude Code)</h3>
+              <p class="field-hint">Kapalı gelir. Klasör seçince Moderatör'e "şunu yap" diyebilirsin; her iş onayını bekler. Bu Mac'teki Claude Code o klasörde dosya okur, yazar ve komut çalıştırır; klasörün dışındaki belgelerini okuyamaz, internete çıkamaz. Claude kullanım hakkından düşer. Bu koruma yanlışa karşıdır, tam bir güvenlik duvarı değildir: onaylamadan önce karttaki işi oku.</p>
+              <div class="as-row">
+                <div><b>İş klasörü</b><small id="bilgisayarDurum" role="status"></small></div>
+                <span class="version-actions"><input id="bilgisayarKlasor" class="as-input" type="text" maxlength="300" autocomplete="off" aria-label="İş klasörü" /> <button id="bilgisayarKaydet" type="button" class="ghost-button small">Kaydet</button></span>
+              </div>
+              <div class="approval-actions">
+                <button id="bilgisayarHazir" type="button" class="ghost-button small">Hazır klasör kur</button>
+                <button id="bilgisayarKapat" type="button" class="ghost-button small">Kapat</button>
+              </div>
+            </div>
           </section>
 
           <section class="as-sec" data-sec="gizlilik" data-title="Gizlilik ve veriler" hidden>
