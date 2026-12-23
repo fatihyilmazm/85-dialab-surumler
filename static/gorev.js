@@ -208,11 +208,11 @@
       otoKutu.type = "checkbox";
       otoKutu.className = "gorev-oto";
       otoKutu.checked = Boolean(proje.bagli && proje.oto);
-      otoKutu.disabled = !proje.bagli || proje.gelistirme;
+      otoKutu.disabled = !proje.bagli;
       otoKutu.dataset.id = proje.id;
       const otoYazi = document.createElement("span");
       otoYazi.textContent = "Onaysız";
-      if (proje.gelistirme) otoEtiket.title = "Geliştirme odası uygulamayı ve kodu yönetir: görevleri hep senin onayını bekler.";
+      if (proje.gelistirme) otoEtiket.title = "Geliştirme odası uygulamayı ve kodu yönetir. Açarsan Claude'dan gelen görev kartsız başlar; kodun yazılması ve yayını yine Geliştirici'nin testlerinden ve denetiminden geçer.";
       otoEtiket.append(otoKutu, otoYazi);
       const sohbetEtiket = document.createElement("label");
       sohbetEtiket.className = "check-line gorev-oto-etiket";
@@ -227,7 +227,7 @@
       sohbetYazi.textContent = "Sohbeti paylaş";
       sohbetEtiket.append(sohbetKutu, sohbetYazi);
       kutu.addEventListener("change", () => {
-        otoKutu.disabled = !kutu.checked || Boolean(proje.gelistirme);
+        otoKutu.disabled = !kutu.checked;
         sohbetKutu.disabled = !kutu.checked;
         if (!kutu.checked) {
           otoKutu.checked = false;

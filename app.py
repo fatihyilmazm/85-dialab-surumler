@@ -7290,8 +7290,6 @@ def _kopru_onaysiz(args, kaynak):
     topic, on = _projesi(args, "moderator"), _acik(args, 1)
     if on and topic["id"] not in kopru_baglar()["baglar"]:
         raise ValueError(f"Önce {topic['name']} projesini Claude'a bağla.")
-    if on and not gelen_onaysiz_olabilir(topic):
-        raise ValueError("Geliştirme odası onaysız çalışamaz: uygulamayı ve kodu yönettiği için görevleri hep onayını bekler.")
 
     @_kilitli
     def run():
@@ -11047,7 +11045,7 @@ def gelen_sohbet_yaz(item: dict[str, Any]) -> str | None:
 # kart gösterir, "Gönder" demeden hiçbir yapay zekâ çağrısı yapılmaz. TEK İSTİSNA (0.37.0, varsayılan kapalı): kullanıcının
 # Ayarlar'da "Onaysız" işaretlediği projelerde görev kartsız gider; görev başına GELEN_OTO_GOREV_MAX, günde en çok
 # kullanıcının günlük sınırı (varsayılan GELEN_OTO_GUNLUK) çağrı; aşacaksa ya da sayı bilinmiyorsa yine kart çıkar. Yalnız kullanıcının "Claude'a bağla" dediği
-# projelere görev verilir; Moderatör (kapı) hiçbir zaman bağlanamaz, Geliştirme odası bağlanabilir ama hiçbir zaman onaysız çalışamaz (0.42.0). Oda ve proje açmak ücretsizdir:
+# projelere görev verilir; Moderatör (kapı) hiçbir zaman bağlanamaz, Geliştirme odası bağlanabilir (0.42.0) ve kullanıcı "Onaysız" işaretlerse kartsız çalışır (0.55.1, varsayılan kapalı). Oda ve proje açmak ücretsizdir:
 # kullanıcı "Claude oda ve proje açabilsin" derse kartsız yapılır (saatte en çok GELEN_ACMA_SAATTE), yoksa kart çıkar.
 # Sohbet geçmişi yalnız projede "Sohbeti paylaş" açıksa yazılır (bkz. aşağıdaki bölüm); belgeler hiçbir zaman yazılmaz.
 GELEN_KLASOR = "gelen"
@@ -11139,7 +11137,7 @@ görev hemen çalışır (görev başına en çok 30 çağrı, günlük sınır 
 -islem.md, bitince yanıtı ve harcanan çağrıyı -yanit.md söyler.
 İşlenen dosya islendi/ klasörüne, reddedilen reddedildi/ klasörüne taşınır.
 Sohbet geçmişi bu klasörlere ancak kullanıcı projede "Sohbeti paylaş"ı açtıysa yazılır (tur özeti ve istediğin son mesajlar);
-belgeler hiçbir zaman yazılmaz. Geliştirme odası bağlanabilir ama oraya bırakılan görev her zaman kartta onay bekler.
+belgeler hiçbir zaman yazılmaz. Geliştirme odası bağlanabilir; oraya bırakılan görev, kullanıcı "Onaysız" işaretlemedikçe (varsayılan kapalı) kartta onay bekler.
 """
 
 
@@ -11244,13 +11242,8 @@ def kopru_baglar() -> dict[str, Any]:
 
 def gelen_baglanabilir(topic: dict[str, Any]) -> bool:
     """Moderatör (kapı) Claude'a hiçbir zaman bağlanmaz: uygulamayı yönetir. Geliştirme odası 0.42.0'dan beri bağlanabilir
-    (kullanıcı istedi), ama hiçbir zaman onaysız çalışamaz (bkz. gelen_onaysiz_olabilir)."""
+    (kullanıcı istedi); kullanıcı "Onaysız" işaretlerse (varsayılan kapalı, 0.55.1'den beri, kullanıcı istedi) görevi kartsız başlar."""
     return not topic.get("kapi") and topic["id"] != FRONT["konu"]
-
-
-def gelen_onaysiz_olabilir(topic: dict[str, Any]) -> bool:
-    """Geliştirme odası uygulamayı ve kodu yönetir: oraya bırakılan görev her zaman kullanıcının kart onayını bekler."""
-    return not topic.get("gelistirme")
 
 
 def kopru_baglar_yaz(body: Any) -> dict[str, Any]:
@@ -11277,9 +11270,6 @@ def kopru_baglar_yaz(body: Any) -> dict[str, Any]:
     for topic_id in ids:
         if topic_id not in topics or not gelen_baglanabilir(topics[topic_id]):
             raise ValueError("Bu proje Claude'a bağlanamaz.")
-    for topic_id in auto:
-        if not gelen_onaysiz_olabilir(topics[topic_id]):
-            raise ValueError("Geliştirme odası onaysız çalışamaz: uygulamayı ve kodu yönettiği için görevleri hep senin onayını bekler.")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     atomic_write_json(
         DATA_DIR / GELEN_BAGLAR_DOSYA,
@@ -11395,7 +11385,7 @@ def gelen_yukle(path: Path, baglar: dict[str, Any], topics: list[dict[str, Any]]
     if item["islem"] == "gorev":
         room = find(item["oda"]) if item["oda"] else (topic.get("ana_oda") or topic["rooms"][0]["id"])
         item.update(oda=room, oda_ad=rooms[room], ust="", ust_ad="")
-        item["oto"] = topic["id"] in baglar["oto"] and baglar["gunluk"] > 0 and gelen_onaysiz_olabilir(topic)
+        item["oto"] = topic["id"] in baglar["oto"] and baglar["gunluk"] > 0
         return item
     try:
         new_name = konular.clean_name(item["oda"] or item["baslik"])
@@ -11644,7 +11634,10 @@ def kopru_durum_metni() -> str:
         else:
             lines += ["", "Sohbet paylaşılmıyor (kullanıcı açarsa tur kaydı ve sohbet isteği çalışır)."]
         if topic.get("gelistirme"):
-            lines += ["", "Bu oda uygulamayı ve kodu yönetir: görevler hiçbir zaman onaysız çalışmaz, hep kullanıcının kart onayını bekler."]
+            if topic["id"] in state["oto"] and state["gunluk"] > 0:
+                lines += ["", "Bu oda uygulamayı ve kodu yönetir. Kullanıcı Onaysız işaretledi: görevin kartsız başlar (çağrı sınırları geçerli). Kodun yazılması ve yayını yine Geliştirici'nin testlerinden, denetiminden ve yayın kipinden geçer; Geliştirici ayarlarını bu yoldan değiştiremezsin."]
+            else:
+                lines += ["", "Bu oda uygulamayı ve kodu yönetir: kullanıcı Onaysız işaretlemedikçe görevler kullanıcının kart onayını bekler."]
         lines.append("")
     lines.append("Bağlı olmayan projeler burada görünmez ve görev kabul etmez.")
     return "\n".join(lines) + "\n"
