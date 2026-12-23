@@ -414,6 +414,8 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .update-actions { display: inline-flex; gap: 8px; }
 .update-now { padding: 5px 14px; border: 0; border-radius: 8px; background: var(--gpt); color: #08110c; font-weight: 700; font-size: 13px; cursor: pointer; }
 .update-now:disabled { opacity: 0.5; cursor: not-allowed; }
+.update-why { flex-basis: 100%; color: #e8d9a0; font-size: 12px; line-height: 1.4; }
+.update-why[hidden] { display: none; }
 .version-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; color: var(--muted); font-size: 12px; }
 .top-actions { display: inline-flex; gap: 8px; align-items: center; }
 .cost-line { margin: 6px 2px 0; color: var(--muted); font-size: 12px; min-height: 16px; }

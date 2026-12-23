@@ -1,5 +1,8 @@
 window.DIL_EN = {
 "s": {
+"Bir iş onayını bekliyor. Onaylayınca ya da Durdur'a basınca Güncelle açılır.": "A job is waiting for your approval. Update unlocks once you approve or press Stop.",
+"Bir işlem sürüyor. Bitince Güncelle açılır.": "A task is running. Update unlocks when it finishes.",
+"Bir iş sürüyor. Bitince Güncelle açılır; beklemek istemezsen Durdur'a bas.": "A job is running. Update unlocks when it finishes; press Stop if you don't want to wait.",
 "İnternete çıkar, her istek ücretlidir.": "Goes online; every request costs money.",
 "Anahtar kayıtlı.": "Key saved.",
 "Program gerekmez; Dialab dosyayı kendisi yazar.": "No program needed; Dialab writes the file itself.",
@@ -2458,6 +2461,8 @@ window.DIL_EN = {
 "Kişiliğe eklendi. Kaydedince geçerli olur.": "Added to the personality. Takes effect once you save."
 },
 "k": {
+"Bir işlem sürüyor ({0}). Bitince Güncelle açılır.": "A task is running ({0}). Update unlocks when it finishes.",
+"Bir iş sürüyor ({0}). Bitince Güncelle açılır; beklemek istemezsen Durdur'a bas.": "A job is running ({0}). Update unlocks when it finishes; press Stop if you don't want to wait.",
 "Bağlı: açık proje {0}.": "Connected: open project {0}.",
 "Hazır: {0} (çalışma klasörünün içinde).": "Ready: {0} (inside the work folder).",
 "Bugün {0}/{1} istek.": "Today {0}/{1} requests.",

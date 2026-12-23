@@ -47,6 +47,7 @@ const ui = {
   cleanWord: document.querySelector("#cleanWord"),
   updateBar: document.querySelector("#updateBar"),
   updateText: document.querySelector("#updateText"),
+  updateWhy: document.querySelector("#updateWhy"),
   updateNow: document.querySelector("#updateNow"),
   updateLater: document.querySelector("#updateLater"),
   versionText: document.querySelector("#versionText"),
@@ -334,7 +335,7 @@ function renderStatus(status) {
   ui.docRemove.disabled = running;
   document.querySelector("#bringAttach").disabled = running;
   document.body.classList.toggle("is-running", running);
-  ui.updateNow.disabled = running || updating;
+  renderUpdateLock();
   ui.dictButton.disabled = otherJob;
   voiceButton.disabled = otherJob && !voice.on;
   if (topicsState.konular.length) renderRoomList();
@@ -1740,9 +1741,32 @@ function renderUpdate(data) {
     if (updateState.oto && updateState.oto.acik) ui.updateText.textContent += " Uygulama boştayken kendiliğinden kurulur.";
     ui.updateNow.hidden = false;
     ui.updateText.title = ui.updateText.textContent;
+    ui.updateLater.textContent = "Sonra"; // "kendiliğinden kuruldu" kutusundan kalan "Tamam" burada kalmasın
+    ui.updateLater.onclick = null;
   }
-  ui.updateNow.disabled = running;
-  ui.updateNow.title = running ? "Bir akış çalışırken güncellenemez." : "";
+  renderUpdateLock();
+}
+
+// Bir iş sürerken Güncelle kilitlenir (yarım iş yarıda kalmasın). Sebep yalnız ipucunda kalmaz, kutuda yazar.
+function updateWhyText() {
+  if (!running || updating) return "";
+  const status = lastStatus || {};
+  if (status.phase === "onay") return DIL.t("Bir iş onayını bekliyor. Onaylayınca ya da Durdur'a basınca Güncelle açılır.");
+  const what = String(status.notice || "").replace(/[\s.…]+$/, "");
+  if (OTHER_JOBS.includes(status.job_id)) { // kısa işler: Durdur düğmesi yok
+    return what ? DIL.t("Bir işlem sürüyor ({0}). Bitince Güncelle açılır.", what) : DIL.t("Bir işlem sürüyor. Bitince Güncelle açılır.");
+  }
+  return what
+    ? DIL.t("Bir iş sürüyor ({0}). Bitince Güncelle açılır; beklemek istemezsen Durdur'a bas.", what)
+    : DIL.t("Bir iş sürüyor. Bitince Güncelle açılır; beklemek istemezsen Durdur'a bas.");
+}
+
+function renderUpdateLock() {
+  const why = updateWhyText();
+  ui.updateNow.disabled = running || updating;
+  ui.updateNow.title = why;
+  ui.updateWhy.textContent = why;
+  ui.updateWhy.hidden = !why || ui.updateNow.hidden || ui.updateBar.hidden;
 }
 
 async function applyUpdate() {
