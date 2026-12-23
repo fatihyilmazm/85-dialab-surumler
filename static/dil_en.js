@@ -2250,7 +2250,7 @@ window.DIL_EN = {
 "Yatay 16:9": "Horizontal 16:9",
 "Çekim öncesi mekân maketi. Yapay zekâ yalnız metin (Sculta betiği) yazar; çizimi bu uygulama senin bilgisayarında yapar: ücretsiz, internetsiz. Gerçekçi görüntü değil, ölçülü kalıptır; mekânı ve kamera açılarını önceden görmek içindir.": "A pre-shoot location model. The AI only writes text (a Sculta script); this app draws it on your computer: free, offline. It is a to-scale blockout, not a realistic image; it is for seeing the location and camera angles in advance.",
 "Çiz · ücretsiz": "Draw · free",
-"İsteğe bağlı: mekânı birkaç cümleyle anlat (ör. Ramazan akşamı meydan, kuru yemiş tezgâhı, sıcak ışık). Genel mekân için gerekli.": "Optional: describe the location in a few sentences (e.g. a square on a Ramadan evening, a dried-fruit stall, warm light). Required for the general location.",
+"İsteğe bağlı: mekânı birkaç cümleyle anlat (ör. yağmurlu bir akşam, eski bir kitapçı, sıcak ışık). Genel mekân için gerekli.": "Optional: describe the location in a few sentences (e.g. a rainy evening, an old bookshop, warm light). Required for the general location.",
 "＋ Kamera ekle": "+ Add camera",
 "Genel mekân (sahneye bağlı değil)": "General location (not tied to a scene)",
 "Sculta kurulumu şimdilik yalnız Mac'te (Apple Silicon ve Intel) yapılır. Betik yazdırabilirsin, çizmek için Mac gerekir.": "For now, Sculta can only be installed on a Mac (Apple Silicon and Intel). You can have a script written, but drawing needs a Mac.",

@@ -2,6 +2,7 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
+  {"surum": "0.61.2", "tarih": "2026-12-23", "tur": "duzeltme", "ozet": "Mekân 3B kutusundaki örnek metin gerçek bir kampanyadan alınmıştı, genel bir örnekle değişti. Örneklerde gerçek ad kalmasın diye denetim artık bütün arayüz, bilgi kartı ve belge dosyalarını tarıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.61.1", "tarih": "2026-12-23", "tur": "duzeltme", "ozet": "Yayın başlığında ve köprü raporunun özetinde yinelenen sürüm numarası kaldırıldı.", "katki": "Geliştirme odası", "kayit": null},
   {"surum": "0.61.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Moderatör arşivlediğin proje ve odayı sohbetiyle geri getiriyor. Arşivlenen projenin Claude bağlantısı, izinleri ve zamanlı turu kapanıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.60.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Moderatör kimlerin nerede olduğunu görüyor, sorunca sohbeti okuyor, işi istediğin odaya ve kişiye veriyor, kişilerin adını ve yapay zekâsını değiştiriyor, kişiyi başka odaya kopyalıyor.", "katki": "Fatih", "kayit": null},
