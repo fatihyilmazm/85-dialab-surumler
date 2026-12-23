@@ -9931,7 +9931,8 @@ def arac_kurgu_calistir(plan: dict[str, Any], a: dict[str, Any], job: dict[str, 
 
 
 # ---- Premiere eklentisi (0.47.0): açık projeye canlı bağlantı ----
-# Dialab ile Premiere'in içindeki eklenti arasında yalnız bir klasör vardır: DATA_DIR/premiere (ağ yok). Eklenti `durum.json` yazar
+# Dialab ile Premiere'in içindeki eklenti arasında yalnız bir klasör vardır (ağ yok): Mac'te sabit `~/Library/Application Support/Yazı Odası/premiere`
+# (eklenti bu yola kodlu; 0.56.2'den beri Dialab da hangi veri klasörüyle açılırsa açılsın aynısına bakar), başka yerde DATA_DIR/premiere. Eklenti `durum.json` yazar
 # (proje, sıralar, aktif sıranın klipleri, işaretler); onaylanmış plan `gelen/<kimlik>.json` olarak bırakılır, eklenti uygular ve
 # `giden/<kimlik>.json` yazar. Eklenti yalnız işaret ekler ve dosya içe aktarır; plan metni kod olarak çalışmaz.
 PREMIERE_KLASOR = "premiere"
@@ -9948,8 +9949,24 @@ PREMIERE_BAGLI_DEGIL = (
 )
 
 
+PREMIERE_ORTAK: Path | None = None  # main() kurar; testlerde ve Mac dışında None (klasör DATA_DIR altında kalır)
+
+
+def premiere_ortak_klasor() -> Path | None:
+    """Eklentiyle buluşulan sabit klasör (yalnız Mac). Eklenti `~/Library/Application Support/Yazı Odası/premiere` yoluna kodludur;
+    Dialab'ın veri klasörü ise uygulamada `.../Yazı Odası/veri`, klasörden açılışta program klasörüdür: ikisi aynı değildi."""
+    if sys.platform != "darwin":
+        return None
+    return Path.home() / "Library" / "Application Support" / "Yazı Odası" / PREMIERE_KLASOR
+
+
+def premiere_ortak_kur() -> None:
+    global PREMIERE_ORTAK
+    PREMIERE_ORTAK = premiere_ortak_klasor()
+
+
 def premiere_klasor() -> Path:
-    return DATA_DIR / PREMIERE_KLASOR
+    return PREMIERE_ORTAK or DATA_DIR / PREMIERE_KLASOR
 
 
 def premiere_hazirla() -> Path:
@@ -10339,11 +10356,11 @@ def arac_islem(body: Any) -> dict[str, Any]:
 
 
 # ---- Premiere panelinde Color Lab sohbeti (0.55.0) ----
-# Premiere'in içindeki panel istekleri DATA_DIR/premiere/sohbet_gelen/ klasörüne dosya olarak bırakır; Dialab birkaç saniyede bir okur,
+# Premiere'in içindeki panel istekleri premiere/sohbet_gelen/ klasörüne (premiere_klasor) dosya olarak bırakır; Dialab birkaç saniyede bir okur,
 # işler ve anlık görüntüyü sohbet.json'a yazar (ağ ve port yok; yalnız Premiere açıkken, yani eklenti nabız atarken). Model çağrısı
 # EKLENMEZ: panelden yazılan mesaj Dialab'ta yazılanla aynı akışı (run_job) projenin odasında çalıştırır, aynı çağrıyı harcar.
 # Plan onayı da panelden gelir ama istekte plan metni olmaz, yalnız kimlik: uygulanan, modelin yazdığı ve Dialab'ın doğruladığı plandır
-# (bir kez, 30 dakika içinde). "Başla" aracı yalnız bu proje için açar ve araç klasörü boşsa özel klasörü (DATA_DIR/premiere) seçer.
+# (bir kez, 30 dakika içinde). "Başla" aracı yalnız bu proje için açar ve araç klasörü boşsa özel klasörü (premiere_klasor) seçer.
 PREMIERE_SOHBET_GELEN = "sohbet_gelen"
 PREMIERE_SOHBET_DOSYA = "sohbet.json"
 PREMIERE_SOHBET_ISTEK_MAX = 16_384
@@ -14111,6 +14128,7 @@ def mcp_claude_ekle(body: Any) -> dict[str, Any]:
 
 
 def main() -> None:
+    premiere_ortak_kur()
     try:
         server = startup()
     except Exception as exc:

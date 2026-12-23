@@ -7948,7 +7948,7 @@ ARAC_KATALOG: dict[str, dict] = {
             },
         },
     },
-    # Premiere eklentisi (0.47.0): açık projeye canlı bağlantı. Dialab ile eklenti arasında yalnız bir klasör vardır (DATA_DIR/premiere), ağ yok.
+    # Premiere eklentisi (0.47.0): açık projeye canlı bağlantı. Dialab ile eklenti arasında yalnız bir klasör vardır (premiere_klasor: Mac'te sabit Application Support/Yazı Odası/premiere), ağ yok.
     "premiere": {
         "ad": "Premiere (canlı)",
         "meslek": "Açık Premiere Pro projesini görür, işaret koyar, dosya içe aktarır ve sıranın kopyasında renk verir",
