@@ -1925,7 +1925,12 @@ function topicRow(topic) {
     onArchive: () => confirmArchive(topic.name, "konu") && topicAction({ islem: "konu_arsiv", konu: topic.id }),
     canArchive: topicsState.konular.length > 1,
   });
-  row.firstElementChild.prepend(topicMark(topic.name));
+  // Ad kendi kutusunda kısalır (…); uzun ad satırı genişletip düğmeleri dışarı itmez.
+  const open = row.firstElementChild;
+  const label = document.createElement("span");
+  label.className = "topic-label";
+  label.textContent = topic.name;
+  open.replaceChildren(topicMark(topic.name), label);
   const pin = document.createElement("button");
   pin.type = "button";
   pin.className = "row-btn" + (topic.sabit ? " pinned" : "");
