@@ -6795,8 +6795,9 @@ YONETIM: dict[str, dict[str, Any]] = {}
 YONET_KART_AD = "Ayar"
 
 
-def _yonet(ad: str, kullanim: str, plan: Any, risk: str = "d", ayricalik: bool = False) -> None:
-    YONETIM[ad] = {"kullanim": kullanim, "plan": plan, "risk": risk, "ayricalik": ayricalik}
+def _yonet(ad: str, kullanim: str, plan: Any, risk: str = "d", ayricalik: bool = False, kartsiz: bool = False) -> None:
+    # kartsiz: bu eylemde kartı yalnız plan() kendisi ister (needs_tap); risk ve köprü ayar izni kartı kendiliğinden açmaz.
+    YONETIM[ad] = {"kullanim": kullanim, "plan": plan, "risk": risk, "ayricalik": ayricalik, "kartsiz": kartsiz}
 
 
 def _al(args: list[str], i: int, ne: str) -> str:
@@ -7603,12 +7604,74 @@ def _gel_baslat(args, kaynak):
     if len(text) < 20:
         raise ValueError("İş tarifi en az 20 karakter olsun.")
     publish = " Testler geçerse sürümü kendisi herkese yayınlar." if ayar["yayin"] == "otomatik" else ""
+    free = False
+    if kaynak == "kopru":
+        free, _why = gel_kopru_kartsiz(text)
 
     def run():
         gelistirici_baslat(text, "")
+        if kaynak == "kopru" and free:  # iş gerçekten başladıysa sayılır (başlayamayan işi saymaz)
+            say = gel_kopru_ekle()
+            kopru_yaz(
+                "islem",
+                "Geliştirici işi başladı (onaysız)",
+                f"{text[:300]}\n\nEn çok {GEL_KOPRU_CAGRI} çağrı. Bugün {say}/{GEL_KOPRU_GUNLUK} kartsız iş. "
+                "Testler ve denetim temizse yayın kipine göre yayınlanır; sonucu ayrıca rapor olarak gelir.",
+                yer="",
+            )
         return "başladı; durumu Geliştirme odasında"
 
-    return f"Geliştirici şu işi yapsın (kredi harcar): {text[:200]}{publish}", True, run
+    return f"Geliştirici şu işi yapsın (kredi harcar): {text[:200]}{publish}", not free, run
+
+
+# 23 Ara, kullanıcı kartta "Evet, bundan sonra hep" dedi: Claude'dan köprüyle gelen küçük Geliştirici işleri kartsız başlar.
+# Şartların HEPSİ tutmalı, biri tutmazsa iş eskisi gibi kartta bekler: Geliştirme odası köprüye bağlı ve kullanıcı onu "Onaysız"
+# işaretlemiş (varsayılan kapalı, işareti yalnız kullanıcı koyar), Geliştirici açık, tarif küçük, günde en çok GEL_KOPRU_GUNLUK iş
+# ve çağrılar günlük onaysız sınırın içinde. Geliştirici ayarları (açık, motor, yayın kipi), testler, denetim ve yayın kipi
+# değişmez; Moderatör'den gelen istek hep kartta. Bu sınırları gevşetmek "Dur ve sor" listesindedir.
+GEL_KOPRU_SAYAC = "kopru_gel_sayac.json"
+GEL_KOPRU_GUNLUK = 3
+GEL_KOPRU_TARIF_MAX = 2500
+GEL_KOPRU_CAGRI = 2  # bir iş en çok bu kadar model çağrısı (kodla + bir yeniden deneme); günlük onaysız çağrı sınırından düşer
+
+
+def gel_kopru_sayac() -> dict[str, Any]:
+    """Bugün köprüden kartsız başlayan Geliştirici işleri: {gun, say}. Gün değişince sıfırlanır."""
+    today = time.strftime("%Y-%m-%d")
+    try:
+        raw = json.loads((DATA_DIR / GEL_KOPRU_SAYAC).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    if isinstance(raw, dict) and raw.get("gun") == today and isinstance(raw.get("say"), int) and not isinstance(raw.get("say"), bool):
+        return {"gun": today, "say": max(0, raw["say"])}
+    return {"gun": today, "say": 0}
+
+
+def gel_kopru_ekle() -> int:
+    """Kartsız başlayan işi sayar ve günlük onaysız çağrı sayacına işler. Dönen: bugünkü iş sayısı."""
+    count = gel_kopru_sayac()
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / GEL_KOPRU_SAYAC, {"gun": count["gun"], "say": count["say"] + 1})
+    gelen_oto_ekle(GEL_KOPRU_CAGRI)
+    return count["say"] + 1
+
+
+def gel_kopru_kartsiz(text: str) -> tuple[bool, str]:
+    """Köprüden gelen Geliştirici işi kartsız başlayabilir mi? (evet mi, olmazsa nedeni)."""
+    state = kopru_baglar()
+    open_rooms = [
+        t for t in konular.list_all(KONULAR_DIR)
+        if t.get("gelistirme") and t["id"] in state["baglar"] and t["id"] in state["oto"]
+    ]
+    if not open_rooms or state["gunluk"] <= 0:
+        return False, "Geliştirme odası Onaysız işaretli değil."
+    if len(text) > GEL_KOPRU_TARIF_MAX:
+        return False, f"İş tarifi küçük değil ({GEL_KOPRU_TARIF_MAX} karakterden uzun)."
+    if gel_kopru_sayac()["say"] >= GEL_KOPRU_GUNLUK:
+        return False, f"Bugünkü {GEL_KOPRU_GUNLUK} kartsız Geliştirici işi doldu."
+    if gelen_oto_sayac()["cagri"] + GEL_KOPRU_CAGRI > state["gunluk"]:
+        return False, "Günlük onaysız çağrı sınırı dolacak."
+    return True, ""
 
 
 # ---- Bilgisayar işleri: Mac'teki Claude Code -------------------------------------------------------------
@@ -7913,7 +7976,7 @@ _yonet("uygulama.ses_kur", "", _ses_kur, risk="o")
 _yonet("arac.premiere_kur", "", _premiere_kur, risk="o")
 _yonet("arac.durdur", "", _arac_durdur)
 _yonet("kopru.claude_code", "", _claude_code, risk="o")
-_yonet("gelistirici.baslat", "iş tarifi", _gel_baslat, risk="o")
+_yonet("gelistirici.baslat", "iş tarifi", _gel_baslat, risk="o", kartsiz=True)
 _yonet("bilgisayar.is", "iş tarifi", _bilgisayar_is, risk="o")
 _yonet("hesap.cikis", "", _hesap_cikis, risk="o")
 
@@ -7949,9 +8012,10 @@ def yonet_calistir(action: dict[str, Any], kaynak: str = "moderator", onayli: bo
         return f"• \"{name}\" diye bir ayar tanımıyorum."
     try:
         text, needs_tap, run = entry["plan"](args, kaynak)
-        if kaynak == "kopru" and (entry["ayricalik"] or not kopru_baglar()["ayar"]):
+        own_call = bool(entry.get("kartsiz"))  # kartı yalnız plan() ister (bkz. _yonet kartsiz)
+        if kaynak == "kopru" and not own_call and (entry["ayricalik"] or not kopru_baglar()["ayar"]):
             needs_tap = True
-        if (needs_tap or entry["risk"] == "o") and not onayli:
+        if (needs_tap or (entry["risk"] == "o" and not own_call)) and not onayli:
             add_front_card("yonet", YONET_KART_AD, metin=text, degisiklik={"anahtar": name, "arg": args}, kaynak=kaynak)
             return f"• {text}: onayını bekliyorum."
         _YEREL.kendi_isi = kaynak == "moderator" and not onayli
@@ -11931,7 +11995,8 @@ def kopru_durum_metni() -> str:
             lines += ["", "Sohbet paylaşılmıyor (kullanıcı açarsa tur kaydı ve sohbet isteği çalışır)."]
         if topic.get("gelistirme"):
             if topic["id"] in state["oto"] and state["gunluk"] > 0:
-                lines += ["", "Bu oda uygulamayı ve kodu yönetir. Kullanıcı Onaysız işaretledi: görevin kartsız başlar (çağrı sınırları geçerli). Kodun yazılması ve yayını yine Geliştirici'nin testlerinden, denetiminden ve yayın kipinden geçer; Geliştirici ayarlarını bu yoldan değiştiremezsin."]
+                lines += ["", "Bu oda uygulamayı ve kodu yönetir. Kullanıcı Onaysız işaretledi: görevin kartsız başlar (çağrı sınırları geçerli). Kodun yazılması ve yayını yine Geliştirici'nin testlerinden, denetiminden ve yayın kipinden geçer; Geliştirici ayarlarını bu yoldan değiştiremezsin.",
+                          f"Küçük bir Geliştirici işini yonet işlemiyle kartsız başlatabilirsin: YONET: gelistirici.baslat | iş tarifi (günde en çok {GEL_KOPRU_GUNLUK} iş, tarif en çok {GEL_KOPRU_TARIF_MAX} karakter, her iş en çok {GEL_KOPRU_CAGRI} çağrı; bunlar aşılırsa kullanıcının kartı beklenir)."]
             else:
                 lines += ["", "Bu oda uygulamayı ve kodu yönetir: kullanıcı Onaysız işaretlemedikçe görevler kullanıcının kart onayını bekler."]
         lines.append("")
