@@ -119,6 +119,7 @@ Bu yöntemle başlattıysanız sunucuyu kapatmak için Terminal'de `Control-C` t
 - `belge.py`: Belge yükleme, PDF/metin okuma, bölümleme ve ilgili bölümü seçme
 - `konular.py`: Konu ve oda düzeni (oluşturma, seçme, ad değiştirme, arşivleme), oda ağacı, harita matematiği, genel akış ve katkı ölçümü
 - `static/harita.js`: Harita düzenleyici, verimlilik kartları ve geri oynatma
+- `static/sirket.js`: Şirket ekranı (Şef ortada, projeler, odalar ve kişiler çevresinde; canlı "kim ne yapıyor"; yalnız okur)
 - `static/senaryo.js`: Senaryo ekranı (senaryo metni, çekim listesi, ağaç ve geçiş akışı)
 - `static/mekan.js`: Senaryo ekranındaki Mekân 3B sekmesi (Sculta ile mekân maketi)
 - `guncelle.py`, `VERSION`, `guncelleme.json`, `yap_manifest.py`, `SURUM_NOTU.txt`: Kendini güncelleme (aşağıda)

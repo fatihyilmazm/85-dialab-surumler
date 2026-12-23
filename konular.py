@@ -1821,6 +1821,69 @@ def calisma_coz(text: Any) -> str:
     return ""
 
 
+# ---- düzen yapı taşları: bir odanın hangi çalışma biçimlerini birleştirdiği (Şirket ekranı) -----
+# Yalnız okuma ve gösterme: koddan çıkar, model çağrısı yok. Araç köprüsü ve uzman kartları her odada
+# hazırdır, o yüzden odaya göre değişen beş taş var. "sekil": o taşı denemek için haritadaki ücretsiz hazır şekil.
+DUZEN_TASLARI: list[dict] = [
+    {
+        "id": "sirali", "ad": "Sıralı", "aciklama": "Biri bitirir, öbürü onun üstüne koyar.",
+        "sekil": "Yaz, denetle, düzelt",
+        "dene": "Haritada «Yaz, denetle, düzelt» şeklini önizle: ücretsiz, çağrı artmaz.",
+    },
+    {
+        "id": "paralel", "ad": "Paralel", "aciklama": "Birbirini görmeden aynı anda düşünürler.",
+        "sekil": "Yan yana, toparlama yok",
+        "dene": "Haritada «Yan yana, toparlama yok» şeklini önizle: ücretsiz, çağrı artmaz.",
+    },
+    {
+        "id": "yonlendirici", "ad": "Yönlendirici", "aciklama": "Yalnız gereken kişi konuşur: söz Moderatör'de ya da sözcük filtresinde.",
+        "sekil": "Sorun çıkarsa ikinci göz",
+        "dene": "Haritada «Sorun çıkarsa ikinci göz» şeklini önizle: ikinci kişi yalnız sorun yazılırsa konuşur.",
+    },
+    {
+        "id": "insana", "ad": "İnsana soran", "aciklama": "Bir adımdan önce sana sorar (✋).",
+        "sekil": "Sen seç, sonra toparlansın",
+        "dene": "Haritada «Sen seç, sonra toparlansın» şeklini önizle: toparlayan sen onaylayınca çalışır.",
+    },
+    {
+        "id": "orkestrator", "ad": "Orkestratör", "aciklama": "Üst oda işi alt odalara dağıtır, raporları toplar.",
+        "sekil": "",
+        "dene": "Şef'e «bu odanın altına bir alt oda aç» de: ana oda işi ona verir, raporu toplar.",
+    },
+]
+
+
+def duzen_taslari(calisma: str, harita: list[dict] | None, ekip: list[dict], yonetici_acik: bool = False, alt_oda: bool = False) -> list[str]:
+    """Odanın kullandığı yapı taşları (DUZEN_TASLARI sırasıyla). ekip: [{ad, son, tetik, acik?}] (kapalılar sayılmaz);
+    harita: elle çizilmiş oklar (yoksa None, çalışma şekli geçerli). Okur ve söyler, hiçbir şeyi değiştirmez."""
+    people = [p for p in ekip if p.get("acik", True)]
+    found: set[str] = set()
+    if len(people) >= 2:
+        names = [p["ad"] for p in people]
+        closers = [p for p in people if p.get("son")]
+        if harita is not None:
+            plan = harita_plan([{**e, "sozcuk": ""} for e in harita], names, None, "")
+            layers = plan["katman"]
+            if len(plan["sira"]) >= 2:
+                if any(value >= 1 for value in layers.values()):
+                    found.add("sirali")
+                if any(list(layers.values()).count(value) >= 2 for value in set(layers.values())):
+                    found.add("paralel")
+            if any(e.get("sozcuk") or e.get("bakar") == "cikti" for e in harita):
+                found.add("yonlendirici")
+            if any(e.get("onay") for e in harita):
+                found.add("insana")
+        else:
+            found.add("sirali")
+            if calisma == "bagimsiz" and closers and len(people) - len(closers) >= 2:
+                found.add("paralel")
+        if any(p.get("tetik") for p in people) or yonetici_acik:
+            found.add("yonlendirici")
+    if alt_oda:
+        found.add("orkestrator")
+    return [t["id"] for t in DUZEN_TASLARI if t["id"] in found]
+
+
 # ---- "gerekince" konuşan üyeler: tetik sözcükleri ---------------------------------------------
 TETIK_MAX = 300
 
@@ -5714,6 +5777,70 @@ def harita_sekilleri(kisiler: list[dict]) -> list[dict]:
             f"Yalnız {makers[0]} ve {closers[-1]} konuşur; ötekiler oka bağlı olmadığı için kredi harcamaz.",
             edges, kisiler,
         ))
+    # Daha çok birleşim (hepsi ücretsiz: yalnız ok ve ayar değişir, kişi eklenmez, çağrı en çok kişi sayısı kadardır).
+    plain = [k["ad"] for k in kisiler if not k.get("son") and not k.get("tetik")]
+    pool = plain if len(plain) >= 2 else makers
+    if len(pool) >= 2 and closers:
+        edges = []
+        add(HARITA_MOD, pool[0], edges)
+        add(pool[0], pool[1], edges)
+        add(pool[0], closers[0], edges)
+        add(pool[1], closers[0], edges)
+        for left, right in zip(closers, closers[1:]):
+            add(left, right, edges)
+        add(closers[-1], HARITA_RAPOR, edges)
+        options.append(_secenek(
+            "Yaz, denetle, düzelt",
+            f"{pool[0]} yazar, {pool[1]} onu denetler, {closers[0]} ikisini görüp düzeltir. Üç kişilik temiz bir hat.",
+            edges, kisiler,
+        ))
+        edges = []
+        for name in pool[:4]:
+            add(HARITA_MOD, name, edges)
+            edges.append({"a": name, "b": closers[0], "sozcuk": "", "onay": True})
+        for left, right in zip(closers, closers[1:]):
+            add(left, right, edges)
+        add(closers[-1], HARITA_RAPOR, edges)
+        options.append(_secenek(
+            "Sen seç, sonra toparlansın",
+            f"Önce herkes ayrı düşünür; {closers[0]} çalışmadan önce sana sorar. Beğenmezsen orada biter, toparlama çağrısı harcanmaz.",
+            edges, kisiler,
+        ))
+        edges = []
+        add(HARITA_MOD, pool[0], edges)
+        edges.append({"a": pool[0], "b": pool[1], "sozcuk": "risk, sorun, eksik, hata, çelişki", "bakar": "cikti"})
+        add(pool[0], closers[0], edges)
+        add(pool[1], closers[0], edges)
+        for left, right in zip(closers, closers[1:]):
+            add(left, right, edges)
+        add(closers[-1], HARITA_RAPOR, edges)
+        options.append(_secenek(
+            "Sorun çıkarsa ikinci göz",
+            f"{pool[0]} yazar; {pool[1]} yalnız {pool[0]}'in yazdığında risk, sorun ya da eksik geçerse konuşur. Sorun yoksa bir çağrı kalır.",
+            edges, kisiler,
+        ))
+    if len(pool) >= 2:
+        edges = []
+        for name in pool[:4]:
+            add(HARITA_MOD, name, edges)
+            add(name, HARITA_RAPOR, edges)
+        options.append(_secenek(
+            "Yan yana, toparlama yok",
+            "Herkes birbirini görmeden kendi cevabını yazar; seçeneklere sen bakıp karar verirsin. Toparlama çağrısı yok.",
+            edges, kisiler,
+        ))
+    chain = makers + closers
+    if len(chain) >= 2:
+        edges = []
+        add(HARITA_MOD, chain[0], edges)
+        for left, right in zip(chain, chain[1:]):
+            edges.append({"a": left, "b": right, "sozcuk": "", "tasir": "kararlar"})
+        add(chain[-1], HARITA_RAPOR, edges)
+        options.append(_secenek(
+            "Kısa zincir, yalnız kararlar",
+            "Herkes öncekinin yalnız kararlarını görür, bütün metnini değil. Çağrı sayısı aynı, istemler kısa kalır.",
+            edges, kisiler,
+        ))
     return options
 
 
@@ -6093,6 +6220,7 @@ KAPI_EKRANLAR = {
     "guncelleme": "Güncelleme ve sürüm",
     "profil": "Profil ve hesap",
     "mekan": "Mekân (3B)",
+    "sirket": "Şirket",
 }
 _PAKET_ES = {
     "senaryo": "film", "dizi": "film", "kisafilm": "film", "reel": "reels", "kampanya": "reels",

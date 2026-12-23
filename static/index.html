@@ -69,6 +69,10 @@
           <span aria-hidden="true">🎥</span>
           <span>Toplantı</span>
         </button>
+        <button id="sirketButton" class="icon-button" type="button" aria-label="Şirket ekranını aç">
+          <span aria-hidden="true">🏢</span>
+          <span>Şirket</span>
+        </button>
         <button id="mapButton" class="icon-button" type="button" aria-label="Haritayı aç">
           <span aria-hidden="true">🕸</span>
           <span>Harita</span>
@@ -1217,6 +1221,31 @@
       <p id="mapStatus" class="settings-message" role="status"></p>
     </aside>
 
+    <div id="sirketBackdrop" class="backdrop" hidden></div>
+    <aside id="sirketPanel" class="settings-panel sirket-panel" aria-label="Şirket" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">ŞİRKET · yalnız bakmak için</p>
+          <h2>Kim ne yapıyor</h2>
+        </div>
+        <button id="closeSirket" class="close-button" type="button" aria-label="Şirket ekranını kapat">×</button>
+      </div>
+      <p class="field-hint">Şef ortada; projeler, odalar ve kişiler çevresinde. Parlayan çizgi şu an çalışan yolu gösterir. Bir daireye tıkla, ayrıntısı sağda açılır. Buraya bakmak çağrı harcamaz.</p>
+      <div id="sirketLive" class="sirket-live" role="status" aria-live="polite"></div>
+      <div class="sirket-body">
+        <div id="sirketCanvas" class="sirket-canvas"></div>
+        <div id="sirketSide" class="sirket-side"></div>
+      </div>
+      <div class="map-legend">
+        <span>Büyük daire: Şef</span>
+        <span>Dikdörtgen: proje</span>
+        <span>Daire: oda</span>
+        <span>Nokta: kişi (GPT yeşil, Claude turuncu, Gemini mavi)</span>
+        <span>Parlayan çizgi: şu an çalışan yol</span>
+        <span>Soluk: kapalı kişi ya da çözülmüş oda</span>
+      </div>
+    </aside>
+
     <div id="verimBackdrop" class="backdrop" hidden></div>
     <aside id="verimPanel" class="settings-panel verim-panel" aria-label="Verimlilik" aria-hidden="true">
       <div class="settings-head">
@@ -1474,6 +1503,7 @@
     <script src="/degisiklikler.js" defer></script>
     <script src="/app.js" defer></script>
     <script src="/harita.js" defer></script>
+    <script src="/sirket.js" defer></script>
     <script src="/senaryo.js" defer></script>
     <script src="/mekan.js" defer></script>
     <script src="/resolve.js" defer></script>

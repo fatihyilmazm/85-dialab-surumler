@@ -5485,6 +5485,7 @@ document.addEventListener("keydown", (event) => {
 const BAR_KEY = "ustCubuk";
 const BAR_BUTTONS = [
   ["meetButton", "Toplantı"],
+  ["sirketButton", "Şirket"],
   ["mapButton", "Harita"],
   ["verimButton", "Verim"],
   ["yolButton", "Yol"],
@@ -6553,6 +6554,7 @@ const SCREEN_OPENERS = {
   ayarlar: () => openSettings(),
   kadro: () => openKadro(false),
   harita: () => document.querySelector("#mapButton").click(),
+  sirket: () => document.querySelector("#sirketButton").click(),
   verim: () => document.querySelector("#verimButton").click(),
   yol: () => openYol(false),
   kartlar: () => openCards(),

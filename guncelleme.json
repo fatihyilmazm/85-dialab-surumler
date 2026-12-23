@@ -1,23 +1,23 @@
 {
-  "surum": "0.69.0",
-  "notlar": "Premiere panelinin Renk sekmesi Resolve'daki Color Lab penceresine benziyor: Kamera listesi, Yoğunluk kaydırıcısı, büyük Rengi oluştur ve \"sadece istediğini ekle\" (Beyaz ayarı, Işık, Doygunluk).",
+  "surum": "0.70.0",
+  "notlar": "Yeni Şirket ekranı: Şef ortada, bütün projeler, odalar ve kişiler çevresinde, çalışan yol parlıyor ve \"kim ne yapıyor\" canlı yazıyor (yalnız bakmak için, çağrı harcamaz); haritaya beş yeni ücretsiz hazır şekil eklendi (Yaz-denetle-düzelt, Sen seç, Yan yana, Sorun çıkarsa ikinci göz, Kısa zincir).",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "ebc40353e00fce1e7bec3a7ad85db2585b9f83d55575c4cf30401ce117bccd67",
-    "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "b5514ca3a3adaa881325f3f22f088ed44fc2544ded3532dc89ec6f5f0d6a0020",
-    "app.py": "2f5f947dadac09cf23f22269271700d1e4ef2932c5a0f9944edc32ccdde1b346",
+    "README.md": "0a0285db6165ed59675cf5b24083c99f27fcbdadb606f3c2e42ecfd12da1ac85",
+    "VERSION": "3bbac2b8bc8b6dfafcf20756d1a420e1758fc32244e99f57d0130b0c44a16457",
+    "app.py": "d190eb72c23105ca0b3c2e24b94d04366356cf71baf2d3cfafb9866b37735f4a",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
-    "konular.py": "5a611ddec20506d9684b9a92f4179580fa69c7363c28e064b9120c4612a7381c",
-    "static/app.js": "aee4abb78ecc5824494550ee252f81b3ab72623f40459968ad450b845ed8dc5c",
+    "konular.py": "85369c48490bd027cfbf88e6c53b015643fc65c653666e4d84a3ca59732bfa26",
+    "static/app.js": "48bcd90350a37c2ad4a7ee5b229023e5d2b38188c3ab780582d0348e64e6d3bf",
     "static/arac.js": "0b17b0a307be40c66a7620d116ae9b03e964c95dd51ab2ca628b7edb4a7c78a7",
-    "static/degisiklikler.js": "ebd8053af185c5209beb24cfec0072358c970a69aba2ecd771ffe41f4a70aadb",
+    "static/degisiklikler.js": "f8d624c9649eabe9c6083456972a31c62f2d83d63006a76bbf4b4673ae0fe36d",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "fbbb58cb3a6d16bad89c8a8af0e9dee5f877337722f9213dc02a50e97e85059e",
+    "static/dil_en.js": "02f9256b58a5b2b1c3b310dab7bafcb7157a9ba19c532e897d53a3ab30fabb73",
     "static/gorev.js": "0655081dcdca51e5577e5d599be682b3975c6f08a9dca358ae0bd33898397ea0",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
-    "static/index.html": "95c6508b82644d5b58b04c4766f1b1026e88e8346889987f71a9ff7684c974b8",
+    "static/index.html": "3234dee3afb6eb119fb6afd9051eaef84f2f444bd49a7707666b0b5591d81199",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "0eb4d032d086f7612548a7c3e466546a250913be9cd3df6a5014706e92b77844",
     "static/premiere_panel.js": "a29e324f40d075e0cf1a6779e245ab8da2590e45e5c0ac8acccfa6e145be0e70",
@@ -25,6 +25,7 @@
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "cfe49d464871b667458c9a7fd9c85089c3151e70da253993c4bcf4c918c76a44",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "718daf33ea24f0eb0f2a7fc40cce6fd240057367c1e458bf267600be76008b7b"
+    "static/sirket.js": "977f4547d6b31f2a135685dcfc3ec00cb80d8ba06742ce3d5a3be527586faba0",
+    "static/styles.css": "2cb87586fe87d54ea70ed14c372c68e29efef204aa20b1a8b33c485643c48642"
   }
 }

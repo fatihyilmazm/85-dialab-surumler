@@ -710,6 +710,67 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .edge-draft { fill: none; stroke: var(--gpt); stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
 @media (max-width: 900px) { .map-body { grid-template-columns: minmax(0, 1fr); } }
 
+/* ---- Şirket ekranı: Şef ortada; projeler, odalar ve kişiler çevresinde (yalnız bakmak için) ---- */
+.settings-panel.sirket-panel { width: min(1180px, 100%); }
+.sirket-panel [hidden] { display: none; }
+.sirket-live { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 13px; }
+.sirket-live.run { border-color: rgba(115, 217, 160, 0.5); color: var(--text); }
+.sirket-live.asks { border-color: #e8b04a; color: var(--text); }
+.sirket-pulse { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #5b6b60; }
+.sirket-live.run .sirket-pulse { background: var(--gpt); animation: sirket-pulse 1.1s ease-in-out infinite; }
+.sirket-live.asks .sirket-pulse { background: #e8b04a; animation: sirket-pulse 1.1s ease-in-out infinite; }
+.sirket-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; }
+.sirket-canvas { min-height: 420px; max-height: 66vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: #131715; }
+.sirket-svg { display: block; max-width: none; margin: 0 auto; }
+.sirket-empty { margin: 0; padding: 26px; color: var(--muted); text-align: center; font-size: 13px; }
+.sirket-link { stroke: #3a443d; stroke-width: 1.4; }
+.sirket-link.kisa { stroke: #2e3731; stroke-width: 1; }
+.sirket-link.live { stroke: var(--gpt); stroke-width: 2.6; stroke-dasharray: 7 7; animation: sirket-flow 0.9s linear infinite; }
+.sirket-node { cursor: pointer; outline: none; }
+.sirket-node circle, .sirket-node rect { fill: #222b25; stroke: #55635a; stroke-width: 1.6; }
+.sirket-node.sef circle { fill: #2b2a1d; stroke: var(--fatih); stroke-width: 2.4; }
+.sirket-node.proje rect { fill: #1e2a33; stroke: #6f94b5; }
+.sirket-node.proje.bekleyen rect { stroke: #e8b04a; }
+.sirket-node.oda.cozuldu { opacity: 0.55; }
+.sirket-node.kisi circle { stroke: none; }
+.sirket-node.kisi.motor-gpt circle { fill: var(--gpt); }
+.sirket-node.kisi.motor-claude circle { fill: var(--claude); }
+.sirket-node.kisi.motor-gemini circle { fill: var(--gemini); }
+.sirket-node.kisi.kapali { opacity: 0.32; }
+.sirket-node.kisi.son circle { stroke: #f2f3ed; stroke-width: 1.3; }
+.sirket-node.live circle, .sirket-node.live rect { stroke: var(--gpt); stroke-width: 2.6; }
+.sirket-node.durum-bekliyor circle { stroke: #8f9b92; stroke-dasharray: 3 3; }
+.sirket-node.durum-calisiyor circle { stroke: var(--gpt); stroke-width: 2.6; }
+.sirket-node.durum-bitti circle { stroke: #5f8f73; }
+.sirket-node.asks circle { stroke: #e8b04a; stroke-width: 3; }
+.sirket-node.talking circle { transform-box: fill-box; transform-origin: center; animation: sirket-beat 0.9s ease-in-out infinite; }
+.sirket-node.spoke circle { stroke: #f2f3ed; stroke-width: 1.6; }
+.sirket-node.sel circle, .sirket-node.sel rect, .sirket-node:focus-visible circle, .sirket-node:focus-visible rect { stroke: #fff; stroke-width: 3; }
+.sirket-label { fill: #cdd3ce; font-size: 11px; pointer-events: none; }
+.sirket-node.sef .sirket-label { fill: var(--fatih); font-size: 15px; font-weight: 700; }
+.sirket-node.proje .sirket-label { fill: #e3ecf4; font-size: 12px; font-weight: 700; }
+.sirket-badge { fill: #e8b04a; font-size: 13px; font-weight: 800; pointer-events: none; }
+.sirket-side { display: grid; align-content: start; gap: 10px; min-width: 0; max-height: 66vh; overflow: auto; }
+.sirket-card { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 12.5px; }
+.sirket-card h3 { margin: 0; font-size: 15px; }
+.sirket-card p { margin: 0; }
+.sirket-card .eyebrow { margin: 0; }
+.sirket-card .ghost-button { justify-self: start; }
+.sirket-people, .sirket-blocks { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.sirket-people li { display: flex; align-items: center; gap: 8px; }
+.sirket-people li.kapali { opacity: 0.5; }
+.sirket-blocks li { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.sirket-blocks li.on { border-color: rgba(115, 217, 160, 0.45); }
+.sirket-blocks small { color: var(--muted); line-height: 1.4; }
+.sirket-blocks small.dene { color: var(--text); }
+@keyframes sirket-flow { to { stroke-dashoffset: -14; } }
+@keyframes sirket-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes sirket-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.5); } }
+@media (prefers-reduced-motion: reduce) {
+  .sirket-link.live, .sirket-node.talking circle, .sirket-live .sirket-pulse { animation: none; }
+}
+@media (max-width: 900px) { .sirket-body { grid-template-columns: minmax(0, 1fr); } .sirket-side { max-height: none; } }
+
 /* ---- verimlilik kartları (sıralama yok) ---- */
 .settings-panel.verim-panel { width: min(760px, 100%); }
 .verim-panel > select { margin: 4px 0 14px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font-size: 12.5px; max-width: 100%; }

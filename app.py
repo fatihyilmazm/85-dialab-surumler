@@ -5524,6 +5524,137 @@ def project_payload() -> dict[str, Any] | None:
     }
 
 
+# ---- Şirket ekranı: bütün proje, oda ve kişiler Şef'in çevresinde (salt okunur, model çağrısı yok) -------------
+# Yalnız adlar, sayılar ve çalışma düzeni gider: sohbet metni, belge ve iş metni bu yola hiçbir zaman girmez.
+def sirket_canli() -> dict[str, Any]:
+    """Şu an kim ne yapıyor: çalışan işin durumundan (ücretsiz, hafif)."""
+    snap = run_state.snapshot()
+    running = bool(snap.get("running"))
+    where = snap.get("yer") if running and isinstance(snap.get("yer"), dict) else None
+    topic = where.get("konu") if where else None
+    room = where.get("oda") if where else None
+    names = [n[:40] for n in (snap.get("kisiler") or []) if isinstance(n, str)] if running else []
+    spoke = [n[:40] for n in (snap.get("konustu") or []) if isinstance(n, str)] if running else []
+    waiting = snap.get("kalan") if isinstance(snap.get("kalan"), int) and not isinstance(snap.get("kalan"), bool) else 0
+    entry = topic_entry(topic) if topic else None
+    room_name_ = str(where.get("ad") or "")[:60] if where else ""
+    asks = running and snap.get("phase") == "onay"
+    rooms = snap.get("odalar") if running and isinstance(snap.get("odalar"), dict) else {}
+    if not running:
+        line = "Şu an kimse çalışmıyor."
+    elif asks:
+        line = (f"{room_name_}: " if room_name_ else "") + "senden onay bekliyor."
+    elif names:
+        line = (f"{room_name_}: " if room_name_ else "") + f"{', '.join(names)} yazıyor" + (f" · {waiting} kişi sırada" if waiting > 0 else "")
+    else:
+        line = str(snap.get("notice") or "Bir iş sürüyor.")[:120]
+    return {
+        "calisiyor": running,
+        "onay": bool(asks),
+        "faz": str(snap.get("phase") or "")[:20],
+        "konu": topic,
+        "oda": room,
+        "proje": entry["name"][:60] if entry else "",
+        "oda_ad": room_name_,
+        "kisiler": names,
+        "konustu": spoke,
+        "bekleyen": max(0, waiting),
+        "odalar": {str(k)[:60]: str(v)[:12] for k, v in rooms.items()},
+        "satir": line,
+    }
+
+
+def sirket_payload(yalniz_canli: bool = False) -> dict[str, Any]:
+    """Şirket ekranının verisi. yalniz_canli: yalnız "kim ne yapıyor" (sık sorulan hafif istek)."""
+    live = sirket_canli()
+    if yalniz_canli:
+        return {"canli": live}
+    cards = [c for c in front_cards() if c.get("tur") == "gorev" and c.get("durum") in ("bekliyor", "sirada", "calisiyor")]
+    try:
+        chef_engine = load_config()["yonetici"]["motor"]
+    except RuntimeError:
+        chef_engine = ""
+    projects: list[dict[str, Any]] = []
+    used: set[str] = set()
+    combos: set[tuple[str, ...]] = set()
+    room_count = seats = 0
+    for topic in konular.list_all(KONULAR_DIR):
+        if is_front(topic["id"]) or topic.get("kapi"):
+            continue
+        parents = {r.get("ust") for r in topic["rooms"] if r.get("ust")}
+        moderated = topic.get("yapi") == konular.YAPI_MODERATORLU
+        rooms = []
+        for room in topic["rooms"]:
+            try:
+                config = room_config_for(room_ctx(topic["id"], room["id"]))
+            except (RuntimeError, konular.TopicError):
+                continue
+            people = participants(config)
+            open_people = [p for p in people if p["acik"]]
+            try:
+                edges = konular.harita_yukle(konular.get_room_map(KONULAR_DIR, topic["id"], room["id"]), [p["ad"] for p in people])
+            except konular.TopicError:
+                edges = None
+            manager = bool(config.get("yonetici", {}).get("acik")) or (moderated and len(open_people) > 1)
+            blocks = konular.duzen_taslari(
+                config["calisma"], edges,
+                [{"ad": p["ad"], "son": p["hakem"], "tetik": p["tetik_metin"], "acik": p["acik"]} for p in people],
+                manager, room["id"] in parents,
+            )
+            used.update(blocks)
+            if blocks:
+                combos.add(tuple(blocks))
+            room_count += 1
+            seats += len(open_people)
+            rooms.append(
+                {
+                    "id": room["id"],
+                    "ad": room["name"][:60],
+                    "ust": room.get("ust"),
+                    "cozuldu": bool(room.get("cozuldu")),
+                    "toplanti": bool(room.get("toplanti")),
+                    "son": room.get("son") or 0,
+                    "kisiler": [{"ad": p["ad"][:40], "motor": p["motor"], "acik": bool(p["acik"]), "son": bool(p["hakem"])} for p in people],
+                    "duzen": {
+                        "calisma": config["calisma"],
+                        "calisma_ad": konular.calisma_ad(config["calisma"]),
+                        "harita": edges is not None,
+                        "yonetici": manager,
+                        "taslar": blocks,
+                    },
+                }
+            )
+        projects.append(
+            {
+                "id": topic["id"],
+                "ad": topic["name"][:60],
+                "gelistirme": bool(topic.get("gelistirme")),
+                "ana_oda": topic.get("ana_oda"),
+                "yol": _proje_yolu(topic["id"]).removeprefix("yol: "),
+                "bekleyen": sum(1 for c in cards if c.get("konu") == topic["id"]),
+                "son": topic.get("son") or 0,
+                "odalar": rooms,
+            }
+        )
+    return {
+        "sef": {"ad": konular.KAPI_AD, "motor": chef_engine, "oto": sef_ayar()["baslatir"], "bekleyen": len(cards)},
+        "projeler": projects,
+        "canli": live,
+        "taslar": [{"id": t["id"], "ad": t["ad"], "aciklama": t["aciklama"]} for t in konular.DUZEN_TASLARI],
+        "ozet": {
+            "proje": len(projects),
+            "oda": room_count,
+            "kisi": seats,
+            "bekleyen": len(cards),
+            "kombinasyon": len(combos),
+            "kullanilan": [t["id"] for t in konular.DUZEN_TASLARI if t["id"] in used],
+            "kullanilmayan": [
+                {"id": t["id"], "ad": t["ad"], "dene": t["dene"]} for t in konular.DUZEN_TASLARI if t["id"] not in used
+            ],
+        },
+    }
+
+
 def feed_payload(job: str = "") -> dict[str, Any]:
     """Genel akış: konunun son olayları (canlı) ve toplantı listesi (geri oynatma için)."""
     topic = ACTIVE["konu"]
@@ -13370,6 +13501,10 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/akis":
             query = parse_qs(urlparse(self.path).query)
             self.send_json(feed_payload(query.get("is", [""])[-1]))
+            return
+        if path == "/api/sirket":
+            query = parse_qs(urlparse(self.path).query)
+            self.send_json(sirket_payload(query.get("canli", [""])[-1] == "1"))
             return
         if path == "/api/harita":
             room = parse_qs(urlparse(self.path).query).get("oda", [""])[-1]
