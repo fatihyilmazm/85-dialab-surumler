@@ -2,6 +2,7 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
+  {"surum": "0.63.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Şef projelerin gidişatını söyler, sıradaki adımı önerir, gerekince kendi ekibini kurar; \"başlat\" demen yeter.", "katki": "Fatih", "kayit": null},
   {"surum": "0.62.2", "tarih": "2026-12-23", "tur": "surum", "ozet": "Premiere panelinde Kamera kutusu eklendi (ekip planı kameraya göre kurar) ve ölçüm satırı kanal başına p1/p99 gösteriyor; kırpılan ya da ezilen kanal artık ortalamada saklanmıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.62.1", "tarih": "2026-12-23", "tur": "duzeltme", "ozet": "Premiere panelinde sohbet kutusu, Gönder ve Onayla küçük pencerede kesiliyordu; panel artık Renk ve Sohbet sekmelerine bölündü, Onayla her sekmede görünür.", "katki": "Fatih", "kayit": null},
   {"surum": "0.62.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Moderatör artık Şef: sana özel ekip kurar, anlatmak istemezsen kendi yapay zekân seni tanıtır ve birkaç projeye verdiğin işleri sırayla yürütür.", "katki": "Fatih", "kayit": null},

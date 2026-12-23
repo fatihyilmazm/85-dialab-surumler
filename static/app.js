@@ -3279,8 +3279,8 @@ async function refreshStatus() {
     voiceOnMessages();
     if (wasRunning && !running) {
       refreshFront();
-      // Rapor işi bittiyse toplantı odasının "bitti" durumu da gelsin (süre durur, bitti şeridi çıkar).
-      if (meetVisible()) refreshTopicsOnly().catch(() => {});
+      // Rapor işi bittiyse toplantı odasının "bitti" durumu, Şef bir proje açtıysa o da gelsin.
+      if (meetVisible() || isFrontActive()) refreshTopicsOnly().catch(() => {});
     }
     if (wasRunning && !running && ui.settingsPanel.classList.contains("open")) refreshUsage();
     if (projectState && (running || wasRunning || ++projectTick % 10 === 0)) {
@@ -3329,6 +3329,7 @@ ui.composer.addEventListener("submit", async (event) => {
     refreshCost();
     await refreshStatus();
     await refreshChat();
+    if (answer.kartlar) renderFront(answer); // sözlü "başlat": kartın durumu hemen görünsün
     if (answer.soz) {
       ui.statusText.textContent = answer.sirada
         ? "Mesajın sıraya girdi: şu anki iş bitince bu odada başlar."
