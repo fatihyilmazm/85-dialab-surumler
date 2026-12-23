@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.4.7";
+const EKLENTI_SURUM = "0.4.8";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -665,7 +665,7 @@ const NODLAR = [
   {ad: "11 PARLAKLIK", alanlar: []},
 ];
 const ALAN_ETIKET = {
-  pozlama: "Pozlama", sicaklik: "Sıcaklık", tint: "Tint", soluk: "Soluk (faded film)", kontrast: "Kontrast", parlak: "Parlak (highlights)",
+  pozlama: "Pozlama", sicaklik: "Sıcaklık", tint: "Tint", soluk: "Soluk", kontrast: "Kontrast", parlak: "Parlak",
   golge: "Gölge", beyazlar: "Beyazlar", siyahlar: "Siyahlar", doygunluk: "Doygunluk", canlilik: "Canlılık",
 };
 let NOD_SECILI = "02 DENGE";
@@ -700,11 +700,11 @@ function nodDetayCiz() {
     const satir = document.createElement("div");
     satir.className = "alan";
     const etiket = document.createElement("span");
-    etiket.textContent = ALAN_ETIKET[alan] + " (" + RENK_ALANLAR[alan][2] + " .. " + RENK_ALANLAR[alan][3] + ") ";
+    etiket.textContent = ALAN_ETIKET[alan];
     satir.appendChild(etiket);
     const kutu = document.createElement("input");
     kutu.type = "text";
-    kutu.placeholder = "boş: ekip karar verir";
+    kutu.placeholder = RENK_ALANLAR[alan][2] + " .. " + RENK_ALANLAR[alan][3] + " (boş: ekip)";  // aralık kutuda, etiket kısa: satır tek satır kalır
     kutu.value = (NOD_DEGER[n.ad] && NOD_DEGER[n.ad][alan]) || "";
     const yaz = () => { (NOD_DEGER[n.ad] = NOD_DEGER[n.ad] || {})[alan] = String(kutu.value || ""); };
     kutu.addEventListener("input", yaz);

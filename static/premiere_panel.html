@@ -19,7 +19,9 @@
   .nod.bos { color: #7a7a7a; }
   #nod-detay { margin: 6px 0; }
   #nod-detay .ad { font-weight: bold; margin-bottom: 4px; }
-  #nod-detay .alan { margin: 2px 0; }
+  #nod-detay .alan { display: flex; flex-direction: row; align-items: center; margin: 2px 0; }
+  #nod-detay .alan span { width: 76px; flex-shrink: 0; }
+  #nod-detay .alan input { flex-grow: 1; }
   #nodlar { border: 1px solid #5a5a5a; border-radius: 4px; padding: 6px; margin: 6px 0; }
   #bekleyen { border: 1px solid #5a5a5a; border-radius: 4px; padding: 8px; margin: 8px 0; }
   #plan-ad { font-weight: bold; margin-bottom: 4px; }
@@ -58,6 +60,9 @@
     <p>Kamera <input id="kamera" type="text" value="" size="16"></p>
     <p>Güç % <input id="guc" type="text" value="100" size="4"> <button id="rengi-olustur">Rengi oluştur</button></p>
     <p class="soluk">Node değerlerini istersen Gelişmiş sekmesinden seç; boş bırakırsan ekip seçer.</p>
+    <p id="son" class="soluk">Henüz iş yok.</p>
+    <p id="surum" class="soluk"></p>
+    <p class="soluk">Bu paneli açık bırak. Renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez. Geri almak için Cmd+Z.</p>
   </div>
   <div id="sayfa-gelismis" style="display:none">
     <div id="nodlar">
@@ -73,9 +78,6 @@
     <button id="gonder">Gönder</button>
   </div>
 </div>
-<p id="son" class="soluk">Henüz iş yok.</p>
-<p id="surum" class="soluk"></p>
-<p class="soluk">Bu paneli açık bırak. Renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez. Geri almak için Cmd+Z.</p>
 <script src="index.js"></script>
 </body>
 </html>

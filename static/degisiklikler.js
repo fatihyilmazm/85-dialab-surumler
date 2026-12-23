@@ -2,6 +2,7 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
+  {"surum": "0.66.1", "tarih": "2026-12-23", "tur": "duzeltme", "ozet": "Premiere panelinde Gelişmiş sekmesi küçük pencerede tam görünüyor: alan satırları tek satır ve hizalı, alttaki durum satırları Renk sekmesine taşındı.", "katki": "Fatih", "kayit": null},
   {"surum": "0.66.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Toplantı ekranına Sesli toplantı eklendi: mikrofonla konuşursun, Moderatör söz verir, ekip yalnız gerekince kısa ve kendi sesiyle yanıtlar. Söz düzenini (yalnız Moderatör, söz verir, herkes kısa) kendin seçersin; çağrı sayısı artmaz.", "katki": "Fatih", "kayit": null},
   {"surum": "0.65.3", "tarih": "2026-12-23", "tur": "surum", "ozet": "Premiere panelinde node listesi artık Gelişmiş sekmesinde; ana ekranda yalnız Kamera, Güç ve Rengi oluştur kalıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.65.2", "tarih": "2026-12-23", "tur": "duzeltme", "ozet": "Premiere panelinde biten işin uzun sonuç yazısı sekmeleri pencere dışına itiyordu; iş ve plan özeti artık kendi kutusunda kayıyor.", "katki": "Fatih", "kayit": null},
