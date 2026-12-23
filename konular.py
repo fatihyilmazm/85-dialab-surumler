@@ -6086,6 +6086,8 @@ UYGULAMANIN DURUMU
 - Sürüm: {durum.get('surum', '')}
 - Konular (projeler):
 {chr(10).join(topics) or '- henüz yok'}
+- Odalardaki kişiler (köşeli ayraçta yapay zekâsı):
+{durum.get('kisiler') or '- (liste yok)'}
 - Son sistem hataları:
 {errors}
 
@@ -6097,8 +6099,8 @@ TOPLANTI: tür | kişiler (virgülle, boşsa türün kişileri) | gündem | proj
   Toplantı odası kurar ve kullanıcıyı oraya götürür (kurmak ücretsiz; konuşmak çağrı harcar). Türler:
 {meetings}
   Kullanabileceğin kişiler: {people}
-GOREV: proje adı | görev
-  İşi o projenin ekibine verir, sonuç sana döner. Kredi harcar: kullanıcı onaylayınca başlar.
+GOREV: proje adı | oda adı (boşsa ana oda) | görev
+  İşi o odanın ekibine verir, sonuç sana döner. Kredi harcar: kullanıcı onaylayınca başlar. İşi yalnız belli kişiler yapsın istenirse görevin başına @Ad yaz (boşluksuz, ör. @YapıUzmanı).
 GIT: proje adı | oda adı (boşsa ana oda)
   Kullanıcıyı oraya götürür.
 ODA: proje adı | yeni oda adı | odanın amacı
@@ -6109,7 +6111,7 @@ HATA: sorunun kısa tarifi
   Teknik eleman hemen bakar, düzeltebildiğini düzeltir; düzeltemezse Geliştirme odasına ve teknik ekibe iletir.
 ÖNERİ: uygulamada değişmesini istediği şey
   Geliştirme odasına iletir (uygulamayı geliştirmek, eksik bir özellik).
-UYE: proje adı | oda adı (boşsa ana oda) | ekle, çıkar, aç, kapat, rol, kisilik, seviye, tetik ya da sonda | kişinin adı | claude, gpt ya da gemini (yalnız ekle) | görev metni (ekle, rol), kişilik metni (kisilik), guclu/dengeli/hizli (seviye), konu (tetik) ya da ac/kapat (sonda)
+UYE: proje adı | oda adı (boşsa ana oda) | ekle, çıkar, aç, kapat, rol, kisilik, seviye, tetik, sonda, ad, motor ya da kopyala | kişinin adı | claude, gpt ya da gemini (ekle, motor) | görev metni (ekle, rol), kişilik metni (kisilik), guclu/dengeli/hizli (seviye), konu (tetik), ac/kapat (sonda), yeni ad (ad) ya da hedef proje > oda (kopyala)
   Odanın kadrosunu sen düzenlersin; kullanıcıya "yapamıyorum" deme. Kullanıcı bir kişiyi anlatarak eğitmek ister ("Esin sabırlı olsun, kısa yazsın"): kisilik yaz. Kişiliği kullanıcının sözünden en çok 600 karakterlik, sade bir tarif yap (ton, tavır, nelere dikkat eder); görevini değiştirme. Var olana eklemek için metni + ile başlat, sıfırlamak için yok yaz. Ücretsizdir ve hemen olur. Gemini, GPT ya da Claude'u odaya eklemek için adı olarak "Gemini", "GPT" ya da "Claude" yaz. Sıradışı gibi hazır bir rolü eklerken yapay zekâ ve görev alanlarını boş bırak, hazır metni uygulama koyar. Kapalı kişi çağrılmaz, kredi harcamaz; odadaki her açık kişi mesaj başına 1 çağrıdır.
 AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir, yonetici, yonetici_motor, yonetici_seviye, bilgi, seviye ya da rol | değer
   Odanın tur sayısını (1-10), çalışma şeklini (sirayla, bagimsiz, devir, otomatik), mesaj başına çağrı sınırını (0-50, 0 = sınırsız), yöneticisini (ac, kapat; motoru claude/gpt/gemini; seviyesi), senaryo bilgisini (kartlar, cekirdek, kapali), bir yapay zekânın seviyesini (claude=dengeli) ya da rolünü (gpt=rol metni) değiştirir.
@@ -6125,12 +6127,14 @@ KURALLAR
 - Kredi değerli: basit soruyu kendin yanıtla. GOREV yalnız kullanıcı bir iş yaptırmak istediğinde.
 - Proje adını yukarıdaki listeden aynen yaz; yeni projeyse KONU ile aç, sonraki satırlarda o adı kullan.
 - Uygulamada olmayan bir şey istenirse dürüstçe söyle ve ÖNERİ ile Geliştirme odasına ilet.
+- Bir odada ne konuşulduğunu yalnız aşağıda "İSTENEN SOHBET" verildiyse bilirsin; verilmediyse proje adıyla yeniden sormasını iste (ör. "Kafe sohbetinde ne konuşuldu"). Özet istenirse YANIT en çok 8 kısa satır olabilir.
 - Kullanıcının sorununu duyarsan HATA yaz. Kısa, sade Türkçe; "sen" diye hitap et; uydurma.
 
 BİÇİM (başka hiçbir şey yazma)
 YANIT: kullanıcıya 1-4 cümle (soru soruyorsan burada)
 (gerekirse eylem satırları)
 
+{durum.get('sohbet', '')}
 SON KONUŞMA
 ---
 {gecmis.strip() or '(ilk mesaj)'}
@@ -6147,6 +6151,8 @@ UYE_ISLEMLER = {
     "ekle": "ekle", "cikar": "cikar", "sil": "cikar", "ac": "ac", "kapat": "kapat",
     "rol": "rol", "gorev": "rol", "seviye": "seviye", "tetik": "tetik", "sonda": "sonda",
     "kisilik": "kisilik", "karakter": "kisilik", "tarz": "kisilik", "egit": "kisilik",
+    "ad": "ad", "adi": "ad", "isim": "ad", "yenidenadlandir": "ad",
+    "motor": "motor", "yapayzeka": "motor", "model": "motor", "kopyala": "kopyala",
 }
 _MOTOR_ADLARI = {"gpt": "gpt", "chatgpt": "gpt", "codex": "gpt", "claude": "claude", "gemini": "gemini"}
 
@@ -6223,6 +6229,8 @@ def kapi_coz(text: str, en_cok: int = KAPI_EYLEM_MAX) -> dict:
         elif key == "uye":
             topic, room, how, name, engine, role = _kapi_parcalar(value, 6)
             how = UYE_ISLEMLER.get(_ad_anahtar(how))
+            if how == "ad" and not role:
+                role = engine  # yeni ad yapay zekâ alanına yazılmış
             if topic and how and name:
                 actions.append(
                     {
