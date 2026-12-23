@@ -1,5 +1,11 @@
 window.DIL_EN = {
 "s": {
+"Belge seç": "Choose document",
+"Dosyayı sen seç: PDF, TXT, MD ya da Fountain. Projede belge varsa yerine geçer.": "You pick the file: PDF, TXT, MD or Fountain. It replaces the project's current document.",
+"Araçlar ve anahtarlar": "Tools and keys",
+"Claude köprüsü": "Claude bridge",
+"Profil ve hesap": "Profile and account",
+"Mekân (3B)": "Location (3D)",
 "Bir iş onayını bekliyor. Onaylayınca ya da Durdur'a basınca Güncelle açılır.": "A job is waiting for your approval. Update unlocks once you approve or press Stop.",
 "Bir işlem sürüyor. Bitince Güncelle açılır.": "A task is running. Update unlocks when it finishes.",
 "Bir iş sürüyor. Bitince Güncelle açılır; beklemek istemezsen Durdur'a bas.": "A job is running. Update unlocks when it finishes; press Stop if you don't want to wait.",
@@ -2460,6 +2466,7 @@ window.DIL_EN = {
 "Kişiliğe eklendi. Kaydedince geçerli olur.": "Added to the personality. Takes effect once you save."
 },
 "k": {
+"Belge: {0}": "Document: {0}",
 "Bir işlem sürüyor ({0}). Bitince Güncelle açılır.": "A task is running ({0}). Update unlocks when it finishes.",
 "Bir iş sürüyor ({0}). Bitince Güncelle açılır; beklemek istemezsen Durdur'a bas.": "A job is running ({0}). Update unlocks when it finishes; press Stop if you don't want to wait.",
 "Bağlı: açık proje {0}.": "Connected: open project {0}.",

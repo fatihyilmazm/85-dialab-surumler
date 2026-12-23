@@ -6004,6 +6004,11 @@ KAPI_EKRANLAR = {
     "hata": "Hata bildir",
     "degisiklikler": "Ne değişti",
     "paketler": "Paketler",
+    "araclar": "Araçlar ve anahtarlar",
+    "kopru": "Claude köprüsü",
+    "guncelleme": "Güncelleme ve sürüm",
+    "profil": "Profil ve hesap",
+    "mekan": "Mekân (3B)",
 }
 _PAKET_ES = {
     "senaryo": "film", "dizi": "film", "kisafilm": "film", "reel": "reels", "kampanya": "reels",
@@ -6099,7 +6104,7 @@ GIT: proje adı | oda adı (boşsa ana oda)
 ODA: proje adı | yeni oda adı | odanın amacı
 ÇÖZÜLDÜ: proje adı | oda adı
 EKRAN: {' | '.join(KAPI_EKRANLAR)}
-  O ekranı açar (ör. yapay zekâ bağlamak için baglantilar, paket seçmek için paketler).
+  O ekranı açar (ör. yapay zekâ bağlamak için baglantilar, paket seçmek için paketler). Anahtar, jeton ya da şifre girilecekse değeri sen yazma; ekranı aç: EKRAN: araclar (API anahtarları), EKRAN: kopru (uyandırma jetonu), EKRAN: baglantilar (yapay zekâ girişi).
 HATA: sorunun kısa tarifi
   Teknik eleman hemen bakar, düzeltebildiğini düzeltir; düzeltemezse Geliştirme odasına ve teknik ekibe iletir.
 ÖNERİ: uygulamada değişmesini istediği şey

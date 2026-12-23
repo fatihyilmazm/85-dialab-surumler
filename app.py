@@ -6202,7 +6202,7 @@ def destek_payload(with_checks: bool = True) -> dict[str, Any]:
 FRONT: dict[str, str | None] = {"konu": None, "oda": None}
 KAPI_KART_DOSYA = "kapi.json"
 KAPI_KART_MAX = 40
-KAPI_KART_TURLERI = ("gorev", "gelistirme", "rapor", "oneri", "git", "ekran", "toplanti", "kadro", "yonet", "arayuz")
+KAPI_KART_TURLERI = ("gorev", "gelistirme", "rapor", "oneri", "git", "ekran", "toplanti", "kadro", "yonet", "arayuz", "belge")
 KAPI_HATA_TEKRAR = 6 * 3600  # aynı hata bu süre içinde yeniden bildirilmez
 KAPI_HATA_GORULEN: dict[str, float] = {}
 SON_IS_KONU: dict[str, str | None] = {"konu": None}  # moderatör dışında en son çalışılan konu
@@ -6287,6 +6287,7 @@ KAPI_KART_ZORUNLU = {
     "gelistirme": ("konu", "oda", "metin"),
     "kadro": ("konu", "oda", "degisiklik"),
     "yonet": ("degisiklik",),
+    "belge": ("konu",),
 }
 
 
@@ -7362,6 +7363,249 @@ def _hesap_cikis(args, kaynak):
     return "85 House hesabından çıkış", True, lambda: hesap_cikis()
 
 
+# ---- Asistan işleri: belge, kart, temiz metin, harita, sürüm, ses, program kurulumu --------------------
+
+PREMIERE_KURUCULAR = (
+    Path("/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/"
+         "UnifiedPluginInstallerAgent.app/Contents/MacOS/UnifiedPluginInstallerAgent"),
+)
+PREMIERE_KUR_SURESI = 180
+
+
+def _satirli(parts: list[str]) -> str:
+    return " | ".join(parts).replace("\\n", "\n").strip()
+
+
+def _belge_projesi(args, kaynak) -> tuple[dict[str, Any], Path]:
+    topic = _projesi(args, kaynak)
+    if is_front(topic["id"]):
+        raise ValueError("Belge bir projeye eklenir; Moderatör'e değil.")
+    return topic, konular.topic_dir(KONULAR_DIR, topic["id"]) / "belgeler"
+
+
+def _belge_ekle(args, kaynak):
+    topic, _docs = _belge_projesi(args, kaynak)
+
+    def run():
+        add_front_card("belge", f"Belge: {topic['name']}", konu=topic["id"])
+
+    # Dosyayı tarayıcı yalnız kullanıcının dokunuşuyla açar; uygulama dosya yolu okumaz.
+    return f"{topic['name']}: dosyayı aşağıdaki \"Belge seç\" düğmesiyle seç", False, run
+
+
+def _belge_yaz(args, kaynak):
+    topic, docs = _belge_projesi(args, kaynak)
+    title = _al(args, 1, "Belge adı")[:60]
+    text = _satirli(args[2:])
+    if not text:
+        raise ValueError("Belge metni boş.")
+    replaces = belge.active_info(docs) is not None
+
+    @_kilitli
+    def run():
+        _bosta()
+        belge.add_document(docs, f"{title}.md", text.encode("utf-8"))
+
+    return f"{topic['name']}: \"{title}\" belgesi yazılsın{' (var olanın yerine)' if replaces else ''}", replaces, run
+
+
+def _belge_kaldir(args, kaynak):
+    topic, docs = _belge_projesi(args, kaynak)
+    info = belge.active_info(docs)
+    if info is None:
+        raise ValueError(f"{topic['name']} projesinde belge yok.")
+
+    @_kilitli
+    def run():
+        _bosta()
+        belge.clear_active(docs)
+
+    return f"{topic['name']}: \"{info['name']}\" belgesi kaldırılsın (dosyası yerinde kalır)", True, run
+
+
+def _kart_ekle(args, kaynak):
+    topic = _projesi(args, kaynak)
+    name, text = _al(args, 1, "Kart adı"), _satirli(args[2:])
+    card = {"ad": name, "metin": text}
+    konular.cards_validate([card])
+    path = konular.cards_path(konular.paths(KONULAR_DIR, topic["id"], _find_room(topic, ""))["notes"])
+
+    @_kilitli
+    def run():
+        try:  # okunamayan kart dosyasının üstüne yazılmaz
+            existing = konular.cards_validate(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else []
+        except (OSError, ValueError):
+            raise ValueError("Kart dosyası okunamadı; dokunmadım.") from None
+        konular.cards_save(path, existing + [card])
+
+    return f"{topic['name']}: \"{name}\" kartı eklensin", False, run
+
+
+def _temiz_yaz(args, kaynak):
+    topic, room = _odasi(args, kaynak)
+    text = _satirli(args[2:])
+    if not text:
+        raise ValueError("Metin boş.")
+    path = konular.temiz_path(konular.paths(KONULAR_DIR, topic["id"], room)["chat"])
+    filled = bool(konular.temiz_load(path).strip())
+
+    @_kilitli
+    def run():
+        konular.temiz_save(path, text)
+
+    note = " (var olanın yerine)" if filled else ""
+    return f"{topic['name']} › {room_name(topic['id'], room)}: temiz metne yazılsın{note}", filled, run
+
+
+def _harita_oku(args, kaynak, sil: bool):
+    topic, room = _odasi(args, kaynak)
+    info = room_map_info(topic["id"], room)
+    names = [p["ad"] for p in info["kisiler"]]
+
+    def node(i: int, ne: str) -> str:
+        word = konular._ad_anahtar(_al(args, i, ne))
+        if word in ("mod", "moderator", "yonetici"):
+            return konular.HARITA_MOD
+        if word == "rapor":
+            return konular.HARITA_RAPOR
+        found = next((n for n in names if konular._ad_anahtar(n) == word), None)
+        if found is None:
+            raise ValueError(f"Odada \"{args[i]}\" diye biri yok. Olanlar: {', '.join(names)}.")
+        return found
+
+    a, b = node(2, "Kimden"), node(3, "Kime")
+    before = info["baglar"]
+    exists = any((e["a"], e["b"]) == (a, b) for e in before)
+    if exists != sil:
+        raise ValueError("Böyle bir ok yok." if sil else "Bu ok zaten var.")
+    after = [e for e in before if (e["a"], e["b"]) != (a, b)] if sil else [*before, {"a": a, "b": b}]
+    edges = konular.harita_dogrula(after, names)
+    reached = lambda arrows: len(konular.harita_plan(arrows, names, None, "")["ulasilan"])  # noqa: E731
+    more = reached(edges) > reached(before)  # daha çok kişi konuşacaksa kredi artar: sorulur
+
+    @_kilitli
+    def run():
+        _bosta()
+        konular.set_room_map(
+            KONULAR_DIR, topic["id"], room, {"elle": True, "baglar": edges, "konum": konular.konum_dogrula(info["konum"])}
+        )
+
+    show = lambda node_: {konular.HARITA_MOD: "Moderatör", konular.HARITA_RAPOR: "Rapor"}.get(node_, node_)  # noqa: E731
+    what = "kaldırılsın" if sil else "çizilsin"
+    return f"{topic['name']} › {room_name(topic['id'], room)}: {show(a)} → {show(b)} oku {what}", more, run
+
+
+def _harita_ok(args, kaynak):
+    return _harita_oku(args, kaynak, False)
+
+
+def _harita_ok_sil(args, kaynak):
+    return _harita_oku(args, kaynak, True)
+
+
+def _geri_al(args, kaynak):
+    if not guncelle.rollback_info(ROOT):
+        raise ValueError("Dönülecek önceki sürüm yok.")
+
+    def run():
+        if not run_state.begin("geri-al"):
+            raise ValueError("Bir iş sürerken geri dönülemez.")
+        restarting = False
+        try:
+            guncelle.rollback(ROOT)
+            restarting = True
+        except guncelle.UpdateError as exc:
+            raise ValueError(str(exc)) from None
+        finally:
+            if not restarting:
+                run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+        run_state.update(phase="update", notice="Önceki sürüme dönüldü, yeniden başlıyor…")
+        request_restart()
+        return "uygulama yeniden başlıyor"
+
+    return "önceki sürüme dönülsün ve uygulama yeniden başlasın", True, run
+
+
+def _ses_kur(args, kaynak):
+    def run():
+        try:
+            SES.start_install()
+        except SesHata as exc:
+            raise ValueError(str(exc)) from None
+        return "kurulum başladı; Mac izin sorarsa izin ver"
+
+    return "Mac'in kendi konuşma tanıması kurulsun (internet ve kredi harcamaz)", True, run
+
+
+def premiere_kur() -> str:
+    """Eklenti paketini yazar ve Adobe'nin kendi kurucusuyla kurar. Yalnız onay kartından çağrılır: kabuk yok, istekten
+    hiçbir parça komuta girmez."""
+    agent = next((p for p in PREMIERE_KURUCULAR if p.is_file()), None)
+    if agent is None:
+        raise ValueError("Adobe'nin eklenti kurucusu bulunamadı. Creative Cloud kurulu olmalı.")
+    package = premiere_hazirla() / PREMIERE_PAKET
+    package.write_bytes(konular.premiere_ccx(ROOT / "static"))
+    try:
+        done = subprocess.run(
+            [str(agent), "--install", str(package)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=PREMIERE_KUR_SURESI, start_new_session=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Adobe'nin kurucusu çalıştırılamadı.") from None
+    output = f"{done.stdout or ''}\n{done.stderr or ''}"
+    if done.returncode != 0 or "fail" in output.lower():
+        short = " ".join(output.split())[:200] or f"çıkış kodu {done.returncode}"
+        raise ValueError(f"Eklenti kurulamadı: {short}")
+    result = "kuruldu; Premiere açıksa kapatıp aç"
+    if not arac_ayar()["premiere"]["acik"]:
+        result += ", sonra Premiere aracını da aç"
+    return result
+
+
+def _premiere_kur(args, kaynak):
+    if not any(p.is_file() for p in PREMIERE_KURUCULAR):
+        raise ValueError("Adobe'nin eklenti kurucusu bulunamadı. Creative Cloud kurulu olmalı.")
+    return "Premiere eklentisi Adobe'nin kendi kurucusuyla kurulsun", True, premiere_kur
+
+
+def _arac_durdur(args, kaynak):
+    with ARAC_KILIT:
+        running = [i for i, job in ARAC_ISLER.items() if job.get("durum") == "calisiyor"]
+    if not running:
+        raise ValueError("Çalışan araç işi yok.")
+
+    def run():
+        for job_id in running:
+            arac_is_durdur(job_id)
+
+    return "çalışan araç işi durdurulsun", False, run
+
+
+def _claude_code(args, kaynak):
+    command = mcp_kurulum()["claude"]
+    return (
+        f"Claude Code'a Dialab eklensin. Çalışacak komut: {command}",
+        True,
+        lambda: str(mcp_claude_ekle({"onay": True}).get("sonuc", "")),
+    )
+
+
+def _gel_baslat(args, kaynak):
+    text = _satirli(args)
+    ayar = gelistirici_ayar()
+    if not ayar["acik"]:
+        raise ValueError("Geliştirici kapalı; önce onu aç (gelistirici.ayar | acik | ac).")
+    if len(text) < 20:
+        raise ValueError("İş tarifi en az 20 karakter olsun.")
+    publish = " Testler geçerse sürümü kendisi herkese yayınlar." if ayar["yayin"] == "otomatik" else ""
+
+    def run():
+        gelistirici_baslat(text, "")
+        return "başladı; durumu Geliştirme odasında"
+
+    return f"Geliştirici şu işi yapsın (kredi harcar): {text[:200]}{publish}", True, run
+
+
 # ad, değerler (Moderatör istemine girer: kısa tut), plan, risk, köprüde her zaman kart
 _yonet("uygulama.bildirim", "ac|kapat", _bildirim)
 _yonet("uygulama.uzunluk", "|".join(konular.UZUNLUK_IDS), _uzunluk)
@@ -7416,6 +7660,19 @@ _yonet("kopru.uyandir", "(gizli; kullanıcı girer)", _gizli, risk="y")
 _yonet("gelistirici.ayar", "acik|motor|yayin, değer", _gel_ayar, ayricalik=True)
 _yonet("gelistirici.iptal", "", _gel_iptal)
 _yonet("gelistirici.yayinla", "", _gel_yayinla, risk="o")
+_yonet("belge.ekle", "proje", _belge_ekle)
+_yonet("belge.yaz", "proje, ad, metin \\n ile", _belge_yaz, ayricalik=True)
+_yonet("belge.kaldir", "proje", _belge_kaldir, risk="o")
+_yonet("kart.ekle", "proje, ad, metin", _kart_ekle, ayricalik=True)
+_yonet("temiz.yaz", "proje, oda, metin", _temiz_yaz, ayricalik=True)
+_yonet("harita.ok", "proje, oda, kimden, kime", _harita_ok)
+_yonet("harita.ok_sil", "proje, oda, kimden, kime", _harita_ok_sil)
+_yonet("uygulama.geri_al", "", _geri_al, risk="o")
+_yonet("uygulama.ses_kur", "", _ses_kur, risk="o")
+_yonet("arac.premiere_kur", "", _premiere_kur, risk="o")
+_yonet("arac.durdur", "", _arac_durdur)
+_yonet("kopru.claude_code", "", _claude_code, risk="o")
+_yonet("gelistirici.baslat", "iş tarifi", _gel_baslat, risk="o")
 _yonet("hesap.cikis", "", _hesap_cikis, risk="o")
 
 
@@ -12005,6 +12262,14 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "Yükleme yarım kaldı."}, HTTPStatus.BAD_REQUEST)
             return
         name = unquote(self.headers.get("X-File-Name", "belge"))
+        docs = DOCS_DIR
+        target = self.headers.get("X-Konu")  # Moderatör'deki "Belge seç": seçili konuya değil, adı geçen projeye
+        if target:
+            try:
+                docs = konular.topic_dir(KONULAR_DIR, target) / "belgeler"
+            except (konular.TopicError, ValueError):
+                self.send_json({"error": "Proje bulunamadı."}, HTTPStatus.BAD_REQUEST)
+                return
         # Belge işlenirken model akışı başlamasın: aynı tek-iş kilidini kullan.
         if not run_state.begin("belge-yukleme"):
             self.send_json({"error": "Bir model akışı çalışıyor; bitince belge ekle."}, HTTPStatus.CONFLICT)
@@ -12012,7 +12277,7 @@ class AppHandler(BaseHTTPRequestHandler):
         run_state.update(phase="document", notice="Belge işleniyor…")
         try:
             with file_lock:
-                info = belge.add_document(DOCS_DIR, name, data)
+                info = belge.add_document(docs, name, data)
         except belge.DocumentError as exc:
             self.send_json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
             return

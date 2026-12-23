@@ -6424,6 +6424,14 @@ const SCREEN_OPENERS = {
   senaryo: () => document.querySelector("#senaryoButton").click(),
   hata: () => openDestek("report"),
   degisiklikler: () => openDestek("changes"),
+  araclar: () => openAppSettings("araclar"),
+  kopru: () => openAppSettings("resolve"),
+  guncelleme: () => openAppSettings("guncelleme"),
+  profil: () => openAppSettings("profil"),
+  mekan: () => {
+    document.querySelector("#senaryoButton").click();
+    document.querySelector('[data-sn-tab="mekan"]').click();
+  },
   paketler: () => {
     front.packBox.open = true;
     front.packBox.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -6440,6 +6448,35 @@ async function frontCardAction(card, islem) {
   } catch (error) {
     ui.statusText.textContent = error.message;
   }
+}
+
+// Moderatör'deki "Belge seç": dosyayı kartın projesine yükler. Seçici yalnız kullanıcının dokunuşuyla açılır.
+function pickDocumentFor(card) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ui.docInput.accept;
+  input.hidden = true;
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    input.remove();
+    if (!file) return;
+    ui.statusDot.classList.remove("error");
+    ui.statusText.textContent = `${file.name} yükleniyor ve okunuyor…`;
+    try {
+      await api("/api/document", {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name), "X-Konu": card.konu },
+        body: file,
+      });
+      ui.statusText.textContent = "Belge eklendi. Orijinal dosyana dokunulmadı.";
+      await frontCardAction(card, "yapildi");
+    } catch (error) {
+      ui.statusText.textContent = error.message;
+      ui.statusDot.classList.add("error");
+    }
+  });
+  document.body.append(input);
+  input.click();
 }
 
 function cardButton(label, onClick, primary = false) {
@@ -6498,6 +6535,15 @@ function renderFrontCard(card) {
       const apply = cardButton(`Uygula · çağrı ${card.once} → ${card.sonra}`, () => frontCardAction(card, "onayla"), true);
       if (card.eksik && card.eksik.length) lockNote = lockCard(apply, card.eksik);
       actions.append(apply, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
+    }
+  } else if (card.tur === "belge") {
+    title.textContent = card.baslik;
+    if (waiting) {
+      text.textContent = "Dosyayı sen seç: PDF, TXT, MD ya da Fountain. Projede belge varsa yerine geçer.";
+      actions.append(
+        cardButton("Belge seç", () => pickDocumentFor(card), true),
+        cardButton("Vazgeç", () => frontCardAction(card, "vazgec")),
+      );
     }
   } else if (card.tur === "arayuz") {
     title.textContent = card.baslik;
