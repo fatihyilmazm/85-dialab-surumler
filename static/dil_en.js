@@ -2218,6 +2218,8 @@ window.DIL_EN = {
 "📷 Kamera açık": "📷 Camera on",
 "📷 Kameram": "📷 My camera",
 "🔊 Oku": "🔊 Read aloud",
+"Devamını göster": "Show more",
+"Kısalt": "Show less",
 "🔊 Sesli dinle": "🔊 Listen aloud",
 "🔚 Toplantıyı bitir": "🔚 End meeting",
 "🖥 Ekran paylaş": "🖥 Share screen",

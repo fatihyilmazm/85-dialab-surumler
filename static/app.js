@@ -196,6 +196,33 @@ function messageSignature(messages) {
 
 let lastMessages = [];
 
+// Uzun cevap duvar gibi durmasın: ilk satırlar görünür, "Devamını göster" açar. Metin kısaltılmaz
+// (temiz metne al, sesle oku ve kopyalama hepsini alır). Kullanıcının kendi mesajı katlanmaz. Kredi harcamaz.
+const LONG_MESSAGE_CHARS = 1400;
+const unfoldedMessages = new Set(); // açılan cevaplar, mesajlar yenilenince de açık kalsın
+
+function foldLongMessage(message, node) {
+  if (message.actor === "fatih" || message.text.length <= LONG_MESSAGE_CHARS) return;
+  const text = node.querySelector(".message-text");
+  const key = `${message.actor}|${message.label || ""}|${message.text.length}|${message.text.slice(0, 40)}`;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "fold-toggle";
+  const show = () => {
+    const open = unfoldedMessages.has(key);
+    text.classList.toggle("katli", !open);
+    toggle.textContent = open ? "Kısalt" : "Devamını göster";
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  toggle.addEventListener("click", () => {
+    if (unfoldedMessages.has(key)) unfoldedMessages.delete(key);
+    else unfoldedMessages.add(key);
+    show();
+  });
+  show();
+  text.after(toggle);
+}
+
 function renderMessages(messages) {
   lastMessages = messages;
   currentMessages = messages;
@@ -234,6 +261,7 @@ function renderMessages(messages) {
       if (typeof messageExtraActions === "function") messageExtraActions(message, node.querySelector(".message-meta"));
     }
     node.querySelector(".message-text").textContent = message.text;
+    foldLongMessage(message, node);
     ui.messages.append(node);
   }
   renderMeet();

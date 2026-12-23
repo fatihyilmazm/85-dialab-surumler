@@ -1,20 +1,20 @@
 {
-  "surum": "0.58.0",
-  "notlar": "Premiere'deki Color Lab paneli artık DaVinci'dekine benziyor: node listesi, seçtiğin node'un ayarları, Güç ve \"Rengi oluştur\" düğmesi; plan yine Onayla'yı bekler. Ekip planı yazmadan takılıyordu, düzeldi.",
+  "surum": "0.58.1",
+  "notlar": "Uzun cevaplar sohbette katlanır: ilk satırlar görünür, \"Devamını göster\" düğmesi hepsini açar (metin kısaltılmaz, kredi harcamaz).",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "ebc40353e00fce1e7bec3a7ad85db2585b9f83d55575c4cf30401ce117bccd67",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "f8de3de8a138497bc14999472efa9f096f64fa424a84665266a1f800f6ff5515",
+    "VERSION": "38e9591dcc50dd03066f92956edd574bfee72b314af2a6f48f72415640af030b",
     "app.py": "308a745d4addb254eab90274e43959f6578a984d50b610c4bf71d25ecf39fb9d",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
     "konular.py": "a0496064d40c07fac224cd5c09f6d7968fdc442299a209e42e249907e8f00864",
-    "static/app.js": "40b98363d2fd0a6430f2bd8b10c88647d09e12a7475cb00d3f2b77b9c9405381",
+    "static/app.js": "afb3d92ae2822257ceec0e8f1550f64e4fca8f1819a516bd5242103937c0f8bd",
     "static/arac.js": "466a565ab3533c3d75ad1e24f83ec85794b7d98d14b9ede6eb980f13f475c7b9",
-    "static/degisiklikler.js": "b23dea45aff6fb6fa2302e3693fda2c2063963443616d71a9b992b194f82d05d",
+    "static/degisiklikler.js": "adf287897a384a135bee71e8f5e54907375f4c7e66426653c2334fe9f565d876",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "bf7ba2f1ce038441e96178ef30a570c009fe34b9b8d7e4feeb6456cb6ffd9b17",
+    "static/dil_en.js": "65c67cd4b90ab767f2ea3833ffa735415937dd0e78795b287dff520409395539",
     "static/gorev.js": "0505306f96d1fedf185bafbe4a7f1ef70edab83a50f0ebd551cc8d993c125fed",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
     "static/index.html": "9438491e7b2d43d4105289d3032bc2b095d010e552c058ecc72ce9c41d487f51",
@@ -25,6 +25,6 @@
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "cfe49d464871b667458c9a7fd9c85089c3151e70da253993c4bcf4c918c76a44",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "5eb69cb43e4453c97eb0d31790999738b2c853d4411b4cf2af70c5ebdc2d7732"
+    "static/styles.css": "fdb89676b00662d1fe8a4b0e5e49f3268bd127b693060b92fd071d4e43b70c12"
   }
 }
