@@ -4236,6 +4236,22 @@ HARITA_KURALI_BAGLI = (
 )
 
 
+_OK_UCU_AD = {HARITA_MOD: "Moderatör", HARITA_RAPOR: "Rapor", HARITA_NOT: "Notlar"}
+
+
+def _ok_ucu(value: Any, adlar: dict[str, str] | None = None) -> str:
+    """Hata iletisinde okun bir ucu: odanın/kişinin görünen adı, kısa ve tek satır."""
+    if not isinstance(value, str):
+        return "?"
+    name = (adlar or {}).get(value) or _OK_UCU_AD.get(value) or value
+    return " ".join(name.split())[:40] or "?"
+
+
+def _ok_adi(item: dict, adlar: dict[str, str] | None = None) -> str:
+    """"«A» → «B»": hata iletisinde hangi okun reddedildiğini gösterir."""
+    return f"«{_ok_ucu(item.get('a'), adlar)}» → «{_ok_ucu(item.get('b'), adlar)}»"
+
+
 def _harita_dugum(name: Any, names: set[str]) -> str | None:
     if name in (HARITA_MOD, HARITA_RAPOR, HARITA_NOT):
         return name
@@ -4300,9 +4316,9 @@ def harita_dogrula(raw: Any, adlar: list[str]) -> list[dict]:
             raise ValueError("Ok bir JSON nesnesi olmalı.")
         a, b = _harita_dugum(item.get("a"), names), _harita_dugum(item.get("b"), names)
         if a is None or b is None:
-            raise ValueError("Okun ucunda odada olmayan biri var.")
+            raise ValueError(f"Okun ucunda odada olmayan biri var: {_ok_adi(item)}.")
         if a == b or a in (HARITA_RAPOR, HARITA_NOT) or b == HARITA_MOD:
-            raise ValueError("Bu ok çizilemez.")
+            raise ValueError(f"Bu ok çizilemez: {_ok_adi(item)}.")
         if (a, b) in seen:
             continue
         seen.add((a, b))
@@ -4520,8 +4536,9 @@ def not_blogu_yaz(notlar: str, oda_adi: str, metin: str, zaman: str) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-def proje_yanlari_dogrula(raw: Any, oda_idleri: list[str]) -> list[dict]:
-    """Odalar arası yan oklar: {a, b, tur: sorarak|otomatik}. a'nın sonucu b'ye görev olur."""
+def proje_yanlari_dogrula(raw: Any, oda_idleri: list[str], adlar: dict[str, str] | None = None) -> list[dict]:
+    """Odalar arası yan oklar: {a, b, tur: sorarak|otomatik}. a'nın sonucu b'ye görev olur.
+    adlar (oda kimliği -> görünen ad) verilirse hata iletisi reddedilen oku adlarıyla gösterir."""
     if not isinstance(raw, list):
         raise ValueError("Oklar bir liste olmalı.")
     ids = set(oda_idleri)
@@ -4531,7 +4548,7 @@ def proje_yanlari_dogrula(raw: Any, oda_idleri: list[str]) -> list[dict]:
             raise ValueError("Ok bir JSON nesnesi olmalı.")
         a, b = item.get("a"), item.get("b")
         if a not in ids or b not in ids or a == b:
-            raise ValueError("Ok iki farklı odayı bağlamalı.")
+            raise ValueError(f"Ok iki farklı odayı bağlamalı: {_ok_adi(item, adlar)}.")
         kind = item.get("tur", "sorarak")
         if kind not in ("sorarak", "otomatik"):
             raise ValueError("Ok türü geçersiz.")

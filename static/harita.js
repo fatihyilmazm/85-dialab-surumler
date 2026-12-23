@@ -583,7 +583,7 @@ function renderSide() {
   if (!sel) {
     head.textContent = "AYRINTI";
     mapUi.side.append(head, sideRow("Seç", "Bir kutuya ya da oka tıkla."));
-    if (map.view === "proje") mapUi.side.append(sideRow("İpucu", "Bir odaya çift tıklarsan içindeki kişilerin haritası açılır."));
+    if (map.view === "proje") mapUi.side.append(sideRow("İpucu", "Bir odaya çift tıklarsan içindeki kişilerin haritası açılır. Kişileri yazarak düzenlemek için \"Oda: kişiler\" sekmesine geç."));
     return;
   }
   if (sel.type === "edge") {
@@ -739,7 +739,7 @@ function renderOptions(active = -1) {
 
 function previewOption(index) {
   const option = map.options[index];
-  if (!option || !map.data || !map.data.oda) return;
+  if (map.view !== "oda" || !option || !map.data || !map.data.oda) return; // kişi önizlemesi proje görünümüne karışmaz
   buildRoomGraph(map.data); // kayıtlı hâlden başla
   const out = new Set(option.cikar);
   map.nodes = map.nodes.filter((n) => !out.has(n.id));
@@ -765,6 +765,7 @@ function previewOption(index) {
 }
 
 async function askOptions(ai) {
+  if (map.view !== "oda") return; // kutu yalnız "Oda: kişiler" sekmesinde görünür
   const wish = mapUi.askText.value.trim();
   if (ai && !wish) {
     mapStatus("Önce ne istediğini yaz ya da bir prompt yapıştır.", true);

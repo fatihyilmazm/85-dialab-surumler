@@ -5549,7 +5549,7 @@ def save_project_map(body: dict[str, Any]) -> None:
     current = konular.get_topic_map(KONULAR_DIR, topic)
     data = dict(current)
     if "yanlar" in body:
-        data["yanlar"] = konular.proje_yanlari_dogrula(body.get("yanlar"), ids)
+        data["yanlar"] = konular.proje_yanlari_dogrula(body.get("yanlar"), ids, {r["id"]: r["name"] for r in entry["rooms"]})
     if "konum" in body:
         data["konum"] = konular.konum_dogrula(body.get("konum"))
     konular.set_topic_map(KONULAR_DIR, topic, data)

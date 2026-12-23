@@ -675,6 +675,7 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .map-body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; }
 .map-canvas { min-height: 420px; max-height: 64vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: #131715; touch-action: none; }
 .map-side { display: grid; align-content: start; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 12.5px; }
+.map-side[hidden] { display: none; }
 .map-side h3 { margin: 0; font-size: 15px; }
 .map-side .eyebrow { margin: 0; }
 .map-side .field { margin: 0; }

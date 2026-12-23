@@ -1,22 +1,22 @@
 {
-  "surum": "0.54.4",
-  "notlar": "Geliştirici artık iş sürerken ana dal ilerlediyse (başka bir sürüm çıktıysa) işi PR'dan önce güncel ana dala alır: sürüm dosyaları (VERSION, sürüm notu, değişiklik listesi, dosya listesi) çakışırsa sürüm numarasını ana dalınkinin üstüne kendisi koyar, testleri yeniden koşar. Kod dosyaları çakışırsa ya da birleşince testler geçmezse hiçbir şey göndermez ve nedenini söyler. İlk gerçek işte PR bu yüzden birleşememişti. Model çağrısı sayısı ve veri biçimi değişmedi.",
+  "surum": "0.54.5",
+  "notlar": "Harita ekranında Proje sekmesinde \"Ne istiyorsun?\" kutusu görünüyordu (gizli olması gerekirdi); oraya yazıp bir seçeneği önizleyince kişi haritası proje görünümüne karışıyor, Haritayı kaydet \"Ok iki farklı odayı bağlamalı.\" hatası veriyor ve kesikli oklar üst üste biniyordu. Kutu artık yalnız \"Oda: kişiler\" sekmesinde, proje sekmesi bunun yerine nereye geçileceğini söylüyor. Bir ok reddedilirse hata artık hangi oku kastettiğini yazıyor (ör. «Moderatör» → «Sıradışı»). Model çağrısı ve veri biçimi değişmedi.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "ebc40353e00fce1e7bec3a7ad85db2585b9f83d55575c4cf30401ce117bccd67",
     "README.md": "04e53b8cfb75183f83f540ee71ded7c80e9ecdd99e9fd704942066c1a74d8faa",
-    "VERSION": "63e40c4f6b7cb6c0b704c9ca2d876d0daa995e342c9833f04fe8e88031188eb3",
-    "app.py": "958a7abde046574d6e48d866e5363292498eb62bce1fec46d5987acc60c5baf0",
+    "VERSION": "3390bae59370959afc5f052e16957fa3e6a8021d0f3b47738056ee64e4fab82e",
+    "app.py": "2cd02c814d619823a32690492edd0dd28daae8ce41d228497739ab51ffc349db",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
-    "konular.py": "2ce4407213fc932fce788d314bc7139870e3ab031cb7d2bd7b39cddae6fca817",
+    "konular.py": "2c2ad284c676b6cfe493217e03059b72185be28702e0df1ae4410931de36b5ed",
     "static/app.js": "95c9dcf755c291ca6fa4bc2b1c0d87e887af015b8bce83910dd86a8d84ee3e5f",
     "static/arac.js": "cbcbfabb7d304cd59b79fb2d4bf102efd8dfceda2ab1d5c19a83c1811648f4bd",
-    "static/degisiklikler.js": "d44982ee87f0f4075b0141b64a3fa79a7a4d10b2cf5c3458ff8f79ea108b90ee",
+    "static/degisiklikler.js": "d97976ce95aca8f2b509ac212833892b50bd86080fe081611611ea27711f0a66",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "a33310c2c06eecb518bd5330785e9dbe5c14bf7ba06f8b079446f7c11744c992",
+    "static/dil_en.js": "ca37a98a8a8e7ae97c6eab6177e7a31c5ff528ef8dc422719c1203219e8ae1c9",
     "static/gorev.js": "c4b9710f8f89879207a898cef45297c0050af95ea49f31d55fff80e86fbe7fcb",
-    "static/harita.js": "fd9231e99191f80be218aee34a87c87cfbfee3f52717130da4badd82a76ba35e",
+    "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
     "static/index.html": "f1af25a9b90d7892a4bfae9bc29ee2f2696690aeae94af31890e4d89d4fa5912",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "c21993d88a3bcda86d90b1ea44587cb030111af0e7996c312aea6d1ffdeeb063",
@@ -25,6 +25,6 @@
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "732a772af461c18bdbe48ce86c156c13238386e11775bef1f947370294e15ec4",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/styles.css": "528ddd3021478a2a857a746f80e8766002b96b6b1f4cad2e93fa526df0adaf54"
+    "static/styles.css": "5eb69cb43e4453c97eb0d31790999738b2c853d4411b4cf2af70c5ebdc2d7732"
   }
 }
