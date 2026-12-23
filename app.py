@@ -4857,7 +4857,7 @@ def gelistirici_gh_bagla() -> dict[str, Any]:
 
 
 def gelistirici_kontrol() -> list[dict[str, str]]:
-    """Ücretsiz kontrol: git, kodlayıcı araç, gh girişi ve depolara yazma yetkisi."""
+    """Ücretsiz kontrol: git, Python sürümü, kodlayıcı araç, gh girişi ve depo yetkileri."""
     checks: list[dict[str, str]] = []
     ayar = gelistirici_ayar()
 
@@ -4867,6 +4867,13 @@ def gelistirici_kontrol() -> list[dict[str, str]]:
     extend_path()
     add("git", "iyi" if shutil.which("git") else "sorun", "git",
         "Kurulu." if shutil.which("git") else "git bulunamadı. Terminal'de 'xcode-select --install' ile kur.")
+    python_info = sys.version_info[:3]
+    python_surum = ".".join(map(str, python_info))
+    if python_info[:2] >= (3, 9):
+        add("python", "iyi", "Python sürümü", f"Python {python_surum}: yeterli.")
+    else:
+        add("python", "uyari", "Python sürümü",
+            f"Python {python_surum}: eski. 3.9 ya da yenisi gerekir; bazı yerler çalışmayabilir.")
     tool = GELISTIRICI_KOMUTLAR[ayar["motor"]][0]
     if shutil.which(tool):
         add("arac", "iyi", f"{DISPLAY_NAMES[ayar['motor']]} aracı", f"'{tool}' kurulu.")
