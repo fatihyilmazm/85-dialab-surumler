@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.4.6";
+const EKLENTI_SURUM = "0.4.7";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -822,12 +822,13 @@ function gorunur(kimlik, ac) {
   if (o) o.style.display = ac ? "block" : "none";
 }
 
-// Panel dıştan kaydırılmıyor (gerçek Premiere'de görüldü), o yüzden uzun içerik iki sekmeye bölünür: Renk ve Sohbet.
+// Panel dıştan kaydırılmıyor (gerçek Premiere'de görüldü), o yüzden uzun içerik sekmelere bölünür: Renk (Kamera, Güç, Rengi oluştur),
+// Sohbet ve Gelişmiş (node listesi ve seçili node'un alanları; kullanıcı kararı 23 Ara: ana ekrandan Gelişmiş'e).
+const SEKMELER = ["renk", "sohbet", "gelismis"];
 function sekmeSec(ad) {
-  if (ad !== "renk" && ad !== "sohbet") return;
-  gorunur("sayfa-renk", ad === "renk");
-  gorunur("sayfa-sohbet", ad === "sohbet");
-  for (const k of ["renk", "sohbet"]) {
+  if (!SEKMELER.includes(ad)) return;
+  for (const k of SEKMELER) {
+    gorunur("sayfa-" + k, k === ad);
     const o = oge("sekme-" + k);
     if (o) o.className = k === ad ? "acik" : "";
   }
@@ -995,6 +996,7 @@ function sohbetBagla() {
   tikla("rengi-olustur", renkOlustur);
   tikla("sekme-renk", async () => sekmeSec("renk"));
   tikla("sekme-sohbet", async () => sekmeSec("sohbet"));
+  tikla("sekme-gelismis", async () => sekmeSec("gelismis"));
   sekmeSec("renk");
   nodCiz();
   tikla("onayla", () => sohbetPlanIstegi("onay"));
