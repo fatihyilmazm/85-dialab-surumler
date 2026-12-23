@@ -5192,6 +5192,18 @@ def _gel_ana_ustune(job: dict[str, Any], depo: Path) -> None:
     _gel_adim(job, job["durum"], f"İş güncel ana dala alındı (ana dal {ana_surum}), sürüm {merged}, testler geçti.")
 
 
+def _gel_surum_ozeti(ozet: str) -> str:
+    """Özetin başındaki sürüm ifadesini çıkarır."""
+    on_ek = re.match(
+        r"^\s*\d+\.\d+\.\d+(?=\s|[,:–—]|$)(?:\s+(?:yamasında|sürümünde)\b)?\s*(?:[,:–—-]\s*)?",
+        ozet, flags=re.IGNORECASE,
+    )
+    if not on_ek:
+        return ozet
+    kalan = ozet[on_ek.end():]
+    return kalan[:1].replace("i", "İ").upper() + kalan[1:]
+
+
 def _gel_yayin_yap(job: dict[str, Any]) -> dict[str, Any]:
     depo = gelistirici_dir() / "depo"
     uzak = GELISTIRICI_UZAK != GELISTIRICI_UZAK_VARSAYILAN  # deneme ortamı: gerçek GitHub'a gidilmez
@@ -5206,7 +5218,8 @@ def _gel_yayin_yap(job: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Bu GitHub hesabının sürümler deposuna yazma yetkisi yok; yayın kullanıcılara ulaşmaz, hiçbir şey gönderilmedi.")
     if job.get("birlesti"):  # PR zaten birleşmişti; yalnız sürümler adımı kaldı
         return _gel_surumlere(job)
-    title = f"Sürüm {job['surum']}: {job['ozet'] or job['baslik']}"[:150]
+    ozet = _gel_surum_ozeti(str(job["ozet"] or job["baslik"]))
+    title = f"Sürüm {job['surum']}: {ozet}"[:150]
     message = f"{title}\n\nGeliştirici ({DISPLAY_NAMES[job['motor']]}) hazırladı; testleri uygulama koştu.\nÖneri: {job['baslik']}\n"
     ident = GELISTIRICI_KIMLIK
     if _git(depo, "diff", "--cached", "--quiet")[0] == 1:  # kaydedilmemiş değişiklik var (ilk deneme)
@@ -5214,7 +5227,7 @@ def _gel_yayin_yap(job: dict[str, Any]) -> dict[str, Any]:
         if code != 0:
             raise ValueError(f"Kaydedilemedi: {out.strip()[-300:]}")
     _gel_ana_ustune(job, depo)  # iş sürerken başka sürümler çıktıysa PR çakışmasın
-    title = f"Sürüm {job['surum']}: {job['ozet'] or job['baslik']}"[:150]  # sürüm numarası değişmiş olabilir
+    title = f"Sürüm {job['surum']}: {ozet}"[:150]  # sürüm numarası değişmiş olabilir
     code, out = _git(depo, "push", "--quiet", "-u", "origin", job["dal"], timeout=300)
     if code != 0:
         raise ValueError(f"Dal gönderilemedi: {out.strip()[-300:]}")
@@ -5257,7 +5270,8 @@ def gelistirici_rapor(job: dict[str, Any], takildi: str = "") -> None:
     try:
         surum = job.get("surum") or "?"
         number = str(job.get("pr", "")).rsplit("/", 1)[-1]
-        ozet = re.sub(r"\s+", " ", str(job.get("ozet") or job.get("baslik") or "")).strip()[:300]
+        ozet = re.sub(r"\s+", " ", str(job.get("ozet") or job.get("baslik") or "")).strip()
+        ozet = _gel_surum_ozeti(ozet)[:300]
         sebepler = [re.sub(r"\s+", " ", str(x)).strip()[:150] for x in (job.get("sebepler") or [])][:5]
         degisen = [str(x)[:80] for x in (job.get("degisen") or [])][:15]
         satirlar = [
