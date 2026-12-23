@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.4.4";
+const EKLENTI_SURUM = "0.4.5";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];

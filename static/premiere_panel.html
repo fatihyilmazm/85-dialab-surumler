@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { font-family: sans-serif; font-size: 12px; padding: 10px; color: #e0e0e0; }
+  body { font-family: sans-serif; font-size: 12px; padding: 8px; color: #e0e0e0; }
   h1 { font-size: 13px; margin: 0 0 8px 0; }
-  p { margin: 4px 0; line-height: 1.5; }
+  p { margin: 3px 0; line-height: 1.4; }
   .soluk { color: #9a9a9a; }
   .hata { color: #ff8a80; }
   #mesajlar { max-height: 240px; overflow-y: auto; margin: 6px 0; }
@@ -14,17 +14,17 @@
   .mesaj.sen { background: #2c3e55; }
   .mesaj.ekip { background: #333333; }
   .mesaj.arac { background: #2d4a35; }
-  .nod { padding: 3px 6px; cursor: pointer; border-radius: 3px; }
+  .nod { padding: 1px 6px; line-height: 1.25; cursor: pointer; border-radius: 3px; }
   .nod.secili { background: #2c3e55; }
   .nod.bos { color: #7a7a7a; }
   #nod-detay { margin: 6px 0; }
   #nod-detay .ad { font-weight: bold; margin-bottom: 4px; }
-  #nod-detay .alan { margin: 3px 0; }
-  #nodlar { border: 1px solid #5a5a5a; border-radius: 4px; padding: 8px; margin: 8px 0; }
+  #nod-detay .alan { margin: 2px 0; }
+  #nodlar { border: 1px solid #5a5a5a; border-radius: 4px; padding: 6px; margin: 6px 0; }
   #bekleyen { border: 1px solid #5a5a5a; border-radius: 4px; padding: 8px; margin: 8px 0; }
   #plan-ad { font-weight: bold; margin-bottom: 4px; }
   #plan-ozet { color: #cfcfcf; margin-bottom: 6px; }
-  textarea { width: 100%; box-sizing: border-box; margin: 6px 0 4px 0; }
+  textarea { width: 100%; max-width: 100%; height: 64px; box-sizing: border-box; margin: 6px 0 4px 0; }
   button { margin-right: 6px; }
   #sekmeler button { margin-right: 4px; }
   #sekmeler .acik { font-weight: bold; }
@@ -56,14 +56,14 @@
   <div id="sayfa-renk">
     <p>Kamera <input id="kamera" type="text" value="" size="16"></p>
     <p>Güç % <input id="guc" type="text" value="100" size="4"> <button id="rengi-olustur">Rengi oluştur</button></p>
-    <p class="soluk">Yazdığın değerler (boşsa ekip seçer) ve Sohbet sekmesindeki not ekibe gider; plan yine senin onayını bekler.</p>
     <div id="nodlar">
-      <p class="soluk">Node'lar (her biri Premiere'de ayrı bir Lumetri katmanı olur)</p>
+      <p class="soluk">Node'lar: her biri ayrı Lumetri katmanı. Boş alanı ekip seçer.</p>
       <div id="nod-liste"></div>
       <div id="nod-detay"></div>
     </div>
   </div>
   <div id="sayfa-sohbet" style="display:none">
+    <p class="soluk">Renk sekmesindeki değerler ve buradaki not ekibe gider; plan yine senin onayını bekler.</p>
     <div id="mesajlar"></div>
     <textarea id="yaz" rows="3" maxlength="4000" placeholder="Color Lab ekibine yaz (Cmd+Enter gönderir)"></textarea>
     <button id="gonder">Gönder</button>
