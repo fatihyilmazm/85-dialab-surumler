@@ -11524,7 +11524,7 @@ def premiere_plan_yazari(config: dict[str, Any]) -> str | None:
     return next((t for t in acik if "premiere" in t), None)
 
 
-def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False) -> None:
+def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False, hemen: bool = False) -> None:
     hedef = premiere_sohbet_hedef()
     if hedef is None:
         raise ValueError("Önce panelde Başla'ya bas: Color Lab bu projede Premiere'i kullanabilsin.")
@@ -11553,18 +11553,21 @@ def premiere_sohbet_mesaj(ham: Any, plan_iste: bool = False) -> None:
     with PREMIERE_SOHBET_KILIT:
         PREMIERE_SOHBET.update(bekleyen=None, mesgul=True, **{"is": None})
     threading.Thread(
-        target=premiere_sohbet_calistir, args=(job_id, metin, config, room, offsetler), daemon=True, name=f"premiere-sohbet-{job_id[:8]}"
+        target=premiere_sohbet_calistir, args=(job_id, metin, config, room, offsetler, hemen and plan_iste),
+        daemon=True, name=f"premiere-sohbet-{job_id[:8]}",
     ).start()
 
 
-def premiere_sohbet_calistir(job_id: str, metin: str, config: dict[str, Any], room: Oda, offsetler: dict[str, int]) -> None:
+def premiere_sohbet_calistir(job_id: str, metin: str, config: dict[str, Any], room: Oda, offsetler: dict[str, int], hemen: bool = False) -> None:
     try:
         run_job(job_id, metin, config, room)
     except Exception as exc:  # panel akışı hiçbir zaman askıda kalmasın
         hata_kaydet("premiere sohbeti", f"Akış: {exc}")
     finally:
         try:
-            premiere_sohbet_plan_ara(room.konu or "", offsetler)
+            bekleyen = premiere_sohbet_plan_ara(room.konu or "", offsetler)
+            if hemen and bekleyen is not None:
+                premiere_sohbet_hemen(bekleyen)
         except Exception as exc:
             hata_kaydet("premiere sohbeti", f"Plan arama: {exc}")
         finally:
@@ -11572,8 +11575,23 @@ def premiere_sohbet_calistir(job_id: str, metin: str, config: dict[str, Any], ro
                 PREMIERE_SOHBET["mesgul"] = False
 
 
-def premiere_sohbet_plan_ara(konu: str, offsetler: dict[str, int]) -> None:
-    """Bu turda yazılan yanıtlarda (projenin bütün odalarında) Premiere planı arar; sonuncusunu doğrulayıp onay için saklar."""
+def premiere_sohbet_hemen(bekleyen: dict[str, Any]) -> None:
+    """"Hemen uygula" (0.67.0): bu turun planı küçük sınırların içindeyse Onayla beklenmeden, aynı tek seferlik yoldan uygulanır.
+    Dışındaysa plan Onayla'da bekler ve nedeni hata satırına yazılır. Sınırı uygulama denetler: panelin bayrağı yalnız izin verir."""
+    neden = konular.arac_premiere_hemen_uygun(konular.arac_plan_dogrula(konular.arac_plan_ayikla(bekleyen["metin"])))
+    if neden:
+        with PREMIERE_SOHBET_KILIT:
+            PREMIERE_SOHBET["hata"] = f"Hemen uygulanmadı ({neden}). Beğendiysen Onayla'ya bas."[:300]
+        return
+    try:
+        premiere_sohbet_onay(bekleyen["id"])
+    except ValueError as exc:  # örn. Premiere kapalı: plan bekler, panel nedenini gösterir
+        with PREMIERE_SOHBET_KILIT:
+            PREMIERE_SOHBET["hata"] = f"Hemen uygulanamadı: {exc}. Hazır olunca Onayla'ya bas."[:300]
+
+
+def premiere_sohbet_plan_ara(konu: str, offsetler: dict[str, int]) -> dict[str, Any] | None:
+    """Bu turda yazılan yanıtlarda (projenin bütün odalarında) Premiere planı arar; sonuncusunu doğrulayıp onay için saklar ve verir."""
     bulunan: tuple[str, str] | None = None
     hata = ""
     for oda_id, once in offsetler.items():
@@ -11597,23 +11615,25 @@ def premiere_sohbet_plan_ara(konu: str, offsetler: dict[str, int]) -> None:
     if bulunan is None:
         if hata:
             PREMIERE_SOHBET["hata"] = hata[:300]
-        return
+        return None
     oda_id, govde = bulunan
     try:
         with odada(room_ctx(konu, oda_id)):
             onizleme = arac_islem({"islem": "onizle", "metin": govde})
     except ValueError as exc:
         PREMIERE_SOHBET["hata"] = f"Plan uygulanamaz: {exc}"[:300]
-        return
+        return None
     if onizleme.get("uyari"):
         PREMIERE_SOHBET["hata"] = str(onizleme["uyari"])[:300]
-        return
+        return None
     kimlik = hashlib.sha256(f"{konu}/{oda_id}/{govde}".encode("utf-8")).hexdigest()[:12]
+    bekleyen = {
+        "id": kimlik, "konu": konu, "oda": oda_id, "metin": govde, "ad": str(onizleme["ad"]),
+        "ozet": [str(s)[:300] for s in onizleme["ozet"]][:30], "zaman": time.time(),
+    }
     with PREMIERE_SOHBET_KILIT:
-        PREMIERE_SOHBET["bekleyen"] = {
-            "id": kimlik, "konu": konu, "oda": oda_id, "metin": govde, "ad": str(onizleme["ad"]),
-            "ozet": [str(s)[:300] for s in onizleme["ozet"]][:30], "zaman": time.time(),
-        }
+        PREMIERE_SOHBET["bekleyen"] = bekleyen
+    return bekleyen
 
 
 def premiere_sohbet_onay(plan_id: Any) -> None:
@@ -11640,7 +11660,7 @@ def premiere_sohbet_islem(istek: dict[str, Any]) -> None:
         if tur == "baslat":
             premiere_sohbet_baslat()
         elif tur == "mesaj":
-            premiere_sohbet_mesaj(istek.get("metin"), istek.get("plan_iste") is True)
+            premiere_sohbet_mesaj(istek.get("metin"), istek.get("plan_iste") is True, istek.get("hemen") is True)
         elif tur == "onay":
             premiere_sohbet_onay(istek.get("plan"))
         elif tur == "iptal":
@@ -11679,7 +11699,7 @@ def premiere_sohbet_tara() -> None:
 
 
 def premiere_sohbet_metin(govde: str) -> str:
-    metin = PREMIERE_SOHBET_PLAN_BLOK.sub("[Plan hazır: onay panelin altında bekliyor]", govde).strip()
+    metin = PREMIERE_SOHBET_PLAN_BLOK.sub("[Plan hazır: onay kartı panelin en üstünde]", govde).strip()
     return metin[:PREMIERE_SOHBET_METIN]
 
 

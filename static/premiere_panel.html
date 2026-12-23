@@ -41,7 +41,7 @@
 <p id="sohbet-durum" class="soluk"></p>
 <div id="sohbet-baslat" style="display:none">
   <p id="aday"></p>
-  <p class="soluk">Başla'ya basınca Color Lab ekibi bu panelden Premiere'i kullanabilir. Yalnız bu proje için açılır; plan her seferinde senin onayını bekler.</p>
+  <p class="soluk">Başla'ya basınca Color Lab ekibi bu panelden Premiere'i kullanabilir. Yalnız bu proje için açılır; küçük renk planları hemen uygulanır, büyükler senin onayını bekler.</p>
   <button id="baslat">Başla</button>
 </div>
 <div id="sohbet" style="display:none">
@@ -59,7 +59,8 @@
   <div id="sayfa-renk">
     <p>Kamera <input id="kamera" type="text" value="" size="16"></p>
     <p>Güç % <input id="guc" type="text" value="100" size="4"> <button id="rengi-olustur">Rengi oluştur</button></p>
-    <p class="soluk">Node değerlerini istersen Gelişmiş sekmesinden seç; boş bırakırsan ekip seçer.</p>
+    <p><button id="hemen">Hemen uygula: açık</button></p>
+    <p class="soluk">Node değerlerini istersen Gelişmiş sekmesinden seç; boş bırakırsan ekip seçer. Küçük plan hemen uygulanır.</p>
     <p id="son" class="soluk">Henüz iş yok.</p>
     <p id="surum" class="soluk"></p>
     <p class="soluk">Bu paneli açık bırak. Renk yalnız sıranın kopyasına yazılır, hiçbir şey silinmez ya da kaydedilmez. Geri almak için Cmd+Z.</p>
@@ -72,7 +73,7 @@
     </div>
   </div>
   <div id="sayfa-sohbet" style="display:none">
-    <p class="soluk">Renk sekmesindeki değerler ve buradaki not ekibe gider; plan yine senin onayını bekler.</p>
+    <p class="soluk">Renk sekmesindeki değerler ve buradaki not ekibe gider; Hemen uygula kapalıysa ya da plan büyükse plan yine senin onayını bekler.</p>
     <div id="mesajlar"></div>
     <textarea id="yaz" rows="3" maxlength="4000" placeholder="Color Lab ekibine yaz (Cmd+Enter gönderir)"></textarea>
     <button id="gonder">Gönder</button>

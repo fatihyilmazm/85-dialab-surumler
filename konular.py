@@ -7944,6 +7944,40 @@ ARAC_PREMIERE_RENK = {
     "canlilik": (42, "Vibrance", -100, 100),
     "soluk": (40, "Faded Film", 0, 100),
 }
+# "Hemen uygula" (0.67.0, kullanıcı 23 Ara'da istedi: "Rengi oluştur'a tıklayınca kendisi direkt uygulasın"): panel Rengi oluştur'u
+# `hemen` bayrağıyla yollarsa, modelin planı BU sınırların içindeyse Onayla beklenmeden uygulanır; dışındaysa plan Onayla'da bekler.
+# Alan adı -> (en az, en çok). Sınırı gevşetmek AGENTS.md "Dur ve sor" listesindedir.
+ARAC_PREMIERE_HEMEN = {
+    "pozlama": (-1.0, 1.0),
+    "sicaklik": (-20, 20), "tint": (-20, 20),
+    "kontrast": (-20, 20), "parlak": (-20, 20), "golge": (-20, 20), "beyazlar": (-20, 20), "siyahlar": (-20, 20),
+    "doygunluk": (80, 120), "canlilik": (-20, 20), "soluk": (0, 20),
+}
+ARAC_PREMIERE_HEMEN_ADIM = 12  # 11 node + bir pay; tek klip
+
+
+def arac_premiere_hemen_uygun(plan: dict) -> str:
+    """Doğrulanmış Premiere planı Onayla beklemeden uygulanabilir mi? Uygunsa "", değilse nedeni (kısa Türkçe cümle).
+
+    Yalnız renk adımları, tek klip (iz + başlangıç aynı), en çok ARAC_PREMIERE_HEMEN_ADIM adım ve her değer küçük aralıkta olmalı.
+    İşaret ve içe aktarma hiçbir zaman kendiliğinden gitmez. Renk zaten yalnız sıranın kopyasına yazılır ve Cmd+Z ile geri alınır."""
+    if plan.get("arac") != "premiere":
+        return "plan Premiere planı değil"
+    adimlar = plan.get("adimlar") or []
+    if not adimlar or len(adimlar) > ARAC_PREMIERE_HEMEN_ADIM:
+        return f"plan {ARAC_PREMIERE_HEMEN_ADIM} adımdan uzun"
+    if any(a.get("islem") != "renk" for a in adimlar):
+        return "planda renk dışında iş var (işaret ya da içe aktarma)"
+    if len({(a.get("iz"), a.get("bas")) for a in adimlar}) > 1:
+        return "plan birden çok klibe renk veriyor"
+    for a in adimlar:
+        for alan, (alt, ust) in ARAC_PREMIERE_HEMEN.items():
+            deger = a.get(alan)
+            if deger is not None and not (alt <= deger <= ust):
+                return f"{alan} {deger:g} küçük aralığın ({alt:g} .. {ust:g}) dışında"
+    return ""
+
+
 ARAC_PREMIERE_DIL = """ARAÇ: premiere (şu an AÇIK olan Premiere Pro projesine canlı bağlantı; Dialab eklentisi Premiere'in içinde çalışır). Premiere'i sen açmazsın: DURUM'da projeyi, sıraları, aktif sıranın kliplerini ve işaretleri görürsün. Kullanıcı planı onaylarsa uygulama eklentiye bırakır, eklenti Premiere'de uygular. Var olan sıraya, klibe ya da dosyaya dokunmaz: işaret ekler, dosya içe aktarır ve renk verir; renk HER ZAMAN sıranın KOPYASINDA yapılır, asıl sıra değişmez; hiçbir şey silinmez ya da kaydedilmez (kullanıcı Cmd+Z ile geri alır).
 {"islem":"isaret","sira":"aktif","zaman":12.5,"ad":"kesim","sure":0,"renk":2,"not":"Burada kes"} (zaman saniye; sira "aktif" ya da DURUM'daki bir sıra adı; sure, renk 0-7 ve not isteğe bağlı)
 {"islem":"ice_aktar","dosya":"cekim/a.mp4"} (klasöre göre göreli yol; .mp4 .mov .m4v .mp3 .wav .aif .aiff .m4a .png .jpg .jpeg; Project panelinde "Dialab" klasörüne gelir)
@@ -8609,7 +8643,7 @@ def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
 # Eklenti dosyaları static/ altında düz durur (güncelleyici yalnız orayı bilir); .ccx paketi çalışma anında kurulur.
 
 PREMIERE_EKLENTI_ID = "com.dialab.premiere"
-PREMIERE_EKLENTI_SURUM = "0.4.8"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
+PREMIERE_EKLENTI_SURUM = "0.4.9"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
 PREMIERE_EKLENTI_DOSYALAR = {"index.html": "premiere_panel.html", "index.js": "premiere_panel.js"}
 
 

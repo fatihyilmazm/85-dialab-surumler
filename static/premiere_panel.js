@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.4.8";
+const EKLENTI_SURUM = "0.4.9";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -649,8 +649,9 @@ async function planlariIsle() {
 
 // ---- node listesi ve "Rengi oluştur" (0.4.0) ---------------------------------------------------------------
 // Color Lab'ın DaVinci'deki node sırası (Color Lab notu, 23 Ara). Her node Premiere'de AYRI bir Lumetri katmanı olur; Lumetri karşılığı
-// olmayanlar (alanlar boş) yalnız gösterilir. Panel plan YAZMAZ ve doğrudan uygulamaz: istenen değerler ve Güç ekibe mesaj olur,
-// ekibin planı yine "Onayla"ya düşer (yeni onay yolu yok, ek model çağrısı yok).
+// olmayanlar (alanlar boş) yalnız gösterilir. Panel plan YAZMAZ ve değeri kendisi uygulamaz: istenen değerler ve Güç ekibe mesaj olur.
+// "Hemen uygula" açıksa (0.4.9, kullanıcı istedi; varsayılan açık) isteğe `hemen: true` konur: Dialab planı kendi sınırlarıyla (küçük değerler,
+// tek klip, yalnız renk) denetler, uygunsa Onayla beklemeden uygular, değilse plan yine "Onayla"ya düşer. Ek model çağrısı yok.
 const NODLAR = [
   {ad: "01 CST IN", alanlar: []},
   {ad: "02 DENGE", alanlar: ["pozlama", "sicaklik", "tint"]},
@@ -789,10 +790,15 @@ function renkMesaji() {
   return metin;
 }
 
+let HEMEN = true;  // "Hemen uygula" (0.4.9): açılışta açık; Dialab küçük olmayan planı yine Onayla'ya bırakır
+function hemenYaz() {
+  yazi("hemen", "Hemen uygula: " + (HEMEN ? "açık" : "kapalı"));
+}
+
 async function renkOlustur() {
   let metin = "";
   try { metin = renkMesaji(); } catch (e) { yazi("hata", e && e.message ? e.message : String(e)); return; }
-  await sohbetIstegi("mesaj", {metin: metin, plan_iste: true});
+  await sohbetIstegi("mesaj", {metin: metin, plan_iste: true, hemen: HEMEN});
   const notKutu = oge("yaz");
   if (notKutu) notKutu.value = "";
   yazi("hata", "");
@@ -994,6 +1000,8 @@ function sohbetBagla() {
   tikla("baslat", () => sohbetIstegi("baslat"));
   tikla("gonder", sohbetGonder);
   tikla("rengi-olustur", renkOlustur);
+  tikla("hemen", async () => { HEMEN = !HEMEN; hemenYaz(); });
+  hemenYaz();
   tikla("sekme-renk", async () => sekmeSec("renk"));
   tikla("sekme-sohbet", async () => sekmeSec("sohbet"));
   tikla("sekme-gelismis", async () => sekmeSec("gelismis"));
