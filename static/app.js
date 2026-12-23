@@ -6621,10 +6621,12 @@ function renderFrontCard(card) {
     box.hidden = true;
   } else if (card.tur === "yonet") {
     const computer = card.degisiklik && card.degisiklik.anahtar === "bilgisayar.is"; // bilgisayarda çalışacak iş
-    title.textContent = card.kaynak === "kopru" ? "Claude'dan ayar isteği" : computer ? "Bilgisayar işi: onayını bekliyor" : "Ayar: onayını bekliyor";
+    const pencere = card.degisiklik && card.degisiklik.anahtar === "bilgisayar.claude"; // Mac'te Claude penceresi
+    title.textContent = card.kaynak === "kopru" ? "Claude'dan ayar isteği" : computer ? "Bilgisayar işi: onayını bekliyor"
+      : pencere ? "Mac'te Claude: onayını bekliyor" : "Ayar: onayını bekliyor";
     text.textContent = card.metin || "";
     if (waiting) {
-      const apply = cardButton(computer ? "Başlat" : "Uygula", () => frontCardAction(card, "onayla"), true);
+      const apply = cardButton(computer ? "Başlat" : pencere ? "Claude'u aç" : "Uygula", () => frontCardAction(card, "onayla"), true);
       if (card.eksik && card.eksik.length) lockNote = lockCard(apply, card.eksik);
       actions.append(apply, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
     }

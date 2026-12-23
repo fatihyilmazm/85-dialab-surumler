@@ -2,7 +2,8 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
-  {"surum": "0.64.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Şef istersen ekip işini kendisi başlatır: \"ekipleri kendin başlat\" de, kartta bir kez onayla. Her başlatmayı yazar; günlük sınırı var.", "katki": "Fatih", "kayit": null},
+  {"surum": "0.65.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Şef ekran ya da internet isteyen iş için, onaylarsan Mac'te işin yazılı olduğu bir Claude Code penceresi açar.", "katki": "Fatih", "kayit": null},
+{"surum": "0.64.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Şef istersen ekip işini kendisi başlatır: \"ekipleri kendin başlat\" de, kartta bir kez onayla. Her başlatmayı yazar; günlük sınırı var.", "katki": "Fatih", "kayit": null},
   {"surum": "0.63.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Şef projelerin gidişatını söyler, sıradaki adımı önerir, gerekince kendi ekibini kurar; \"başlat\" demen yeter.", "katki": "Fatih", "kayit": null},
   {"surum": "0.62.2", "tarih": "2026-12-23", "tur": "surum", "ozet": "Premiere panelinde Kamera kutusu eklendi (ekip planı kameraya göre kurar) ve ölçüm satırı kanal başına p1/p99 gösteriyor; kırpılan ya da ezilen kanal artık ortalamada saklanmıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.62.1", "tarih": "2026-12-23", "tur": "duzeltme", "ozet": "Premiere panelinde sohbet kutusu, Gönder ve Onayla küçük pencerede kesiliyordu; panel artık Renk ve Sohbet sekmelerine bölündü, Onayla her sekmede görünür.", "katki": "Fatih", "kayit": null},

@@ -8273,7 +8273,7 @@ def bilgisayar_ayar_yaz(raw: Any) -> dict[str, str]:
         with file_lock:
             cards = front_cards()
             for card in cards:
-                if card.get("durum") == "bekliyor" and (card.get("degisiklik") or {}).get("anahtar") == "bilgisayar.is":
+                if card.get("durum") == "bekliyor" and str((card.get("degisiklik") or {}).get("anahtar")).startswith("bilgisayar."):
                     card["durum"] = "vazgecildi"
             _save_front_cards(cards)
     return bilgisayar_durum()
@@ -8396,6 +8396,64 @@ def _bilgisayar_is(args, kaynak):
     )
 
 
+def claude_pencere_istemi(text: str) -> str:
+    return (
+        "Dialab'dan iş (kullanıcı onay kartından başlattı):\n"
+        f"{text}\n\n"
+        "Silme, gönderme, yayınlama ya da satın alma gibi geri alınamayan bir adımdan önce bana sor. "
+        "Şifre ve anahtar yazma. Bitince ne yaptığını kısa ve sade Türkçe yaz."
+    )
+
+
+def claude_pencere_ac(folder: Path, text: str) -> None:
+    """Mac'te Terminal'de görünür, etkileşimli Claude Code açar. Ekran, internet ve komut izinlerini Claude sorar."""
+    claude = shutil.which("claude")
+    if claude is None:
+        raise ValueError("Claude Code kurulu değil.")
+    folder.mkdir(exist_ok=True)
+    folder = bilgisayar_klasor_denetle(str(folder))
+    script = Path(tempfile.mkdtemp(prefix="yazi-odasi-claude-")) / "Claude_is.command"
+    script.write_text(
+        "#!/bin/bash\n"
+        "# 85 Dialab: onay kartından açıldı.\n"
+        f'export PATH={shlex.quote(os.path.dirname(claude))}:"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
+        f"cd {shlex.quote(str(folder))} || exit 1\n"
+        f"exec {shlex.quote(claude)} --permission-mode default {shlex.quote(claude_pencere_istemi(text))}\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o700)
+    try:
+        subprocess.run(["open", "-a", "Terminal", str(script)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=15, check=True)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Terminal açılamadı.") from None
+
+
+def _bilgisayar_claude(args, kaynak):
+    if kaynak != "moderator":
+        raise ValueError("Claude penceresi yalnız Şef'ten istenir.")
+    if sys.platform != "darwin" or shutil.which("open") is None:
+        raise ValueError("Claude penceresi yalnız Mac'te açılır.")
+    # "@yol" Claude Code'da dosyayı sormadan isteme ekler; model metni bunu yapamasın (e-postalar kalır).
+    text = re.sub(r"(?<![0-9A-Za-z])@", "@ ", _satirli(args))
+    text = "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf"))
+    if len(text) < 5:
+        raise ValueError("İş tarifi boş.")
+    folder = bilgisayar_klasoru() if bilgisayar_ayar()["klasor"] else Path.home() / BILGISAYAR_HAZIR_KLASOR
+    bilgisayar_claude()
+
+    def run():
+        claude_pencere_ac(folder, text)
+        return "Claude penceresi Mac'te açıldı; izinleri orada sorar, sonucu orada görürsün"
+
+    return (
+        f"Mac'te bir Claude Code penceresi açılsın, iş: {text} (Klasör: {folder}. Orada ekranı, interneti, dosyaları "
+        "ve komutları kullanabilir; izinleri pencerede sana sorar. Claude kullanım hakkından düşer.)",
+        True,
+        run,
+    )
+
+
 # ad, değerler (Moderatör istemine girer: kısa tut), plan, risk, köprüde her zaman kart
 _yonet("uygulama.bildirim", "ac|kapat", _bildirim)
 _yonet("uygulama.uzunluk", "|".join(konular.UZUNLUK_IDS), _uzunluk)
@@ -8469,6 +8527,7 @@ _yonet("arac.durdur", "", _arac_durdur)
 _yonet("kopru.claude_code", "", _claude_code, risk="o")
 _yonet("gelistirici.baslat", "iş tarifi", _gel_baslat, risk="o", kartsiz=True)
 _yonet("bilgisayar.is", "iş tarifi", _bilgisayar_is, risk="o")
+_yonet("bilgisayar.claude", "iş tarifi", _bilgisayar_claude, risk="o")
 _yonet("hesap.cikis", "", _hesap_cikis, risk="o")
 
 

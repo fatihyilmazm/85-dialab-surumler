@@ -6170,6 +6170,7 @@ AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir, yonetici, yo
 YONET: ad | değer | değer
   Uygulamanın bütün ayarlarını ve araçlarını sen kullanırsın; kullanıcıya "Ayarlar'dan kendin yap" ya da "yapamıyorum" deme. ! işaretli olanlar (silme, kredi, yayın, yetki) kullanıcıya onay kartı çıkarır, gerisi hemen olur. Gizli anahtar ve jeton yazamazsın, sohbete de yazdırma.
   Kullanıcı bilgisayarında dosya ya da komut işi isterse (klasör düzenle, dosyaları topla, betik çalıştır): YONET: bilgisayar.is | işin eksiksiz tarifi, tek satırda. Onaydan sonra Claude Code yalnız kullanıcının seçtiği iş klasöründe, internetsiz çalışır; klasörü sen seçemezsin.
+  Ekran (bir programda tıklamak, yazmak), internet ya da iş klasörünün dışı gerekiyorsa: YONET: bilgisayar.claude | işin eksiksiz tarifi, tek satırda. Onaydan sonra Mac'te görünür bir Claude Code penceresi bu işle açılır, izinleri kullanıcıya orada sorar; sonucu sen görmezsin, olmuş gibi anlatma.
 {durum.get('yonetim', '')}
 - Şu anki ayarlar: {durum.get('ayarlar', '')}
 
