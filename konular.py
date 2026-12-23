@@ -388,6 +388,44 @@ def archive_room(root: Path, topic_id: str, room_id: str) -> None:
     shutil.move(str(folder), str(target / _archive_name(room_id)))
 
 
+def _arsiv_kayitlari(base: Path, meta_file: str) -> list[dict]:
+    """base/_arsiv içindekiler, en son arşivlenen önce: {klasor, id, ad}."""
+    folder, found = base / "_arsiv", []
+    for entry in folder.iterdir() if folder.is_dir() else []:
+        meta = _read_json(entry / meta_file)
+        match = re.fullmatch(r"(.+)-(\d{8}-\d{6})", entry.name)
+        if entry.is_dir() and meta and match:
+            found.append((match.group(2), {"klasor": entry.name, "id": match.group(1), "ad": str(meta.get("name") or match.group(1))}))
+    return [record for _, record in sorted(found, key=lambda item: item[0], reverse=True)]
+
+
+def arsiv_konulari(root: Path) -> list[dict]:
+    return _arsiv_kayitlari(root, "konu.json")
+
+
+def arsiv_odalari(root: Path, topic_id: str) -> list[dict]:
+    return _arsiv_kayitlari(topic_dir(root, topic_id) / "odalar", "oda.json")
+
+
+def _arsivden_tasi(base: Path, record: dict) -> str:
+    """Arşivdeki klasörü eski kimliğine taşır; o kimliği yeni bir proje ya da oda almışsa yeni kimlik verilir."""
+    source = base / "_arsiv" / record["klasor"]
+    if not source.is_dir():
+        raise TopicError("Arşivde bulunamadı.")
+    old = record["id"]
+    new_id = old if ID_RE.match(old) and not (base / old).exists() else _unique_id(base, record["ad"])
+    shutil.move(str(source), str(base / new_id))
+    return new_id
+
+
+def konu_geri_getir(root: Path, record: dict) -> str:
+    return _arsivden_tasi(root, record)
+
+
+def oda_geri_getir(root: Path, topic_id: str, record: dict) -> str:
+    return _arsivden_tasi(topic_dir(root, topic_id) / "odalar", record)
+
+
 def ensure(
     root: Path,
     legacy_chat: Path | None = None,
@@ -6134,7 +6172,7 @@ BİÇİM (başka hiçbir şey yazma)
 YANIT: kullanıcıya 1-4 cümle (soru soruyorsan burada)
 (gerekirse eylem satırları)
 
-{durum.get('sohbet', '')}
+{durum.get('arsiv', '')}{durum.get('sohbet', '')}
 SON KONUŞMA
 ---
 {gecmis.strip() or '(ilk mesaj)'}

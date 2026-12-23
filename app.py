@@ -6446,6 +6446,27 @@ def front_chat_excerpt(message: str) -> tuple[str, bool]:
     return "\n".join(blocks), read
 
 
+_ARSIV_SORUSU = re.compile(r"arsiv|gerigetir")
+ARSIV_LISTE_MAX = 800
+
+
+def front_archive(message: str) -> str:
+    """Arşivdeki proje ve oda adları; yalnız kullanıcı arşivi ya da geri getirmeyi sorarsa isteme girer."""
+    if not _ARSIV_SORUSU.search(konular._ad_anahtar(message)):
+        return ""
+    projects = ", ".join(dict.fromkeys(a["ad"] for a in konular.arsiv_konulari(KONULAR_DIR)))
+    rooms = ", ".join(
+        dict.fromkeys(
+            f"{t['name']} › {a['ad']}"
+            for t in konular.list_all(KONULAR_DIR)
+            if not is_front(t["id"])
+            for a in konular.arsiv_odalari(KONULAR_DIR, t["id"])
+        )
+    )
+    text = f"Projeler: {projects or 'yok'}\nOdalar: {rooms or 'yok'}"[:ARSIV_LISTE_MAX]
+    return f"ARŞİVDE (geri getirmek için YONET: konu.geri_getir | proje, ya da oda.geri_getir | proje | oda)\n{text}\n\n"
+
+
 def front_state(message: str = "") -> dict[str, Any]:
     """Moderatörün göreceği kısa durum: konular ve odalardaki kişiler, bağlı yapay zekâlar, sürüm, son hatalar;
     bir odanın mesajları yalnız kullanıcı `message` içinde sorarsa."""
@@ -6479,6 +6500,7 @@ def front_state(message: str = "") -> dict[str, Any]:
         "yonetim": yonet_katalog(),
         "ayarlar": yonet_ayar_ozeti(),
         "kisiler": front_people(message),
+        "arsiv": front_archive(message),
         **dict(zip(("sohbet", "sohbet_okundu"), front_chat_excerpt(message))),
     }
 
@@ -7160,9 +7182,62 @@ def _konu_arsiv(args, kaynak):
     def run():
         _bosta()
         konular.archive_topic(KONULAR_DIR, topic["id"])
+        proje_izinlerini_kapat(topic["id"])
         _ekrani_tazele()
 
     return f"{topic['name']} projesi arşivlensin", True, run
+
+
+def proje_izinlerini_kapat(topic_id: str) -> None:
+    """Arşivlenen ya da arşivden dönen projede kendiliğinden işleyebilecek her şey kapanır: Claude bağlantısı (Onaysız,
+    sohbet paylaşımı), Resolve ve araç izni, zamanlı tur. Aynı adla açılan yeni proje eskisinin kimliğini alabildiği için
+    izinler ona da geçmez."""
+    if topic_id in kopru_baglar()["baglar"]:
+        _bag_yaz(konular=[i for i in kopru_baglar()["baglar"] if i != topic_id])
+    resolve = resolve_ayar()
+    if topic_id in resolve["konular"]:
+        resolve["konular"] = [t for t in resolve["konular"] if t != topic_id]
+        atomic_write_json(DATA_DIR / RESOLVE_DOSYA, resolve)
+    tools = arac_ayar()
+    if any(topic_id in a["konular"] for a in tools.values()):
+        for tool in tools.values():
+            tool["konular"] = [t for t in tool["konular"] if t != topic_id]
+        arac_ayar_kaydet(tools)
+    with ZAMANLI_KILIT:
+        tasks = zamanli_oku()
+        if any(g["konu"] == topic_id and g["acik"] for g in tasks):
+            zamanli_yaz([{**g, "acik": False} if g["konu"] == topic_id else g for g in tasks])
+
+
+def _arsivden(records: list[dict[str, Any]], name: str) -> dict[str, Any]:
+    """Adı tam tutan, en son arşivlenen kayıt."""
+    key = konular._ad_anahtar(name)
+    found = next((a for a in records if konular._ad_anahtar(a["ad"]) == key), None)
+    if found is None:
+        names = ", ".join(dict.fromkeys(a["ad"] for a in records))[:300] or "hiçbir şey yok"
+        raise ValueError(f"Arşivde \"{name}\" yok. Arşivde olanlar: {names}.")
+    return found
+
+
+def _konu_geri_getir(args, kaynak):
+    if kaynak == "kopru":
+        raise ValueError("Arşivdeki proje Claude'a bağlı sayılmaz; uygulamada Moderatör'den geri getir.")
+    record = _arsivden(konular.arsiv_konulari(KONULAR_DIR), _al(args, 0, "Proje adı"))
+
+    @_kilitli
+    def run():
+        proje_izinlerini_kapat(konular.konu_geri_getir(KONULAR_DIR, record))
+        return "Claude bağlantısı, araç izni ve zamanlı tur kapalı geldi"
+
+    return f"{record['ad']} projesi arşivden geri gelsin", False, run
+
+
+def _oda_geri_getir(args, kaynak):
+    topic = _projesi(args, kaynak)
+    record = _arsivden(konular.arsiv_odalari(KONULAR_DIR, topic["id"]), _al(args, 1, "Oda adı"))
+    run = _kilitli(lambda: konular.oda_geri_getir(KONULAR_DIR, topic["id"], record) and None)
+    # Köprüden gelen istek eski bir sohbeti paylaşıma açabilir: kullanıcıya sorulur.
+    return f"{topic['name']} › {record['ad']} odası arşivden geri gelsin", kaynak == "kopru", run
 
 
 def _konu_moderatorlu(args, kaynak):
@@ -8076,12 +8151,14 @@ _yonet("baglanti.bagla", "claude|gpt|gemini", _baglanti_bagla, risk="o")
 _yonet("konu.ad", "proje, yeni ad", _konu_ad)
 _yonet("konu.sabit", "proje, ac|kapat", _konu_sabit)
 _yonet("konu.arsiv", "proje", _konu_arsiv, risk="o")
+_yonet("konu.geri_getir", "proje", _konu_geri_getir)
 _yonet("konu.moderatorlu", "proje", _konu_moderatorlu, risk="o")
 _yonet("oda.ad", "proje, oda, yeni ad", _oda_ad)
 _yonet("oda.amac", "proje, oda, amaç", _oda_amac)
 _yonet("oda.tasi", "proje, oda, üst oda", _oda_tasi)
 _yonet("oda.arsiv", "proje, oda", _oda_arsiv, risk="o")
 _yonet("oda.yeniden_ac", "proje, oda", _oda_yeniden_ac)
+_yonet("oda.geri_getir", "proje, oda", _oda_geri_getir)
 _yonet("harita.sifirla", "proje, oda", _harita_sifirla, risk="o")
 _yonet("yol.gec", "proje", _yol_gec)
 _yonet("limit.kaldir", "claude|gpt|gemini", _limit_kaldir)
@@ -12880,6 +12957,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     if is_front(topic):
                         raise konular.TopicError("Moderatör hep durur; arşivlenmez.")
                     konular.archive_topic(KONULAR_DIR, topic)
+                    proje_izinlerini_kapat(topic)
                 elif operation == "oda_arsiv":
                     konular.archive_room(KONULAR_DIR, topic, room)
                 else:

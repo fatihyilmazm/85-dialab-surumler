@@ -2,6 +2,7 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
+  {"surum": "0.61.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Moderatör arşivlediğin proje ve odayı sohbetiyle geri getiriyor. Arşivlenen projenin Claude bağlantısı, izinleri ve zamanlı turu kapanıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.60.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Moderatör kimlerin nerede olduğunu görüyor, sorunca sohbeti okuyor, işi istediğin odaya ve kişiye veriyor, kişilerin adını ve yapay zekâsını değiştiriyor, kişiyi başka odaya kopyalıyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.59.0", "tarih": "2026-12-23", "tur": "surum", "ozet": "Claude'dan köprüyle gelen küçük Geliştirici işleri artık kartsız başlıyor (Geliştirme odası Onaysız işaretliyse; günde en çok 3 iş, testler ve denetim aynen).", "katki": "Fatih", "kayit": null},
   {"surum": "0.58.4", "tarih": "2026-12-29", "tur": "oneri", "ozet": "Geliştirici panelindeki Kontrol et listesi git satırının altında uygulamanın Python sürümünü gösteriyor ve 3.9'dan eski sürümlerde uyarı veriyor.", "katki": "Geliştirme odası", "kayit": null},
