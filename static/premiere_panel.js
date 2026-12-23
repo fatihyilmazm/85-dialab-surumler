@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.4.2";
+const EKLENTI_SURUM = "0.4.3";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -792,6 +792,7 @@ async function renkOlustur() {
   yazi("hata", "");
   kapat("gonder", true);
   kapat("rengi-olustur", true);  // Dialab "ekip yazıyor" deyince zaten kapalı kalır; çift gönderme olmasın
+  sekmeSec("sohbet");  // ekip burada yazar
 }
 
 // ---- sohbet (0.3.0) ---------------------------------------------------------------------------------------
@@ -813,6 +814,17 @@ function oge(kimlik) {
 function gorunur(kimlik, ac) {
   const o = oge(kimlik);
   if (o) o.style.display = ac ? "block" : "none";
+}
+
+// Panel dıştan kaydırılmıyor (gerçek Premiere'de görüldü), o yüzden uzun içerik iki sekmeye bölünür: Renk ve Sohbet.
+function sekmeSec(ad) {
+  if (ad !== "renk" && ad !== "sohbet") return;
+  gorunur("sayfa-renk", ad === "renk");
+  gorunur("sayfa-sohbet", ad === "sohbet");
+  for (const k of ["renk", "sohbet"]) {
+    const o = oge("sekme-" + k);
+    if (o) o.className = k === ad ? "acik" : "";
+  }
 }
 
 function yazi(kimlik, metin) {
@@ -975,6 +987,9 @@ function sohbetBagla() {
   tikla("baslat", () => sohbetIstegi("baslat"));
   tikla("gonder", sohbetGonder);
   tikla("rengi-olustur", renkOlustur);
+  tikla("sekme-renk", async () => sekmeSec("renk"));
+  tikla("sekme-sohbet", async () => sekmeSec("sohbet"));
+  sekmeSec("renk");
   nodCiz();
   tikla("onayla", () => sohbetPlanIstegi("onay"));
   tikla("vazgec", () => sohbetPlanIstegi("iptal"));
@@ -1029,7 +1044,7 @@ async function basla() {
 
 if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
   // Deneme ortamı (Node): sahte modüllerle çağrılabilir.
-  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, NODLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
+  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, sekmeSec, NODLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
 } else {
   basla();
 }

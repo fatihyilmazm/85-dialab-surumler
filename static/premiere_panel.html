@@ -26,6 +26,10 @@
   #plan-ozet { color: #cfcfcf; margin-bottom: 6px; }
   textarea { width: 100%; box-sizing: border-box; margin: 6px 0 4px 0; }
   button { margin-right: 6px; }
+  #sekmeler button { margin-right: 4px; }
+  #sekmeler .acik { font-weight: bold; }
+  #rengi-olustur { font-weight: bold; }
+  #mesajlar { max-height: 200px; }
 </style>
 </head>
 <body>
@@ -39,25 +43,30 @@
 </div>
 <div id="sohbet" style="display:none">
   <p id="oda" class="soluk"></p>
-  <div id="nodlar">
-    <p class="soluk">Node'lar (her biri Premiere'de ayrı bir Lumetri katmanı olur)</p>
-    <div id="nod-liste"></div>
-    <div id="nod-detay"></div>
-    <p>Güç % <input id="guc" type="text" value="100" size="4"> <button id="rengi-olustur">Rengi oluştur</button></p>
-    <p class="soluk">Rengi oluştur: yazdığın değerler (boşsa ekip seçer) ve aşağıdaki not ekibe gider; plan yine senin onayını bekler.</p>
-  </div>
-  <div id="mesajlar"></div>
-  <p id="is-durum" class="soluk"></p>
   <div id="bekleyen" style="display:none">
     <div id="plan-ad"></div>
     <div id="plan-ozet"></div>
     <button id="onayla">Onayla ve uygula</button>
     <button id="vazgec">Vazgeç</button>
   </div>
+  <p id="is-durum" class="soluk"></p>
   <div id="is" class="soluk"></div>
   <p id="hata" class="hata"></p>
-  <textarea id="yaz" rows="3" maxlength="4000" placeholder="Color Lab ekibine yaz (Cmd+Enter gönderir)"></textarea>
-  <button id="gonder">Gönder</button>
+  <p id="sekmeler"><button id="sekme-renk">Renk</button> <button id="sekme-sohbet">Sohbet</button></p>
+  <div id="sayfa-renk">
+    <p>Güç % <input id="guc" type="text" value="100" size="4"> <button id="rengi-olustur">Rengi oluştur</button></p>
+    <p class="soluk">Yazdığın değerler (boşsa ekip seçer) ve Sohbet sekmesindeki not ekibe gider; plan yine senin onayını bekler.</p>
+    <div id="nodlar">
+      <p class="soluk">Node'lar (her biri Premiere'de ayrı bir Lumetri katmanı olur)</p>
+      <div id="nod-liste"></div>
+      <div id="nod-detay"></div>
+    </div>
+  </div>
+  <div id="sayfa-sohbet" style="display:none">
+    <div id="mesajlar"></div>
+    <textarea id="yaz" rows="3" maxlength="4000" placeholder="Color Lab ekibine yaz (Cmd+Enter gönderir)"></textarea>
+    <button id="gonder">Gönder</button>
+  </div>
 </div>
 <p id="son" class="soluk">Henüz iş yok.</p>
 <p id="surum" class="soluk"></p>
