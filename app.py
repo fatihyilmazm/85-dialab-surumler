@@ -5091,6 +5091,100 @@ def gelistirici_yayinla(zorla: bool = False) -> dict[str, Any]:
             GEL["yayin"] = False
 
 
+GEL_SURUM_DOSYALARI = ("VERSION", "SURUM_NOTU.txt", "guncelleme.json", "static/degisiklikler.js")
+
+
+def _gel_yeni_surum(onceki: str, isin: str, ana: str) -> str:
+    """İş başlarken ana dal 'onceki' sürümdeydi, iş 'isin' sürümünü istedi; ana dal şimdi 'ana'.
+    İşin artışı (yama ya da küçük sürüm) ana dalın sürümünün üstüne aynen konur. Belirsizse boş döner."""
+    o, i, a = (konular._gel_sayi(v) for v in (onceki, isin, ana))
+    if min(len(o), len(i), len(a)) < 3:
+        return ""
+    if i[:2] == o[:2]:
+        return f"{a[0]}.{a[1]}.{a[2] + 1}"
+    return f"{a[0]}.{a[1] + 1}.0"
+
+
+def _gel_degisiklik_metni(ana_js: str, is_js: str, eski: str, yeni: str) -> str:
+    """Ana dalın değişiklik listesine işin satırını yeni sürüm numarasıyla en üste koyar. İşin satırı yoksa ana dala dokunmaz."""
+    satir = next((s for s in is_js.splitlines() if f'"surum": "{eski}"' in s), "")
+    marker = "window.DEGISIKLIKLER = [\n"
+    if not satir or marker not in ana_js:
+        return ana_js
+    return ana_js.replace(marker, marker + satir.replace(f'"surum": "{eski}"', f'"surum": "{yeni}"', 1) + "\n", 1)
+
+
+def _gel_ana_ustune(job: dict[str, Any], depo: Path) -> None:
+    """İş sürerken ana dal ilerlediyse (paralel yayınlar sık olur) işi güncel ana dalın üstüne alır: PR çakışıp takılmasın.
+    Yalnız sürüm dosyaları çakışırsa kendisi çözer (sürüm numarası ana dalınkinin üstüne konur), başka çakışmada durur.
+    Birleşince testler yeniden koşar; olmazsa hiçbir şey gönderilmez ve dal eski hâline döner."""
+    code, out = _git(depo, "fetch", "--quiet", "origin", "main", timeout=300)
+    if code != 0:
+        raise ValueError(f"Ana dal alınamadı: {out.strip()[-300:]}")
+    code, ana = _git(depo, "rev-parse", "origin/main")
+    ana = ana.strip()
+    if code != 0 or not ana or _git(depo, "merge-base", "--is-ancestor", ana, "HEAD")[0] == 0:
+        return  # ana dal ilerlememiş ya da zaten işin içinde
+    once = _git(depo, "rev-parse", "HEAD")[1].strip()
+    ana_surum = _git(depo, "show", "origin/main:VERSION")[1].strip()
+    onceki, isin = job.get("onceki_surum", ""), job.get("surum", "")
+    yeni = isin
+
+    def geri_al(mesaj: str) -> None:
+        _git(depo, "merge", "--abort")
+        _git(depo, "reset", "--hard", "--quiet", once)
+        _git(depo, "clean", "-fdq")
+        raise ValueError(mesaj + " Hiçbir şey gönderilmedi.")
+
+    code, out = _git(depo, *GELISTIRICI_KIMLIK, "merge", "--no-edit", "origin/main")
+    if code != 0:
+        catisan = [n for n in _git(depo, "diff", "--name-only", "--diff-filter=U")[1].split("\n") if n]
+        yeni = _gel_yeni_surum(onceki, isin, ana_surum)
+        if not catisan or [n for n in catisan if n not in GEL_SURUM_DOSYALARI] or not yeni:
+            diger = [n for n in catisan if n not in GEL_SURUM_DOSYALARI]
+            geri_al("Ana dal iş sürerken ilerledi ve değişiklikler çakışıyor" + (": " + ", ".join(diger[:5]) if diger else "") + "; işi yeni ana daldan yeniden başlatmak gerekir.")
+        if "VERSION" in catisan:
+            (depo / "VERSION").write_text(yeni + "\n", encoding="utf-8")
+        if "SURUM_NOTU.txt" in catisan:
+            _git(depo, "checkout", "--ours", "--", "SURUM_NOTU.txt")
+        if "static/degisiklikler.js" in catisan:
+            ana_js = _git(depo, "show", "origin/main:static/degisiklikler.js")[1]
+            is_js = _git(depo, "show", f"{once}:static/degisiklikler.js")[1]
+            (depo / "static" / "degisiklikler.js").write_text(_gel_degisiklik_metni(ana_js, is_js, isin, yeni), encoding="utf-8")
+        if "guncelleme.json" in catisan:
+            _git(depo, "checkout", "--theirs", "--", "guncelleme.json")
+            if not (depo / "yap_manifest.py").is_file():
+                geri_al("Dosya listesi (guncelleme.json) çakıştı ve yenilenemedi.")
+            mcode, mout = _komut([sys.executable, "yap_manifest.py"], cwd=depo, timeout=120)
+            if mcode != 0:
+                geri_al(f"Dosya listesi (guncelleme.json) yenilenemedi: {mout.strip()[-200:]}")
+        _git(depo, "add", "-A")
+        code, out = _git(depo, *GELISTIRICI_KIMLIK, "commit", "--quiet", "--no-edit")
+        if code != 0:
+            geri_al(f"Birleşme kaydedilemedi: {out.strip()[-200:]}")
+    merged = (depo / "VERSION").read_text(encoding="utf-8").strip() if (depo / "VERSION").is_file() else ""
+    if konular._gel_sayi(merged) <= konular._gel_sayi(ana_surum):  # ana dal aynı numarayı almış (aynı satır, çakışmadan birleşti)
+        yeni = _gel_yeni_surum(onceki, isin, ana_surum)
+        if not yeni:
+            geri_al(f"Ana dalla birleşince sürüm numarası ({merged}) ana dalınkinden ({ana_surum}) büyük değil.")
+        (depo / "VERSION").write_text(yeni + "\n", encoding="utf-8")
+        if (depo / "yap_manifest.py").is_file():
+            mcode, mout = _komut([sys.executable, "yap_manifest.py"], cwd=depo, timeout=120)
+            if mcode != 0:
+                geri_al(f"Dosya listesi (guncelleme.json) yenilenemedi: {mout.strip()[-200:]}")
+        _git(depo, "add", "-A")
+        code, out = _git(depo, *GELISTIRICI_KIMLIK, "commit", "--quiet", "-m", f"Sürüm numarası ana dalın üstüne alındı: {yeni}")
+        if code != 0:
+            geri_al(f"Sürüm numarası kaydedilemedi: {out.strip()[-200:]}")
+        merged = yeni
+    _gel_adim(job, job["durum"], "Ana dal ilerlemişti: işi güncel ana dala alıp testleri yeniden koşuyorum.")
+    passed, out = _gel_testler(depo)
+    if not passed:
+        geri_al(f"Ana dalla birleşince testler geçmedi: {out.strip()[-300:]}")
+    job.update(surum=merged, taban=ana, onceki_surum=ana_surum)
+    _gel_adim(job, job["durum"], f"İş güncel ana dala alındı (ana dal {ana_surum}), sürüm {merged}, testler geçti.")
+
+
 def _gel_yayin_yap(job: dict[str, Any]) -> dict[str, Any]:
     depo = gelistirici_dir() / "depo"
     uzak = GELISTIRICI_UZAK != GELISTIRICI_UZAK_VARSAYILAN  # deneme ortamı: gerçek GitHub'a gidilmez
@@ -5112,6 +5206,8 @@ def _gel_yayin_yap(job: dict[str, Any]) -> dict[str, Any]:
         code, out = _git(depo, *ident, "commit", "--quiet", "-m", message)
         if code != 0:
             raise ValueError(f"Kaydedilemedi: {out.strip()[-300:]}")
+    _gel_ana_ustune(job, depo)  # iş sürerken başka sürümler çıktıysa PR çakışmasın
+    title = f"Sürüm {job['surum']}: {job['ozet'] or job['baslik']}"[:150]  # sürüm numarası değişmiş olabilir
     code, out = _git(depo, "push", "--quiet", "-u", "origin", job["dal"], timeout=300)
     if code != 0:
         raise ValueError(f"Dal gönderilemedi: {out.strip()[-300:]}")
