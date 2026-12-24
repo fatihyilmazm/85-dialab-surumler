@@ -1189,6 +1189,37 @@
                 <button id="yedekGeriVazgec" type="button" class="ghost-button small" hidden>Vazgeç</button>
               </div>
             </div>
+            <p class="field-hint"><b>GitHub'a şifreli yedek (isteğe bağlı).</b> Aynı kopya şifrelenerek senin GİZLİ GitHub deponun ayrı bir koluna da gider. Dosya GitHub'da okunamaz; parola yalnız bu Mac'te durur ve hiçbir yedeğe girmez. Gitmek için bu Mac'teki git ve GitHub girişin kullanılır (Dialab jeton tutmaz). Her yedekten önce deponun gizli olduğuna bakılır; gizli değilse ya da bakılamazsa hiçbir şey gitmez. GitHub'da son 7 şifreli yedek kalır, eskileri silinir. Parolayı kaybedersen GitHub'daki yedekler açılmaz; Drive ve Yandex kopyaların şifresizdir, etkilenmez.</p>
+            <div class="as-row">
+              <div><b>Gizli GitHub deposu</b><small id="yedekGithubDurum" class="as-note" role="status"></small></div>
+              <span class="version-actions"><input id="yedekGithubDepo" class="as-input" type="text" maxlength="200" autocomplete="off" placeholder="sahip/depo" aria-label="Gizli GitHub deposu" /> <button id="yedekGithubKaydet" type="button" class="ghost-button small">Kaydet</button></span>
+            </div>
+            <div id="yedekGithubOlusturKutu" class="as-row" hidden>
+              <div><b>Depon yok mu?</b><small>Bu Mac'teki gh ile boş ve gizli bir depo açar, adı dialab-yedek olur. Kod ve sürüm depoların olmaz.</small></div>
+              <button id="yedekGithubOlustur" type="button" class="ghost-button small">Gizli depo oluştur</button>
+            </div>
+            <label class="as-row">
+              <div><b>GitHub'a da yedekle</b><small>Açınca parola üretilir ve bir kez gösterilir. Yukarıdaki "Kendiliğinden yedekle" de açık olunca günde bir gider.</small></div>
+              <input id="yedekGithubAcik" class="as-switch" type="checkbox" />
+            </label>
+            <div id="yedekGithubParolaKutu" class="as-row as-col" hidden>
+              <b>Yedek parolan: bir yere yaz</b>
+              <code id="yedekGithubParola" class="yedek-parola"></code>
+              <small>Yeni bir Mac'te GitHub yedeğini açmak için bu parola gerekir. Dialab onu yalnız bu Mac'te saklar.</small>
+              <button id="yedekGithubParolaKapat" type="button" class="ghost-button small">Yazdım, kapat</button>
+            </div>
+            <div class="as-row">
+              <div><b>Parola</b><small>Yeni Mac'teysen eski parolanı yazıp bu Mac'e kaydedebilirsin.</small></div>
+              <span class="version-actions"><input id="yedekGithubParolaGir" class="as-input" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" aria-label="Yedek parolası" /> <button id="yedekGithubParolaKaydet" type="button" class="ghost-button small">Kaydet</button> <button id="yedekGithubParolaGoster" type="button" class="ghost-button small">Göster</button></span>
+            </div>
+            <div class="as-row as-col">
+              <div><b>GitHub'dan geri yükle</b><small id="yedekGithubGeriNot" class="as-note" role="status">En yeni geçerli şifreli yedeği indirir. Parola kutusu boşsa bu Mac'tekini kullanır. Geri yüklemeden önce şimdiki hâlin bu Mac'te saklanır; hiçbir izin ve parola geri gelmez.</small></div>
+              <div class="approval-actions">
+                <button id="yedekGithubGeri" type="button" class="ghost-button small">GitHub'dan geri yükle</button>
+                <button id="yedekGithubGeriEvet" type="button" class="update-now" hidden>Evet, geri yükle ve yeniden başlat</button>
+                <button id="yedekGithubGeriVazgec" type="button" class="ghost-button small" hidden>Vazgeç</button>
+              </div>
+            </div>
           </section>
 
           <section class="as-sec" data-sec="gizlilik" data-title="Gizlilik ve veriler" hidden>

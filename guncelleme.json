@@ -1,12 +1,12 @@
 {
-  "surum": "0.82.1",
-  "notlar": "Odalar bir bağlantı ya da güncel bilgi istenince artık \"internete giremiyorum\" deyip bırakmıyor: neyin eksik olduğunu tek cümleyle söylüyor ve eldeki yolu gösteriyor (sayfanın metnini ya da ekran görüntüsünü yapıştırmak, Şef'e \"Claude penceresinde incele\" demek); kural yalnız böyle bir mesajda isteme girer, ek çağrı ve internet izni yok.",
+  "surum": "0.83.0",
+  "notlar": "Yedeğin üçüncü yeri geldi: Ayarlar › Yedek'ten gizli bir GitHub deposu yazarsan (ya da tek dokunuşla oluşturursan) yedeğin ŞİFRELİ kopyası oraya da gider; parola bu Mac'te durur ve hiçbir yedeğe girmez, depo gizli değilse hiçbir şey gitmez, GitHub'dan da geri yükleyebilirsin (çağrı harcamaz).",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "060e9f02b2c022122fc2c9fc4b8d62a738e8ed0eaf6999678c81b5c8a2dc89dc",
     "README.md": "0a0285db6165ed59675cf5b24083c99f27fcbdadb606f3c2e42ecfd12da1ac85",
-    "VERSION": "f30959ab55a8ac8a30976fd107b53af69af8b9715081d58defd68d91e3d207d3",
-    "app.py": "af472ee96af662927e28327ce8f3202523a639fa14312790ae30b8926035312f",
+    "VERSION": "4219b5b11f289b404ab60cd52b9b7f44f124290f724db4340a068b96de43362f",
+    "app.py": "a04934efb379024fd4178ff24d7ac8fb00e25c25c0dbfcc826a125fa5a080432",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
     "konular.py": "8a46718ccb46243092e38b82ba2cbb18e91886777a6f639f0b3359fa637bd589",
@@ -14,12 +14,12 @@
     "static/arac.js": "6aade4325306f413733a229f74971972e9af352c3d4f72639787e9e25ae9b9bf",
     "static/arka_oda.js": "6c04d03f0b04e36f2593e3e1d5dc77955e8de640c8e030ce9509fb9394946e24",
     "static/baslangic.js": "fdae3813f77a349f5d4e555a58b9521c50c37857c842ca748301852a556be64f",
-    "static/degisiklikler.js": "a0036b391175c21a8587c47d374c4f922ee2feddba71a8aa9c4fb7b7ee4514fb",
+    "static/degisiklikler.js": "211fdd1db7c049f9593130c70e502e45aa4a2ca0d5f8d86566b98b23bb9c728a",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "8495244eebd06ffc18f68524c513b2979495af92765f30f401441ea5e847ddcf",
+    "static/dil_en.js": "3a05cab04b6e5a5b7ab50840ecd26a9ac6dbde1c04ce8b888ad482d9c3471ce6",
     "static/gorev.js": "0655081dcdca51e5577e5d599be682b3975c6f08a9dca358ae0bd33898397ea0",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
-    "static/index.html": "abe02427fbe083c4bb49344c8fe0f2d1686db853bdca3b251534362688d050a9",
+    "static/index.html": "ef1032bfa629aac2275d39958ee0205fe0b7898899ad1663acb7016120422cd0",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "4787edf4122ffe9e01bc723829cc69b0022c9624d3497226bf36b50ac6df3bee",
     "static/premiere_panel.js": "af3ab9aa93fba68fdcb540209be9433132298b3caca92cd4b7a691b762a1e403",
@@ -28,8 +28,8 @@
     "static/senaryo_bilgi.js": "573a0bd7409f9cd871316dfe7b944bef9a1d46793d96ad1a6b76e56a25effb88",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
     "static/sirket.js": "599e40f110db6325b3b9b42536b3cac65f71a5a6edda18dfe24dc9c8825547e6",
-    "static/styles.css": "08ff096f8f735fc9c668c337662d0dc4b1665b9935d156b3e9c020f94c5ad8d9",
+    "static/styles.css": "87d1167871c18e91b14471fb206cf9e98d1c83008623db6d3a1a3b96a554eb83",
     "static/telsiz.js": "08f0a34876da4cbcf80979fffde0ce46d104dd6665d5765ab45c32d246a3aa61",
-    "static/yedek.js": "6b4a59b72b7b49cf79c30134a94cb976b484a23ad504191e88072d2b288eaed5"
+    "static/yedek.js": "a76778bfcae2d92544a4742722ca6d8792acae0886f4a8a10ee9232738d98049"
   }
 }

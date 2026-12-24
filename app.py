@@ -9,6 +9,7 @@ import errno
 import functools
 import glob
 import hashlib
+import hmac
 import html
 import io
 import ipaddress
@@ -10305,15 +10306,15 @@ def yedek_durum_oku() -> dict[str, Any]:
         raw = {}
     raw = raw if isinstance(raw, dict) else {}
     places = raw.get("yerler") if isinstance(raw.get("yerler"), dict) else {}
-    result: dict[str, Any] = {"yerler": {}}
-    for key in YEDEK_YERLER:
-        item = places.get(key) if isinstance(places.get(key), dict) else {}
+
+    def place(value: Any) -> dict[str, Any]:
+        item = value if isinstance(value, dict) else {}
 
         def num(name: str) -> float:
-            value = item.get(name)
-            return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+            number = item.get(name)
+            return float(number) if isinstance(number, (int, float)) and not isinstance(number, bool) else 0.0
 
-        result["yerler"][key] = {
+        return {
             "son_basarili": num("son_basarili"),
             "son_deneme": num("son_deneme"),
             "durum": item.get("durum") if item.get("durum") in ("yok", "tamam", "hata") else "yok",
@@ -10321,6 +10322,8 @@ def yedek_durum_oku() -> dict[str, Any]:
             "dosya": str(item.get("dosya") or "")[:60],
             "boyut": int(num("boyut")),
         }
+
+    result: dict[str, Any] = {"yerler": {key: place(places.get(key)) for key in YEDEK_YERLER}, "github": place(raw.get("github"))}
     for key in ("son", "geri", "uyari"):
         result[key] = raw.get(key) if isinstance(raw.get(key), dict) else None
     return result
@@ -10332,6 +10335,8 @@ def yedek_durum_yaz(degisen: dict[str, Any]) -> None:
         for key, value in (degisen.get("yerler") or {}).items():
             if key in current["yerler"]:
                 current["yerler"][key].update(value)
+        if isinstance(degisen.get("github"), dict):
+            current["github"].update(degisen["github"])
         for key in ("son", "geri", "uyari"):
             if key in degisen:
                 current[key] = degisen[key]
@@ -10497,16 +10502,25 @@ def yedek_saat(epoch: float) -> str:
     return datetime.datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M") if epoch else ""
 
 
+def _yedek_durum_parcasi(result: dict[str, Any], end: float, name: str, size: int) -> dict[str, Any]:
+    if result["durum"] == "tamam":
+        return {"durum": "tamam", "mesaj": "", "son_basarili": end, "dosya": name, "boyut": result.get("boyut", size)}
+    return {"durum": "hata", "mesaj": result["mesaj"]}
+
+
 def _yedek_yap(neden: str) -> dict[str, Any]:
     ayar = yedek_ayar()
-    if not any(ayar["yerler"].values()):
+    github = yedek_github_ayar()
+    if not any(ayar["yerler"].values()) and not github["acik"]:
         raise ValueError("Önce yedek yerini seç.")
     now = time.time()
     state = yedek_durum_oku()
-    targets = [k for k in YEDEK_YERLER if ayar["yerler"][k] and (neden != "kendiliginden" or yedek_vakti(k, ayar, state, now))]
-    if not targets:
+    otomatik = neden == "kendiliginden"
+    targets = [k for k in YEDEK_YERLER if ayar["yerler"][k] and (not otomatik or yedek_vakti(k, ayar, state, now))]
+    gonder = github["acik"] and (not otomatik or yedek_github_vakti(github, state, now, ayar["aralik"]))
+    if not targets and not gonder:
         return {"yerler": {}}
-    yedek_durum_yaz({"yerler": {k: {"son_deneme": now} for k in targets}})
+    yedek_durum_yaz({"yerler": {k: {"son_deneme": now} for k in targets}, **({"github": {"son_deneme": now}} if gonder else {})})
     scratch = DATA_DIR / YEDEK_GECICI
     scratch.mkdir(parents=True, exist_ok=True)
     for old in scratch.glob("*.parca"):
@@ -10521,30 +10535,30 @@ def _yedek_yap(neden: str) -> dict[str, Any]:
     results: dict[str, dict[str, Any]] = {}
     size = 0
     try:
-        if shutil.disk_usage(DATA_DIR).free < total + 50 * 1024 * 1024:
-            raise OSError(errno.ENOSPC, "Yer yok.")
-        manifest = yedek_zip_yaz(archive, files, skipped, neden)
-        size = archive.stat().st_size
-        digest = _sha256_dosya(archive)
-    except OSError as exc:
-        text = "Bu Mac'te yedek hazırlamaya yer kalmamış." if getattr(exc, "errno", None) == errno.ENOSPC else "Yedek hazırlanamadı."
-        results = {k: {"durum": "hata", "mesaj": text} for k in targets}
-        manifest = {"dosyalar": {}}
-    else:
-        for key in targets:
-            results[key] = yedek_yere_yaz(ayar["yerler"][key], archive, name, size, digest, ayar["sakla"])
+        try:
+            if shutil.disk_usage(DATA_DIR).free < total + 50 * 1024 * 1024:
+                raise OSError(errno.ENOSPC, "Yer yok.")
+            manifest = yedek_zip_yaz(archive, files, skipped, neden)
+            size = archive.stat().st_size
+            digest = _sha256_dosya(archive)
+        except OSError as exc:
+            text = "Bu Mac'te yedek hazırlamaya yer kalmamış." if getattr(exc, "errno", None) == errno.ENOSPC else "Yedek hazırlanamadı."
+            results = {k: {"durum": "hata", "mesaj": text} for k in targets}
+            if gonder:
+                results["g"] = _yedek_github_hata(text)
+            manifest = {"dosyalar": {}}
+        else:
+            for key in targets:
+                results[key] = yedek_yere_yaz(ayar["yerler"][key], archive, name, size, digest, ayar["sakla"])
+            if gonder:  # GitHub uzun sürebilir: klasörlerin durumu önce yazılır
+                yedek_durum_yaz({"yerler": {k: _yedek_durum_parcasi(r, time.time(), name, size) for k, r in results.items()}})
+                results["g"] = _yedek_github_gonder(github["depo"], archive, name)
     finally:
         try:
             archive.unlink()
         except OSError:
             pass
     end = time.time()
-    update: dict[str, Any] = {}
-    for key, result in results.items():
-        if result["durum"] == "tamam":
-            update[key] = {"durum": "tamam", "mesaj": "", "son_basarili": end, "dosya": name, "boyut": size}
-        else:
-            update[key] = {"durum": "hata", "mesaj": result["mesaj"]}
     summary = {
         "zaman": yedek_zaman().isoformat(),
         "ad": name,
@@ -10555,7 +10569,13 @@ def _yedek_yap(neden: str) -> dict[str, Any]:
         "neden": neden,
         "sure": round(end - now, 1),
     }
-    yedek_durum_yaz({"yerler": update, "son": summary})
+    degisen: dict[str, Any] = {
+        "yerler": {k: _yedek_durum_parcasi(r, end, name, size) for k, r in results.items() if k in YEDEK_YERLER},
+        "son": summary,
+    }
+    if "g" in results:
+        degisen["github"] = _yedek_durum_parcasi(results["g"], end, name, size)
+    yedek_durum_yaz(degisen)
     yedek_uyar(neden, ayar, results)
     return {"yerler": results, "son": summary}
 
@@ -10589,7 +10609,7 @@ def yedek_calistir(neden: str = "elle") -> dict[str, Any]:
 
 def yedek_baslat(neden: str = "elle") -> bool:
     """Arka planda yedek başlatır. Yer seçilmemişse ValueError; zaten sürüyorsa False."""
-    if not any(yedek_ayar()["yerler"].values()):
+    if not any(yedek_ayar()["yerler"].values()) and not yedek_github_ayar()["acik"]:
         raise ValueError("Önce yedek yerini seç.")
     if not YEDEK_KILIT.acquire(blocking=False):
         return False
@@ -10599,7 +10619,10 @@ def yedek_baslat(neden: str = "elle") -> bool:
             _yedek_yap(neden)
         except Exception as exc:  # iş ölse de kilit açılsın, sebep Hata bildir'e girsin
             hata_kaydet("yedek", exc)
-            yedek_durum_yaz({"yerler": {k: {"durum": "hata", "mesaj": "Yedek alınamadı."} for k in YEDEK_YERLER if yedek_ayar()["yerler"][k]}})
+            yedek_durum_yaz({
+                "yerler": {k: {"durum": "hata", "mesaj": "Yedek alınamadı."} for k in YEDEK_YERLER if yedek_ayar()["yerler"][k]},
+                **({"github": {"durum": "hata", "mesaj": "GitHub: yedek alınamadı."}} if yedek_github_ayar()["acik"] else {}),
+            })
         finally:
             YEDEK_KILIT.release()
 
@@ -10614,7 +10637,7 @@ def yedek_adim(now: float | None = None) -> str:
         return ""
     now = now or time.time()
     state = yedek_durum_oku()
-    if not any(yedek_vakti(k, ayar, state, now) for k in YEDEK_YERLER):
+    if not any(yedek_vakti(k, ayar, state, now) for k in YEDEK_YERLER) and not yedek_github_vakti(yedek_github_ayar(), state, now, ayar["aralik"]):
         return ""
     if run_state.snapshot().get("running"):
         return "bekliyor"
@@ -10860,9 +10883,24 @@ def yedek_payload() -> dict[str, Any]:
             "dosya": item["dosya"],
             "boyut": item["boyut"],
         }
+    github = yedek_github_ayar()
+    gh_durum = state["github"]
     return {
         "ayar": ayar,
         "yerler": places,
+        "github": {
+            "acik": github["acik"],
+            "depo": github["depo"],
+            "parola_var": bool(yedek_parola_oku()),  # parolanın kendisi hiçbir zaman buradan gitmez
+            "durum": gh_durum["durum"],
+            "mesaj": gh_durum["mesaj"],
+            "son_basarili": yedek_saat(gh_durum["son_basarili"]),
+            "dosya": gh_durum["dosya"],
+            "boyut": gh_durum["boyut"],
+            "gh_var": shutil.which("gh") is not None,
+            "oneri": YEDEK_GITHUB_ONERI,
+            "sakla": YEDEK_GITHUB_SAKLA,
+        },
         "calisiyor": YEDEK_KILIT.locked(),
         "son": state["son"],
         "geri": state["geri"],
@@ -10885,13 +10923,573 @@ def yedek_ozet() -> str:
         if item["durum"] == "hata":
             text += f" (sorun: {item['mesaj']})"
         parts.append(text)
+    github = yedek_github_ayar()
+    if github["acik"]:
+        item = state["github"]
+        text = "GitHub (şifreli, gizli depo): " + (f"son yedek {yedek_saat(item['son_basarili'])}" if item["son_basarili"] else "henüz yedek yok")
+        if item["durum"] == "hata":
+            text += f" ({item['mesaj']})"
+        parts.append(text)
     if not parts:
         return "Yedek yeri seçilmemiş."
     return ("Yedek açık. " if ayar["acik"] else "Yedek kapalı. ") + " · ".join(parts)
 
 
+# ---- Yedekleme: gizli GitHub deposuna ŞİFRELİ kopya (0.83.0) -----------------------------------------------------
+# Kullanıcı uygulamada açıp depoyu seçmeden hiçbir şey gitmez. Dosya yalnız ŞİFRELİ gider; parola bu Mac'te durur
+# (DATA_DIR/yedek_parola.json, 0600) ve hiçbir yedeğe girmez. Depo her yedekten ÖNCE kontrol edilir: gizli değilse ya da
+# doğrulanamıyorsa hiçbir şey gitmez. Kod deposu ve herkese açık sürümler deposu hedef olamaz. GitHub'a gönderme Mac'in kendi
+# git'i ve oturumuyla olur (uygulama jeton görmez, tutmaz). Dal her seferinde tek commit'tir (geçmiş birikmez).
+YEDEK_GITHUB_DOSYA = "yedek_github.json"
+YEDEK_PAROLA_DOSYA = "yedek_parola.json"
+YEDEK_GITHUB_DAL = "dialab-yedek"
+YEDEK_GITHUB_ONERI = "dialab-yedek"
+YEDEK_GITHUB_AD_RE = re.compile(r"^dialab-yedek-(\d{8})-(\d{6})\.zip\.enc$")
+YEDEK_GITHUB_YASAK = ("yazi-odasi", "85-dialab-surumler")  # kod deposu ve herkese açık sürümler deposu
+YEDEK_GITHUB_SAKLA = 7
+YEDEK_GITHUB_DOSYA_MAX = 90 * 1024 * 1024  # GitHub 100 MB'tan büyük dosyayı almaz
+YEDEK_GITHUB_TOPLAM_MAX = 300 * 1024 * 1024
+YEDEK_GITHUB_OKU = (
+    "Dialab'ın şifreli yedekleri. Dosyalar parola olmadan açılmaz; parola yedeklerle birlikte burada DEĞİLDİR.\n"
+    "Geri yüklemek için Dialab'da Ayarlar > Yedek > GitHub'dan geri yükle.\n"
+)
+YEDEK_SIFRE_SIHIR = b"DLBYEDEK\x01"
+YEDEK_SIFRE_TUR = 300_000
+YEDEK_SIFRE_PARCA = 1 << 20  # 64'ün katı olmalı (akış blok sayısı)
+YEDEK_PAROLA_HARF = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # 0, O, 1, I yok: yazarken karışmasın
+YEDEK_PAROLA_UZUNLUK = 24  # 24 harf x 5 bit = 120 bit
+
+
+def yedek_github_depo(raw: Any) -> str:
+    """"sahip/depo" (ya da github.com adresi): biçimi denetler, kod ve sürümler depolarını reddeder."""
+    text = raw.strip() if isinstance(raw, str) else ""
+    for prefix in ("https://github.com/", "http://github.com/", "github.com/"):
+        if text.lower().startswith(prefix):
+            text = text[len(prefix):]
+            break
+    text = text.rstrip("/")
+    if text.lower().endswith(".git"):
+        text = text[:-4]
+    owner, sep, repo = text.partition("/")
+    if (
+        not sep
+        or "/" in repo
+        or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", owner)
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", repo)
+        or repo.startswith(".")
+    ):
+        raise ValueError("Depoyu 'sahip/depo' biçiminde yaz (örnek: kullanici/dialab-yedek).")
+    if repo.casefold() in YEDEK_GITHUB_YASAK:
+        raise ValueError("Bu depo olmaz: kod deposu ve herkese açık sürümler deposu yedek yeri olamaz. Ayrı, gizli bir depo kullan.")
+    return f"{owner}/{repo}"
+
+
+def yedek_github_ayar() -> dict[str, Any]:
+    try:
+        raw = json.loads((DATA_DIR / YEDEK_GITHUB_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    try:
+        depo = yedek_github_depo(raw.get("depo")) if raw.get("depo") else ""
+    except ValueError:
+        depo = ""  # bozuk ya da yasak ad dosyada kalmış olsa bile kullanılmaz
+    return {"acik": raw.get("acik") is True and bool(depo), "depo": depo}
+
+
+def yedek_github_ayar_kaydet(ayar: dict[str, Any]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / YEDEK_GITHUB_DOSYA, {"acik": bool(ayar["acik"]), "depo": ayar["depo"]})
+
+
+# ---- parola ----
+def yedek_parola_gecerli(text: Any) -> bool:
+    return isinstance(text, str) and len(text) == YEDEK_PAROLA_UZUNLUK and all(c in YEDEK_PAROLA_HARF for c in text)
+
+
+def yedek_parola_duzelt(raw: Any) -> str:
+    """Elle yazılan parolayı düzeltir (büyük harf, boşluk ve tire atılır). Geçersizse boş yazı."""
+    if not isinstance(raw, str):
+        return ""
+    text = re.sub(r"[\s\-]", "", raw).upper()
+    return text if yedek_parola_gecerli(text) else ""
+
+
+def yedek_parola_goster(text: str) -> str:
+    return "-".join(text[i:i + 4] for i in range(0, len(text), 4))
+
+
+def yedek_parola_oku() -> str:
+    try:
+        raw = json.loads((DATA_DIR / YEDEK_PAROLA_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    value = raw.get("parola") if isinstance(raw, dict) else None
+    return value if yedek_parola_gecerli(value) else ""
+
+
+def yedek_parola_yaz(text: str) -> None:
+    if not yedek_parola_gecerli(text):
+        raise ValueError("Parola geçersiz.")
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    yol = DATA_DIR / YEDEK_PAROLA_DOSYA
+    gecici = yol.with_suffix(".tmp")
+    fd = os.open(gecici, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps({"surum": 1, "parola": text}))
+    os.chmod(gecici, 0o600)
+    gecici.replace(yol)
+
+
+def yedek_parola_uret() -> str:
+    text = "".join(secrets.choice(YEDEK_PAROLA_HARF) for _ in range(YEDEK_PAROLA_UZUNLUK))
+    yedek_parola_yaz(text)
+    return text
+
+
+# ---- şifreleme: yalnız standart kütüphane ----
+# PBKDF2-HMAC-SHA256 ile anahtar türetilir; akış, BLAKE2b'nin anahtarlı kipiyle sayaç düzeninde üretilir; bütünlük için
+# şifreli metnin ve başlığın HMAC-SHA256'sı sona eklenir (önce şifrele, sonra doğrula). Standart yapı taşlarının elle kurulmuş
+# bir birleşimidir ve bağımsız bir denetimden geçmedi; Drive ve Yandex kopyaları şifresiz zip olarak kalır.
+def _sifre_anahtarlar(parola: str, tuz: bytes, tur: int) -> tuple[bytes, bytes]:
+    ana = hashlib.pbkdf2_hmac("sha256", parola.encode("utf-8"), tuz, tur, dklen=32)
+    return (
+        hmac.new(ana, b"dialab-yedek/sifre", hashlib.sha256).digest(),
+        hmac.new(ana, b"dialab-yedek/dogrulama", hashlib.sha256).digest(),
+    )
+
+
+def _sifre_xor(parca: bytes, anahtar: bytes, nonce: bytes, ilk_blok: int) -> bytes:
+    akis = b"".join(
+        hashlib.blake2b(nonce + (ilk_blok + i).to_bytes(8, "big"), key=anahtar, digest_size=64).digest()
+        for i in range((len(parca) + 63) // 64)
+    )[: len(parca)]
+    return (int.from_bytes(parca, "big") ^ int.from_bytes(akis, "big")).to_bytes(len(parca), "big")
+
+
+def yedek_sifrele(kaynak: Path, hedef: Path, parola: str) -> int:
+    """`kaynak`ı `hedef`e şifreler (her seferinde yeni tuz ve nonce). Şifreli dosyanın boyutunu döndürür."""
+    tuz, nonce = os.urandom(16), os.urandom(16)
+    baslik = YEDEK_SIFRE_SIHIR + tuz + nonce + YEDEK_SIFRE_TUR.to_bytes(4, "big")
+    anahtar, dogrulama = _sifre_anahtarlar(parola, tuz, YEDEK_SIFRE_TUR)
+    mac = hmac.new(dogrulama, baslik, hashlib.sha256)
+    blok = 0
+    with kaynak.open("rb") as src, hedef.open("wb") as dst:
+        dst.write(baslik)
+        while True:
+            parca = src.read(YEDEK_SIFRE_PARCA)
+            if not parca:
+                break
+            sifreli = _sifre_xor(parca, anahtar, nonce, blok)
+            blok += YEDEK_SIFRE_PARCA // 64
+            mac.update(sifreli)
+            dst.write(sifreli)
+        dst.write(mac.digest())
+        dst.flush()
+        os.fsync(dst.fileno())
+    return hedef.stat().st_size
+
+
+def yedek_coz(kaynak: Path, hedef: Path, parola: str) -> int:
+    """Önce bütünlüğü doğrular, sonra çözer. Parola yanlışsa ya da dosya değişmişse ValueError; `hedef` oluşmaz."""
+    yanlis = "Parola yanlış ya da yedek dosyası bozuk."
+    baslik_boyu = len(YEDEK_SIFRE_SIHIR) + 36
+    try:
+        toplam = kaynak.stat().st_size
+        with kaynak.open("rb") as src:
+            baslik = src.read(baslik_boyu)
+            if len(baslik) != baslik_boyu or not baslik.startswith(YEDEK_SIFRE_SIHIR) or toplam < baslik_boyu + 32:
+                raise ValueError("Yedek dosyası tanınmadı.")
+            tuz = baslik[len(YEDEK_SIFRE_SIHIR):len(YEDEK_SIFRE_SIHIR) + 16]
+            nonce = baslik[len(YEDEK_SIFRE_SIHIR) + 16:len(YEDEK_SIFRE_SIHIR) + 32]
+            tur = int.from_bytes(baslik[-4:], "big")
+            if not 100_000 <= tur <= 2_000_000:
+                raise ValueError("Yedek dosyası tanınmadı.")
+            anahtar, dogrulama = _sifre_anahtarlar(parola, tuz, tur)
+            mac = hmac.new(dogrulama, baslik, hashlib.sha256)
+            kalan = toplam - baslik_boyu - 32
+            while kalan:
+                parca = src.read(min(YEDEK_SIFRE_PARCA, kalan))
+                if not parca:
+                    raise ValueError(yanlis)
+                mac.update(parca)
+                kalan -= len(parca)
+            if not hmac.compare_digest(src.read(32), mac.digest()):
+                raise ValueError(yanlis)
+            src.seek(baslik_boyu)
+            kalan = toplam - baslik_boyu - 32
+            blok = 0
+            parcali = hedef.with_name(hedef.name + ".parca")
+            try:
+                with parcali.open("wb") as dst:
+                    while kalan:
+                        parca = src.read(min(YEDEK_SIFRE_PARCA, kalan))
+                        dst.write(_sifre_xor(parca, anahtar, nonce, blok))
+                        blok += YEDEK_SIFRE_PARCA // 64
+                        kalan -= len(parca)
+                os.replace(parcali, hedef)
+            finally:
+                parcali.unlink(missing_ok=True)
+    except OSError:
+        raise ValueError("Yedek dosyası okunamadı.") from None
+    return hedef.stat().st_size
+
+
+# ---- depo kontrolü, git ve gh ----
+class _YonlendirmeYok(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def yedek_github_gorunurluk(depo: str) -> str:
+    """Depo herkese açık mı? Girişsiz bir sorgu: "gizli" (404: gizli ya da yok), "acik" (200), yoksa "bilinmiyor".
+    Yalnız depo adı gider; içerik, jeton ve kişisel bilgi gitmez. Yönlendirme izlenmez, belirsizlikte hiçbir şey gönderilmez."""
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{depo}",
+        headers={"User-Agent": "dialab-yedek", "Accept": "application/vnd.github+json"},
+    )
+    try:
+        with urllib.request.build_opener(_YonlendirmeYok).open(request, timeout=15) as response:
+            data = json.loads(response.read(300_000).decode("utf-8", "replace"))
+        return "gizli" if isinstance(data, dict) and data.get("private") is True else "acik"
+    except urllib.error.HTTPError as exc:
+        return "gizli" if exc.code == 404 else "bilinmiyor"
+    except (OSError, ValueError, urllib.error.URLError):
+        return "bilinmiyor"
+
+
+def yedek_github_url(depo: str) -> str:
+    return f"https://github.com/{depo}.git"
+
+
+def yedek_git_yolu() -> str:
+    path = shutil.which("git")
+    if not path:
+        raise ValueError("Bu Mac'te git yok. Terminal'e 'xcode-select --install' yaz, kurulunca yeniden dene.")
+    if sys.platform == "darwin" and path == "/usr/bin/git":
+        try:  # kurulu değilse /usr/bin/git kurulum penceresi açar: önce bak, çalıştırma
+            kurulu = subprocess.run(["xcode-select", "-p"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            kurulu = False
+        if not kurulu:
+            raise ValueError("Bu Mac'te git henüz kurulu değil. Terminal'e 'xcode-select --install' yaz, kurulunca yeniden dene.")
+    return path
+
+
+def _yedek_komut(args: list[str], cwd: Path | None = None, timeout: int = 60) -> tuple[int, str, str]:
+    """Kabuksuz, girdisiz, sorusuz çalıştırır; süre dolunca süreç grubunu öldürür. (kod, çıktı, hata); 124 = zaman aşımı."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")}
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1", "LC_ALL": "C"})
+    try:
+        process = subprocess.Popen(
+            args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, errors="replace", start_new_session=True,
+        )
+    except OSError as exc:
+        return 127, "", str(exc)
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        process.communicate()
+        return 124, "", "zaman aşımı"
+    return process.returncode, out[-4000:], err[-4000:]
+
+
+def _yedek_git_on(git: str) -> list[str]:
+    on = [git, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Dialab", "-c", "user.email=dialab@localhost.invalid"]
+    gh = shutil.which("gh")
+    if gh and re.fullmatch(r"[A-Za-z0-9_./+-]+", gh):  # Mac'te yalnız gh girişi varsa git de onu kullanabilsin
+        on += ["-c", f"credential.helper=!{gh} auth git-credential"]
+    return on
+
+
+def yedek_github_hata(kod: int, ham: str) -> str:
+    """git'in ham hata metni ekrana, rapora ve Şef'e çıkmaz: ne yapılacağını söyleyen tek cümle."""
+    low = (ham or "").casefold()
+    if kod == 124:
+        return "GitHub'a bağlanılamadı (zaman aşımı). Sonra yeniden denenir."
+    if any(k in low for k in ("could not resolve host", "unable to access", "network is unreachable", "connection timed out", "connection refused", "failed to connect")):
+        return "İnternet yok ya da GitHub'a ulaşılamıyor. Sonra yeniden denenir."
+    if any(k in low for k in ("exceeds github", "gh001", "file size limit", "too large")):
+        return "GitHub dosyayı kabul etmedi (çok büyük)."
+    if any(k in low for k in ("authentication failed", "could not read username", "terminal prompts disabled", "permission denied", "invalid username", "write access", "403")):
+        return "Mac'te GitHub girişi yok ya da bu depoya yazma iznin yok. Terminal'e 'gh auth login' yazıp giriş yap."
+    if any(k in low for k in ("not found", "does not appear to be a git repository", "404")):
+        return "Depo bulunamadı ya da erişimin yok. Adı doğru mu?"
+    return "GitHub'a gönderilemedi."
+
+
+def _yedek_github_hata(mesaj: str) -> dict[str, Any]:
+    return {"durum": "hata", "mesaj": f"GitHub: {mesaj}"}
+
+
+def _yedek_github_calisma(parent: Path, depo: str) -> tuple[list[str], Path]:
+    """Geçici bir git deposu açar ve uzağı ekler (ağ yok); git komutunun başını ve klasörü döndürür."""
+    git = yedek_git_yolu()
+    on = _yedek_git_on(git)
+    work = parent / f"github-{os.getpid()}-{time.time_ns()}"
+    work.mkdir(parents=True)
+    for komut in (
+        ["init", "-q"],
+        ["symbolic-ref", "HEAD", f"refs/heads/{YEDEK_GITHUB_DAL}"],
+        ["remote", "add", "origin", yedek_github_url(depo)],
+    ):
+        kod, _, hata = _yedek_komut([*on, *komut], work, 30)
+        if kod != 0:
+            shutil.rmtree(work, ignore_errors=True)
+            raise ValueError(yedek_github_hata(kod, hata))
+    return on, work
+
+
+def _yedek_github_uzak(on: list[str], work: Path, getir: bool) -> str:
+    """Uzaktaki dalın son sürümü ("" = dal yok). `getir` ise dosyaları da çalışma klasörüne indirir (aynı dalın tek commit'i)."""
+    kod, out, hata = _yedek_komut([*on, "ls-remote", "--heads", "origin", f"refs/heads/{YEDEK_GITHUB_DAL}"], work, 60)
+    if kod != 0:
+        raise ValueError(yedek_github_hata(kod, hata))
+    sha = out.split()[0] if out.strip() else ""
+    if sha and getir:
+        for komut, sure in ((["fetch", "-q", "--depth", "1", "origin", f"refs/heads/{YEDEK_GITHUB_DAL}"], 240), (["checkout", "-q", "FETCH_HEAD", "--", "."], 60)):
+            kod, _, hata = _yedek_komut([*on, *komut], work, sure)
+            if kod != 0:
+                raise ValueError(yedek_github_hata(kod, hata))
+    return sha
+
+
+def yedek_github_yaz(depo: str, kaynak: Path, ad: str, boyut: int) -> dict[str, Any]:
+    """Şifreli `kaynak`ı GitHub deposunun yedek dalına koyar. Hata: {"durum": "hata", "mesaj"}; ham git metni çıkmaz."""
+    try:
+        depo = yedek_github_depo(depo)
+    except ValueError as exc:
+        return _yedek_github_hata(str(exc))
+    if boyut > YEDEK_GITHUB_DOSYA_MAX:
+        return _yedek_github_hata(f"şifreli yedek çok büyük ({boyut // (1024 * 1024)} MB); GitHub'a gitmedi. Drive ve Yandex'e yazıldı.")
+    gorunur = yedek_github_gorunurluk(depo)  # her yedekten ÖNCE: gizli değilse ya da bilinmiyorsa hiçbir şey gitmez
+    if gorunur == "acik":
+        return _yedek_github_hata("bu depo herkese açık; hiçbir şey gönderilmedi. Depoyu gizli (Private) yap ya da başka bir gizli depo seç.")
+    if gorunur != "gizli":
+        return _yedek_github_hata("deponun gizli olduğu doğrulanamadı (internet ya da GitHub?). Bu sefer hiçbir şey gönderilmedi.")
+    scratch = DATA_DIR / YEDEK_GECICI
+    work: Path | None = None
+    try:
+        scratch.mkdir(parents=True, exist_ok=True)
+        on, work = _yedek_github_calisma(scratch, depo)
+        sha = _yedek_github_uzak(on, work, True)
+        hedef = work / ad
+        hedef.unlink(missing_ok=True)
+        shutil.copyfile(kaynak, hedef)
+        names = sorted(f.name for f in work.iterdir() if YEDEK_GITHUB_AD_RE.match(f.name) and f.is_file() and not f.is_symlink())
+        keep = names[-YEDEK_GITHUB_SAKLA:]
+        while len(keep) > 1 and sum((work / n).stat().st_size for n in keep) > YEDEK_GITHUB_TOPLAM_MAX:
+            keep = keep[1:]
+        for name in names:
+            if name not in keep:
+                (work / name).unlink()
+        (work / "OKU.txt").write_text(YEDEK_GITHUB_OKU, encoding="utf-8")
+        for komut, sure in (
+            (["add", "-A"], 60),
+            (["commit", "-q", "-m", f"Yedek {ad}"], 60),
+            (
+                ["push", "-q", f"--force-with-lease=refs/heads/{YEDEK_GITHUB_DAL}:{sha}", "origin", f"HEAD:refs/heads/{YEDEK_GITHUB_DAL}"]
+                if sha
+                else ["push", "-q", "origin", f"HEAD:refs/heads/{YEDEK_GITHUB_DAL}"],
+                300,
+            ),
+        ):
+            kod, _, hata = _yedek_komut([*on, *komut], work, sure)
+            if kod != 0:
+                raise ValueError(yedek_github_hata(kod, hata))
+    except ValueError as exc:
+        return _yedek_github_hata(str(exc))
+    except OSError:
+        return _yedek_github_hata("gönderilemedi (geçici dosya yazılamadı).")
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+    return {"durum": "tamam", "mesaj": "", "dosya": ad, "boyut": boyut}
+
+
+def _yedek_github_gonder(depo: str, arsiv: Path, ad: str) -> dict[str, Any]:
+    """Düz zip'i şifreler ve GitHub'a gönderir. Parola yoksa hiçbir şey gitmez."""
+    parola = yedek_parola_oku()
+    if not parola:
+        return _yedek_github_hata("yedek parolası yok. Ayarlar › Yedek › GitHub'dan parolayı göster ya da kaydet.")
+    scratch = DATA_DIR / YEDEK_GECICI
+    sifreli = scratch / (ad + ".enc.parca")
+    try:
+        boyut = yedek_sifrele(arsiv, sifreli, parola)
+        return yedek_github_yaz(depo, sifreli, ad + ".enc", boyut)
+    except OSError:
+        return _yedek_github_hata("şifreli kopya hazırlanamadı.")
+    finally:
+        sifreli.unlink(missing_ok=True)
+
+
+def yedek_github_vakti(github: dict[str, Any], durum: dict[str, Any], now: float, aralik: int) -> bool:
+    if not github["acik"]:
+        return False
+    place = durum["github"]
+    if place["durum"] == "hata":
+        return now - place["son_deneme"] >= YEDEK_TEKRAR
+    return now - place["son_basarili"] >= aralik * 3600
+
+
+# ---- ekrandan gelen işlemler ----
+def yedek_github_ayar_yaz(body: Any) -> dict[str, Any]:
+    """Yalnız kullanıcının ekrandan seçimi (YONET eylemi yok). Depo kaydedilirken kontrol edilir; açılırken parola yoksa üretilir."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    old = yedek_github_ayar()
+    new = dict(old)
+    kontrol = ""
+    if "depo" in body:
+        text = body["depo"]
+        if isinstance(text, str) and not text.strip():
+            new["depo"], new["acik"] = "", False
+        else:
+            new["depo"] = yedek_github_depo(text)
+            if new["depo"] != old["depo"]:
+                gorunur = yedek_github_gorunurluk(new["depo"])
+                if gorunur == "acik":
+                    raise ValueError("Bu depo herkese açık. Yedek için gizli (Private) bir depo kullan; hiçbir şey kaydedilmedi.")
+                kontrol = "gizli" if gorunur == "gizli" else "bilinmiyor"
+    if "acik" in body:
+        if not isinstance(body["acik"], bool):
+            raise ValueError("Açık ya da kapalı olmalı.")
+        if body["acik"] and not new["depo"]:
+            raise ValueError("Önce gizli GitHub deposunu yaz ya da oluştur.")
+        new["acik"] = body["acik"]
+    yeni_parola = ""
+    if new["acik"] and not yedek_parola_oku():
+        yeni_parola = yedek_parola_uret()
+    yedek_github_ayar_kaydet(new)
+    if new["depo"] != old["depo"]:
+        yedek_durum_yaz({"github": {"son_basarili": 0.0, "son_deneme": 0.0, "durum": "yok", "mesaj": "", "dosya": "", "boyut": 0}})
+    sonuc = yedek_payload()
+    if yeni_parola:
+        sonuc["yeni_parola"] = yedek_parola_goster(yeni_parola)
+    if kontrol:
+        sonuc["kontrol"] = kontrol
+    return sonuc
+
+
+def yedek_github_parola(body: Any) -> dict[str, Any]:
+    """goster: parolayı gösterir (yalnız bu Mac'te kayıtlıysa). kaydet: başka Mac'ten gelen parolayı kaydeder (bu Mac'te yoksa)."""
+    action = body.get("eylem") if isinstance(body, dict) else None
+    if action == "goster":
+        saved = yedek_parola_oku()
+        if not saved:
+            raise ValueError("Bu Mac'te kayıtlı parola yok.")
+        return {"parola": yedek_parola_goster(saved)}
+    if action == "kaydet":
+        if yedek_parola_oku():
+            raise ValueError("Bu Mac'te zaten bir parola var; yenisi yazılmadı.")
+        typed = yedek_parola_duzelt(body.get("parola"))
+        if not typed:
+            raise ValueError("Parola 24 harf olmalı (A-Z ve 2-9; tireler ve boşluklar önemsiz).")
+        yedek_parola_yaz(typed)
+        return yedek_payload()
+    raise ValueError("Bilinmeyen parola işlemi.")
+
+
+def yedek_github_olustur(body: Any) -> dict[str, Any]:
+    """Mac'teki gh ile boş ve GİZLİ bir depo açar ve bağlar. Yalnız `onay: true` ile; adı sıkı denetlenir; kod depoları olmaz."""
+    if not isinstance(body, dict) or body.get("onay") is not True:
+        raise ValueError("Depoyu oluşturmak için onay gerekli.")
+    name = body.get("ad") if body.get("ad") not in (None, "") else YEDEK_GITHUB_ONERI
+    if (
+        not isinstance(name, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", name.strip())
+        or name.strip().casefold() in YEDEK_GITHUB_YASAK
+        or name.strip().casefold().endswith(".git")
+    ):
+        raise ValueError("Depo adı harf, rakam, tire, nokta ve alt çizgi içersin (örnek: dialab-yedek); kod depoları olmaz.")
+    name = name.strip()
+    gh = shutil.which("gh")
+    if not gh:
+        raise ValueError("Bu Mac'te gh (GitHub CLI) yok. github.com'da boş ve gizli (Private) bir depo aç, adını 'sahip/depo' diye yaz.")
+    kod, out, hata = _yedek_komut([gh, "repo", "create", name, "--private", "--description", "Dialab şifreli yedekleri"], None, 90)
+    low = (out + "\n" + hata).casefold()
+    if kod != 0:
+        if "already exists" in low or "name already" in low:
+            raise ValueError("Bu adda zaten bir depo var. Başka bir ad yaz ya da o depoyu (gizliyse) 'sahip/depo' diye yaz.")
+        if "gh auth login" in low or "not logged in" in low or "authentication" in low:
+            raise ValueError("gh'de GitHub girişi yok. Terminal'e 'gh auth login' yazıp giriş yap, sonra yeniden dene.")
+        raise ValueError("Depo oluşturulamadı. Elle açıp adını 'sahip/depo' diye yazabilirsin.")
+    found = re.search(r"github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)", out)
+    if not found:
+        raise ValueError("Depo oluştu ama adı okunamadı. Adını 'sahip/depo' diye yazıp kaydet.")
+    depo = yedek_github_depo(f"{found.group(1)}/{found.group(2)}")
+    if yedek_github_gorunurluk(depo) != "gizli":
+        raise ValueError("Depo oluştu ama gizli olduğu doğrulanamadı; bağlamadım. github.com'da gizli (Private) olduğuna bak.")
+    onceki = yedek_github_ayar()
+    yedek_github_ayar_kaydet({"acik": onceki["acik"] and onceki["depo"] == depo, "depo": depo})
+    yedek_durum_yaz({"github": {"son_basarili": 0.0, "son_deneme": 0.0, "durum": "yok", "mesaj": "", "dosya": "", "boyut": 0}})
+    return yedek_payload()
+
+
+def yedek_github_geri(body: Any) -> dict[str, Any]:
+    """GitHub'daki en yeni geçerli şifreli yedeği geri yükler. Yalnız `onay: true` ile; parola yazılmadıysa bu Mac'tekini kullanır
+    (yazılan parola kaydedilmez). Çözülemeyen ya da bozuk dosya atlanır. Geri kalan her kural klasör yedeğiyle aynıdır."""
+    if not isinstance(body, dict) or body.get("onay") is not True:
+        raise ValueError("Geri yüklemek için onay gerekli.")
+    depo = yedek_github_ayar()["depo"]
+    if not depo:
+        raise ValueError("Önce gizli GitHub deposunun adını yaz ve kaydet.")
+    typed = body.get("parola")
+    parola = yedek_parola_duzelt(typed) if typed not in (None, "") else yedek_parola_oku()
+    if not parola:
+        raise ValueError("Parola gerekli: 24 harfli yedek parolasını yaz (bu Mac'te kayıtlı değil ya da yazdığın geçersiz).")
+    if not YEDEK_KILIT.acquire(blocking=False):
+        raise ValueError("Yedek alınıyor; bitince yeniden dene.")
+    work: Path | None = None
+    cozulen: Path | None = None
+    try:
+        if not run_state.begin("yedek-geri"):
+            raise ValueError("Bir iş sürerken geri yüklenemez; bitmesini bekle.")
+        try:
+            run_state.update(phase="update", notice="GitHub'dan yedek indiriliyor…")
+            scratch = DATA_DIR / YEDEK_GECICI
+            scratch.mkdir(parents=True, exist_ok=True)
+            on, work = _yedek_github_calisma(scratch, depo)
+            if not _yedek_github_uzak(on, work, True):
+                raise ValueError("GitHub'da henüz yedek yok.")
+            files = sorted((f for f in work.iterdir() if YEDEK_GITHUB_AD_RE.match(f.name) and f.is_file() and not f.is_symlink()), reverse=True)
+            if not files:
+                raise ValueError("GitHub'da henüz yedek yok.")
+            cozulen = scratch / f"github-geri-{time.time_ns()}"
+            cozulen.mkdir()
+            candidates: list[dict[str, Any]] = []
+            skipped: list[str] = []
+            for file in files[:3]:
+                target = cozulen / file.name[:-4]
+                try:
+                    yedek_coz(file, target, parola)
+                except ValueError as exc:
+                    skipped.append(f"GitHub · {file.name[:-4]}: {exc}")
+                    continue
+                candidates.append({"yer": "github", "yer_adi": "GitHub", "ad": target.name, "zaman": "", "boyut": target.stat().st_size, "yol": target})
+            if not candidates:
+                raise ValueError(skipped[0].split(": ", 1)[-1] if skipped else "GitHub'daki yedek açılamadı.")
+            run_state.update(phase="update", notice="Yedek geri yükleniyor…")
+            sonuc = _yedek_geri(candidates, False)
+            sonuc["atlanan"] = [*skipped, *sonuc.get("atlanan", [])]
+            return sonuc
+        finally:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+        if cozulen is not None:
+            shutil.rmtree(cozulen, ignore_errors=True)
+        YEDEK_KILIT.release()
+
+
 def yedek_islem(body: Any) -> dict[str, Any]:
-    """/api/yedek: ayar | simdi | liste | geri. Hata: ValueError (Türkçe)."""
+    """/api/yedek: ayar | simdi | liste | geri | github_ayar | github_parola | github_olustur | github_geri. Hata: ValueError (Türkçe)."""
     action = body.get("islem") if isinstance(body, dict) else None
     if action == "ayar":
         yedek_ayar_yaz(body)
@@ -10903,6 +11501,14 @@ def yedek_islem(body: Any) -> dict[str, Any]:
         return {"liste": yedek_liste()}
     if action == "geri":
         return yedek_geri_yukle(body)
+    if action == "github_ayar":
+        return yedek_github_ayar_yaz(body)
+    if action == "github_parola":
+        return yedek_github_parola(body)
+    if action == "github_olustur":
+        return yedek_github_olustur(body)
+    if action == "github_geri":
+        return yedek_github_geri(body)
     raise ValueError("Bilinmeyen yedek işlemi.")
 
 
