@@ -159,17 +159,24 @@ let running = false;
 let pollTimer = null;
 
 async function api(path, options = {}) {
-  const response = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      headers: { "Content-Type": "application/json" },
+      ...options,
+    });
+  } catch (error) {
+    // Uygulama kapanmış ya da yeniden başlıyorsa tarayıcının ham "Failed to fetch" metni yerine sade cümle.
+    const calm = Baslangic.agHatasi(error);
+    throw calm ? new Error(DIL.t(calm)) : error;
+  }
   let data;
   try {
     data = await response.json();
   } catch {
-    throw new Error(`Sunucu geçersiz yanıt verdi (${response.status}).`);
+    throw new Error(DIL.t(Baslangic.sunucuHatasi(response.status, "")));
   }
-  if (!response.ok) throw new Error(data.error || `İstek başarısız (${response.status}).`);
+  if (!response.ok) throw new Error(data.error || DIL.t(Baslangic.sunucuHatasi(response.status, "")));
   return data;
 }
 
@@ -392,6 +399,7 @@ ui.sadeToggle.addEventListener("click", () => {
 function renderMessages(messages) {
   lastMessages = messages;
   currentMessages = messages;
+  renderBaslangic();
   const hide = arkaOdaGizlensin();
   const signature = messageSignature(messages) + (devTopicActive() ? "|gelistirme" : "") + (hide ? "|arka" : "") + (sadeSohbet ? "|sade" : "");
   if (signature === lastMessagesSignature) return;
@@ -486,6 +494,15 @@ function renderStatus(status) {
   renderApproval(status);
   const elsewhere = running && status.yer && status.yer.oda && status.yer.oda !== topicsState.aktif.oda && !otherJob;
   ui.statusText.textContent = (elsewhere ? `${status.yer.ad} odasında: ` : "") + (status.notice || "Hazır.");
+  if (running && status.phase !== "onay" && typeof status.gecen === "number") {
+    // Uzun işte "takıldı mı" sorusu olmasın: geçen süre ve (30 sn'den sonra) kısa bir not.
+    ui.statusText.textContent += ` · ${Baslangic.sure(status.gecen, DIL.t)}`;
+    const level = Baslangic.uzunNot(status.gecen);
+    if (level === 1) ui.statusText.textContent += ` · ${DIL.t("Takılmadı, yanıt yazılıyor; bu iş biraz sürebilir.")}`;
+    if (level === 2) {
+      ui.statusText.textContent += ` · ${DIL.t("Hâlâ çalışıyor. Büyük işler birkaç dakika sürer; bir yapay zekâ 10 dakikada yanıt vermezse kendiliğinden durur. Beklemek istemezsen Durdur'a bas.")}`;
+    }
+  }
   if (Array.isArray(status.errors) && status.errors.length) {
     ui.statusText.textContent += ` Son hata: ${status.errors.at(-1)}`;
   }
@@ -2554,9 +2571,10 @@ function askName(anchor, initial, placeholder, onDone) {
 
 async function topicAction(body) {
   try {
-    await api("/api/konular", { method: "POST", body: JSON.stringify(body) });
+    const data = await api("/api/konular", { method: "POST", body: JSON.stringify(body) });
     await loadAll();
     if (body.islem === "sec" || body.islem === "oda_yeni" || body.islem === "konu_yeni") setSidebar(false);
+    if (data.arsivlenen) showGeriBar(data.arsivlenen); // arşivlemek silmez: tek dokunuşla geri gelir
   } catch (error) {
     ui.statusText.textContent = error.message;
     ui.statusDot.classList.add("error");
@@ -3177,6 +3195,7 @@ function renderAvailability(availability) {
     renderConnectHint(model, state);
   }
   renderSideAi(availability);
+  renderBaslangic();
 }
 
 // Sol altta, adının üstünde: hangi yapay zekâ bağlı, hangisi değil (tıklayınca Ayarlar › bağlantılar).
@@ -6706,6 +6725,7 @@ const SCREEN_OPENERS = {
   kopru: () => openAppSettings("resolve"),
   guncelleme: () => openAppSettings("guncelleme"),
   profil: () => openAppSettings("profil"),
+  gizlilik: () => openAppSettings("gizlilik"),
   mekan: () => {
     document.querySelector("#senaryoButton").click();
     document.querySelector('[data-sn-tab="mekan"]').click();
@@ -6894,6 +6914,7 @@ function renderFront(data) {
   const recent = cards.filter((c) => c.durum !== "bekliyor" && (c.tur === "git" || c.tur === "toplanti")).slice(-3);
   front.cards.replaceChildren(...recent.map(renderFrontCard), ...waiting.map(renderFrontCard));
   if (!front.packGrid.childElementCount) renderPacks();
+  renderBaslangic();
   ui.input.placeholder = "Ne yapmak istiyorsun? Ör. \"Kliniğim için 10 Reels lazım\" ya da \"Bir fikir toplantısı yapalım\"";
 }
 
@@ -6979,6 +7000,109 @@ async function refreshFront() {
     /* kartlar eski kalır */
   }
 }
+
+// ---- Başlangıç kartı (0.75.0): Şef'te, ilk mesajdan önce. Hazır örnekler, kredi, dosyalar, geri alma. Model çağırmaz. ----
+const bas = {
+  kart: document.querySelector("#baslangic"),
+  ornekler: document.querySelector("#basOrnekler"),
+  baglanti: document.querySelector("#basBaglanti"),
+  baglantiMetin: document.querySelector("#basBaglantiMetin"),
+  bagla: document.querySelector("#basBagla"),
+  kapat: document.querySelector("#basKapat"),
+  gizlilik: document.querySelector("#basGizlilik"),
+  geri: document.querySelector("#basGeri"),
+};
+const BAS_KAPALI_KEY = "dialab.baslangicKapali";
+
+function baslangicKapali() {
+  try {
+    return window.localStorage.getItem(BAS_KAPALI_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function renderBaslangic() {
+  const show = isFrontActive() && Baslangic.kartGorunsun(currentMessages, baslangicKapali());
+  bas.kart.hidden = !show;
+  if (!show) return;
+  if (!bas.ornekler.childElementCount) {
+    for (const example of Baslangic.ORNEKLER) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "bas-ornek";
+      button.textContent = DIL.t(example);
+      // Yalnız mesaj kutusuna koyar: göndermeyi (ve 1 çağrıyı) kullanıcı yapar.
+      button.addEventListener("click", () => {
+        ui.input.value = DIL.t(example);
+        ui.input.dispatchEvent(new Event("input", { bubbles: true }));
+        ui.input.focus();
+      });
+      bas.ornekler.append(button);
+    }
+  }
+  const availability = lastAvailability;
+  bas.baglanti.hidden = !availability;
+  if (!availability) return;
+  const states = ["claude", "gpt", "gemini"].map((model) => ({ model, state: connectionState(availability[model]) }));
+  const ready = states.filter((item) => item.state.ready);
+  const checking = states.some((item) => item.state.cls === "wait");
+  bas.baglanti.classList.toggle("eksik", !ready.length && !checking);
+  bas.bagla.hidden = Boolean(ready.length) || checking;
+  bas.baglantiMetin.textContent = ready.length
+    ? DIL.t("Hazır: {0}.", ready.map((item) => voiceName(item.model)).join(", "))
+    : checking
+      ? DIL.t("Bağlantılar kontrol ediliyor…")
+      : DIL.t("Henüz bağlı bir yapay zekâ yok. Önce birini bağla, sonra örnekleri dene.");
+}
+
+bas.kapat.addEventListener("click", () => {
+  try {
+    window.localStorage.setItem(BAS_KAPALI_KEY, "1");
+  } catch {
+    /* saklanamazsa kart bu açılışta kapalı kalır */
+  }
+  bas.kart.hidden = true;
+});
+bas.bagla.addEventListener("click", () => openAppSettings("baglanti"));
+bas.gizlilik.addEventListener("click", () => openAppSettings("gizlilik"));
+bas.geri.addEventListener("click", () => openDestek("report"));
+
+// ---- Arşivi geri getir (0.75.0): arşivlemek silmez; çubuktaki düğme tek dokunuşla geri getirir ----
+const geri = {
+  bar: document.querySelector("#geriBar"),
+  not: document.querySelector("#geriNot"),
+  dugme: document.querySelector("#geriDugme"),
+  kapat: document.querySelector("#geriKapat"),
+};
+let geriKayit = null;
+
+function showGeriBar(kayit) {
+  geriKayit = kayit || null;
+  geri.bar.hidden = !geriKayit;
+  if (!geriKayit) return;
+  geri.not.textContent = DIL.t(
+    geriKayit.tur === "oda" ? '"{0}" odası arşivlendi, silinmedi.' : '"{0}" projesi arşivlendi, silinmedi.',
+    geriKayit.ad
+  );
+}
+
+geri.kapat.addEventListener("click", () => showGeriBar(null));
+geri.dugme.addEventListener("click", async () => {
+  const record = geriKayit;
+  if (!record) return;
+  geri.dugme.disabled = true;
+  try {
+    const body = record.tur === "oda" ? { islem: "oda_geri", konu: record.konu, klasor: record.klasor } : { islem: "konu_geri", klasor: record.klasor };
+    await api("/api/konular", { method: "POST", body: JSON.stringify(body) });
+    showGeriBar(null);
+    await loadAll();
+  } catch (error) {
+    ui.statusText.textContent = error.message;
+  } finally {
+    geri.dugme.disabled = false;
+  }
+});
 
 // ---- Toplantı ekranı: görüntülü arama gibi; herkes bir kutu, konuşan parlar ----------------------------
 // Ücretsiz olanlar tarayıcıdadır: süre, görünüm, tepkiler, kamera (yalnız sende), ekran paylaşımı (yalnız

@@ -213,6 +213,23 @@
           </div>
           <div id="messages" class="messages" aria-live="polite"></div>
           <div id="frontPanel" class="front-panel" hidden>
+            <section id="baslangic" class="baslangic" aria-label="İlk adımlar" hidden>
+              <div class="bas-ust">
+                <b>Şunları yapabilirim</b>
+                <button id="basKapat" type="button" class="bas-kapat" aria-label="İlk adımlar kartını kapat" title="Kapat">×</button>
+              </div>
+              <p class="bas-ipucu">Birine dokun, mesaj kutusuna konur; göndermeden değiştirebilirsin. Göndermek 1 çağrıdır.</p>
+              <div id="basOrnekler" class="bas-ornekler"></div>
+              <p id="basBaglanti" class="bas-baglanti" role="status" hidden>
+                <span id="basBaglantiMetin"></span>
+                <button id="basBagla" type="button" class="ghost-button small" hidden>Yapay zekâ bağla</button>
+              </p>
+              <ul class="bas-bilgi">
+                <li><b>Kredi:</b> her mesajın çağrı sayısı kutunun altında yazar. Çağrılar kendi Claude ya da ChatGPT hesabından düşer; ekibe iş vermeden önce sorarım.</li>
+                <li><b>Dosyaların:</b> sohbetlerin ve belgelerin yalnız bu Mac'te durur. <button id="basGizlilik" type="button" class="link-button">Neler dışarı gider?</button></li>
+                <li><b>Geri alma:</b> hiçbir şey silinmez, arşivlediğin geri gelir. Premiere ve Blender'da asıl dosyana yazılmaz, işler kopyada yapılır. <button id="basGeri" type="button" class="link-button">Önceki sürüme dön</button></li>
+              </ul>
+            </section>
             <div id="frontCards" class="front-cards"></div>
             <p><button id="frontTanit" class="ghost-button small" type="button" title="Kendi yapay zekâna yapıştıracağın hazır metni kopyalar. Model çağırmaz.">Anlatmak istemiyorum, Claude'um beni tanıtsın</button></p>
             <details id="packBox" class="pack-box">
@@ -1510,10 +1527,17 @@
       </article>
     </template>
 
+    <div id="geriBar" class="geri-bar" role="status" hidden>
+      <span id="geriNot" data-dil="yok"></span>
+      <button id="geriDugme" type="button" class="ghost-button small">Geri getir</button>
+      <button id="geriKapat" type="button" class="bas-kapat" aria-label="Kapat" title="Kapat">×</button>
+    </div>
+
     <script src="/dil_en.js"></script>
     <script src="/dil.js"></script>
     <script src="/ses_sec.js"></script>
     <script src="/arka_oda.js"></script>
+    <script src="/baslangic.js"></script>
     <script src="/degisiklikler.js" defer></script>
     <script src="/app.js" defer></script>
     <script src="/harita.js" defer></script>

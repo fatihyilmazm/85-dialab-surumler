@@ -923,6 +923,7 @@ class ModelResult:
     model: str = ""  # araca gönderilen model adı ('' = aracın kendi modeli)
     tries: int = 1  # kaç kez çalıştırıldı (seçilen model olmazsa kendi modeliyle bir kez daha)
     yapan: str = ""  # limit yüzünden başka bir yapay zekâ yanıtladıysa onun kimliği ('' = istenen yanıtladı)
+    sade: str = ""  # hata varsa kullanıcıya gösterilen sade cümle; ham metin `error`da kalır (tanı ve Hata bildir onu okur)
 
 
 # ---- Son hatalar (Hata bildir raporuna girer) ----
@@ -984,7 +985,10 @@ class RunState:
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
-            return dict(self.data)
+            data = dict(self.data)
+        if data.get("running") and isinstance(data.get("basladi"), (int, float)):
+            data["gecen"] = max(0, int(time.time() - data["basladi"]))  # arayüz "kaç saniyedir sürüyor" der
+        return data
 
     def update(self, **values: Any) -> None:
         with self.lock:
@@ -1009,6 +1013,7 @@ class RunState:
                 "onay": None,
                 "notice": "Mesaj alındı.",
                 "updated_at": time.time(),
+                "basladi": time.time(),
             }
             return True
 
@@ -1050,8 +1055,9 @@ class RunState:
         with self.lock:
             return bool(approval_id) and approval_id == self.approval_id and self.approval_answered
 
-    def add_error(self, message: str) -> None:
-        hata_kaydet("akış", message)
+    def add_error(self, message: str, teknik: str = "") -> None:
+        """Ekranda `message` görünür; Hata bildir raporuna `teknik` (yoksa aynı metin) girer."""
+        hata_kaydet("akış", teknik or message)
         with self.lock:
             errors = list(self.data.get("errors", []))
             errors.append(message)
@@ -1966,6 +1972,45 @@ def baglanti_ipucu(model: str, detail: str) -> str:
     return ""
 
 
+_GIRIS_KALIPLARI = ("auth", "login", "log in", "sign in", "signed in", "credential", "unauthorized", "api key", "not logged")
+
+
+def sade_hata(model: str, result: ModelResult) -> str:
+    """Aracın ham hata metnini, ne yapılacağını söyleyen kısa bir cümleye çevirir (ekranda bu görünür).
+    Ham metin `result.error`da kalır; Hata bildir raporu ve limit/bağlantı tanısı onu okur. Model çağırmaz."""
+    ad = DISPLAY_NAMES.get(model, model)
+    kind, detail = result.kind, result.error or ""
+    low = detail.lower()
+    baglan = "Ayarlar › Yapay zekâ bağlantıları'nda Bağla'ya bas"
+    if kind == "cancel":
+        return detail
+    if kind == "missing":
+        return f"{ad} bu bilgisayarda kurulu değil. {baglan}; kurulumu o yapar."
+    if kind == "start":
+        return f"{ad} başlatılamadı. {baglan}; sürerse Hata bildir'e bas."
+    if kind == "timeout":
+        return f"{ad} çok uzun süre yanıt vermedi. Mesajı yeniden gönder; iş büyükse daha küçük parçalara böl."
+    if model == "gemini" and any(word in low for word in ("quota", "429", "exhausted", "rate limit")):
+        return "Gemini'nin ücretsiz kotası dolmuş olabilir; haftalık yenilenir. O zamana kadar Claude ya da GPT'yi kullan."
+    if konular.limit_mi(detail):
+        return f"{ad} kullanım limiti dolmuş görünüyor. Limit açılınca mesajı yeniden gönder; başka bir yapay zekâ bağlarsan iş onda sürer."
+    if konular.baglanti_kesik_mi(detail):
+        return f"{ad} yanıt veremedi: internet bağlantısı yok ya da koptu. Bağlantı gelince mesajı yeniden gönder."
+    if any(word in low for word in _GIRIS_KALIPLARI):
+        return f"{ad} için giriş yapılmamış görünüyor. {baglan}, sonra hesabınla gir."
+    if model == "gemini" and Path(model_command(model)[0]).name == "gemini":
+        return "Google eski Gemini aracını ücretsiz hesaplara kapattı. Ayarlar › Yapay zekâ bağlantıları'nda Bağla ile yeni ücretsiz aracı kur."
+    if kind == "empty":
+        return f"{ad} boş yanıt verdi. Mesajı yeniden gönder."
+    return f"{ad} şu an yanıt veremedi. Mesajı bir kez daha gönder; sürerse Hata bildir'e bas, ayrıntı rapora kendiliğinden girer."
+
+
+def hata_goster(result: ModelResult, kaynak: str = "model") -> str:
+    """Başarısız çağrının ekranda gösterilecek metni (sade); ham metin Hata bildir raporuna yazılır."""
+    hata_kaydet(kaynak, result.error)
+    return result.sade or result.error
+
+
 def is_stream_json(command: list[str]) -> bool:
     for index, part in enumerate(command[:-1]):
         if part == "--input-format" and command[index + 1] == "stream-json":
@@ -2411,6 +2456,8 @@ def call_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
     if not result.ok and result.kind != "cancel":  # sonuçta yanıt alınamadı: "gerçek çağrı"dan ayrı sayılır
         with CALL_LOCK:
             CALLS["hata"] = CALLS.get("hata", 0) + 1
+    if not result.ok:
+        result.sade = sade_hata(current, result)
     note = " ".join(notes)
     if current != model:
         result.yapan = current
@@ -2769,7 +2816,7 @@ def kadro_suggest(amac: str, sablon: str | None, ai: bool) -> dict[str, Any]:
     result = call_model(engine, suggest_prompt)
     record_usage("Kadro önerisi", engine, result, suggest_prompt)
     if not result.ok:
-        raise RuntimeError(result.error)
+        raise RuntimeError(hata_goster(result, "kadro"))
     members = konular.kadro_oneri_duzelt(konular.kadro_json_ayikla(result.text))
     if members:
         return {
@@ -3128,7 +3175,7 @@ def senaryo_oner(sahne: str, prompt: str) -> dict[str, Any]:
     result = call_model(engine, prompt)
     record_usage("Çekim önerisi", engine, result, prompt)
     if not result.ok:
-        raise RuntimeError(result.error)
+        raise RuntimeError(hata_goster(result, "cekim"))
     shots = konular.senaryo_oneri_duzelt(konular.kadro_json_ayikla(result.text))
     if not shots:
         raise RuntimeError("Önerinin biçimi okunamadı. Bir daha deneyebilirsin (1 çağrı daha harcar) ya da çekimleri elle yaz.")
@@ -3387,7 +3434,7 @@ def _mekan_cagir(rol_id: str, step: str, context: dict[str, Any], available: dic
     result = call_model(engine, prompt)
     record_usage("Mekân 3B", engine, result, prompt)
     if not result.ok:
-        raise RuntimeError(result.error)
+        raise RuntimeError(hata_goster(result, "mekan"))
     return result.text, DISPLAY_NAMES[engine]
 
 
@@ -3571,7 +3618,7 @@ def ask_moderator(
     if result.note:
         run_state.add_note(result.note)
     if not result.ok:
-        run_state.add_error(f"Yönetici çalışmadı ({result.error}) Herkes sırayla konuşuyor.")
+        run_state.add_error(f"Yönetici çalışmadı. {result.sade or result.error} Herkes sırayla konuşuyor.", teknik=f"Yönetici çalışmadı ({result.error})")
         return None
     plan = konular.yonetici_coz(result.text, [p["ad"] for p in present])
     if not plan["gecerli"]:
@@ -3923,7 +3970,7 @@ def run_speakers(
                 result.yapan or engine, result.text, label=person["label"], olay={"sure": time.time() - started}
             )
             return result.text
-        run_state.add_error(result.error)
+        run_state.add_error(result.sade or result.error, teknik=result.error)
         return None
 
     for round_number in range(1, total_rounds + 1):
@@ -4253,7 +4300,7 @@ def ask_room_moderator(
     if result.note:
         run_state.add_note(result.note)
     if not result.ok:
-        run_state.add_error(f"Moderatör çalışmadı ({result.error}) Ekip sırayla konuşuyor.")
+        run_state.add_error(f"Moderatör çalışmadı. {result.sade or result.error} Ekip sırayla konuşuyor.", teknik=f"Moderatör çalışmadı ({result.error})")
         return None, extra
     extra.update(konular.moderator_ek_coz(result.text, [c["ad"] for c in children]))
     plan = konular.yonetici_coz(result.text, [p["ad"] for p in present])
@@ -4542,7 +4589,7 @@ def team_suggest(text: str) -> dict[str, Any]:
     result = call_model(engine, prompt)
     record_usage("Ekip önerisi", engine, result, prompt)
     if not result.ok:
-        raise RuntimeError(result.error)
+        raise RuntimeError(hata_goster(result, "ekip"))
     rooms = konular.ekip_oneri_duzelt(konular.kadro_json_ayikla(result.text))
     if rooms:
         return {"odalar": rooms, "kaynak": "model", "oneren": DISPLAY_NAMES[engine], "not": ""}
@@ -4590,7 +4637,7 @@ def ortam_suggest(alan: str, text: str, tools: list[dict], ritim: str, kredi: st
     result = call_model(engine, prompt)
     record_usage("Ortam önerisi", engine, result, prompt)
     if not result.ok:
-        raise RuntimeError(result.error)
+        raise RuntimeError(hata_goster(result, "ortam"))
     ortam = konular.ortam_oneri_duzelt(konular.kadro_json_ayikla(result.text), tools, kredi)
     if ortam:
         return {**ortam, "kaynak": "model", "oneren": DISPLAY_NAMES[engine], "not": ""}
@@ -7695,6 +7742,21 @@ def proje_izinlerini_kapat(topic_id: str) -> None:
             zamanli_yaz([{**g, "acik": False} if g["konu"] == topic_id else g for g in tasks])
 
 
+def _arsiv_kaydi(records: list[dict[str, Any]], klasor: Any) -> dict[str, Any]:
+    """Arayüzün geri getireceği kayıt: yalnız arşiv listesinde olan bir klasör adı kabul edilir (yol gezdirilemez)."""
+    if not isinstance(klasor, str) or not klasor:
+        raise konular.TopicError("Geri getirilecek kayıt belirtilmedi.")
+    found = next((r for r in records if r["klasor"] == klasor), None)
+    if found is None:
+        raise konular.TopicError("Arşivde bulunamadı.")
+    return found
+
+
+def _arsiv_ad(records: list[dict[str, Any]], klasor: str) -> dict[str, str]:
+    found = next((r for r in records if r["klasor"] == klasor), None)
+    return {"ad": found["ad"] if found else klasor}
+
+
 def _arsivden(records: list[dict[str, Any]], name: str) -> dict[str, Any]:
     """Adı tam tutan, en son arşivlenen kayıt."""
     key = konular._ad_anahtar(name)
@@ -8989,8 +9051,8 @@ def run_front(user_message: str, appended: bool = False) -> None:
         run_state.update(phase="cancelled", model=None, notice="Durduruldu; söz sende.")
         return
     if not result.ok:
-        run_state.add_error(f"Şef yanıt veremedi ({result.error})")
-        front_post(f"Şu an yanıt veremedim: {temiz_hata(result.error)} Biraz sonra yeniden yaz ya da Bağlantılar ekranına bak.")
+        run_state.add_error(result.sade or result.error, teknik=f"Şef yanıt veremedi ({result.error})")
+        front_post(f"Şu an yanıt veremedim. {result.sade or temiz_hata(result.error)}")
         run_state.update(phase="failed", model=None, notice="Şef yanıt veremedi.")
         return
     parsed = konular.kapi_coz(result.text)
@@ -9277,7 +9339,7 @@ def finish_meeting(topic: str, room: str, info: dict[str, Any], with_report: boo
             if result.ok and result.text.strip():
                 text, who = result.text.strip(), result.yapan
             else:
-                run_state.add_error(f"Toplantı raporu yazılamadı ({result.error}); ücretsiz özet yazıldı.")
+                run_state.add_error(f"Toplantı raporu yazılamadı. {result.sade or result.error} Ücretsiz özet yazıldı.", teknik=f"Toplantı raporu yazılamadı ({result.error})")
         append_message(who or engine, text, label="Toplantı raporu", olay={"tur": "rapor"})
         kopru_yaz("rapor", f"Toplantı raporu: {info.get('gundem') or kind.get('ad') or 'Toplantı'}", text)
     konular.toplanti_bitir(KONULAR_DIR, topic, room)
@@ -14003,6 +14065,7 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         topic = body.get("konu") or ACTIVE["konu"]
         room = body.get("oda")
+        archived: dict[str, Any] | None = None  # arşivlenen şeyin kaydı: arayüz "Geri getir" der
         try:
             with file_lock:
                 if operation == "konu_yeni":
@@ -14040,10 +14103,20 @@ class AppHandler(BaseHTTPRequestHandler):
                 elif operation == "konu_arsiv":
                     if is_front(topic):
                         raise konular.TopicError("Şef hep durur; arşivlenmez.")
-                    konular.archive_topic(KONULAR_DIR, topic)
+                    folder = konular.archive_topic(KONULAR_DIR, topic)
                     proje_izinlerini_kapat(topic)
+                    archived = {"tur": "konu", "konu": topic, "klasor": folder, **_arsiv_ad(konular.arsiv_konulari(KONULAR_DIR), folder)}
                 elif operation == "oda_arsiv":
-                    konular.archive_room(KONULAR_DIR, topic, room)
+                    folder = konular.archive_room(KONULAR_DIR, topic, room)
+                    archived = {"tur": "oda", "konu": topic, "klasor": folder, **_arsiv_ad(konular.arsiv_odalari(KONULAR_DIR, topic), folder)}
+                elif operation == "konu_geri":
+                    record = _arsiv_kaydi(konular.arsiv_konulari(KONULAR_DIR), body.get("klasor"))
+                    restored = konular.konu_geri_getir(KONULAR_DIR, record)
+                    proje_izinlerini_kapat(restored)  # Claude bağlantısı, araç izni ve zamanlı tur kapalı gelir
+                    konular.set_active(KONULAR_DIR, restored)
+                elif operation == "oda_geri":
+                    record = _arsiv_kaydi(konular.arsiv_odalari(KONULAR_DIR, topic), body.get("klasor"))
+                    konular.set_active(KONULAR_DIR, topic, konular.oda_geri_getir(KONULAR_DIR, topic, record))
                 else:
                     self.send_json({"error": "Bilinmeyen işlem."}, HTTPStatus.BAD_REQUEST)
                     return
@@ -14056,7 +14129,10 @@ class AppHandler(BaseHTTPRequestHandler):
         except OSError as exc:
             self.send_json({"error": f"İşlem yapılamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
             return
-        self.send_json(topics_payload())
+        payload = topics_payload()
+        if archived:
+            payload["arsivlenen"] = archived
+        self.send_json(payload)
 
     def handle_limit(self, body: Any) -> None:
         """Limit notu: "kaldir" (limit açıldı sayılır, sıradaki çağrı eskisini dener) ya da "kota" (tahmini kota yazar)."""
@@ -15062,7 +15138,7 @@ class AppHandler(BaseHTTPRequestHandler):
             result = call_model(engine, prompt)
             record_usage("Harita önerisi", engine, result, prompt)
             if not result.ok:
-                self.send_json({"error": result.error}, HTTPStatus.BAD_GATEWAY)
+                self.send_json({"error": hata_goster(result, "harita")}, HTTPStatus.BAD_GATEWAY)
                 return
             options = konular.harita_oneri_duzelt(konular.kadro_json_ayikla(result.text), people)
         finally:

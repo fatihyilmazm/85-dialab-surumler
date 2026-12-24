@@ -1189,6 +1189,23 @@ body.front-active .composer-wrap { background: var(--bg); } /* tanıtım kutusu 
 .front-card.kart-git, .front-card.kart-toplanti { border-left-color: var(--gpt); grid-template-columns: 1fr auto; align-items: center; }
 .front-card.kart-git .approval-actions, .front-card.kart-toplanti .approval-actions { justify-content: flex-end; }
 .front-card.durum-yapildi, .front-card.durum-vazgecildi { opacity: 0.7; }
+.baslangic { display: grid; gap: 10px; padding: 13px 15px; border: 1px solid var(--line); border-left: 3px solid var(--gpt); border-radius: 12px; background: var(--panel); }
+.baslangic[hidden] { display: none; }
+.bas-ust { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
+.bas-kapat { padding: 2px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
+.bas-kapat:hover, .bas-kapat:focus-visible { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+.bas-ipucu { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.bas-ornekler { display: flex; flex-wrap: wrap; gap: 8px; }
+.bas-ornek { padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.bas-ornek:hover, .bas-ornek:focus-visible { border-color: var(--gpt); background: #252c26; }
+.bas-baglanti { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 12.5px; }
+.bas-baglanti[hidden] { display: none; }
+.bas-baglanti.eksik { padding: 8px 10px; border: 1px solid #e8b04a; border-radius: 9px; color: var(--text); background: rgba(232, 176, 74, 0.08); }
+.bas-bilgi { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; color: #c6cdc7; font-size: 12.5px; line-height: 1.5; }
+.bas-bilgi b { color: var(--text); }
+.geri-bar { position: fixed; left: 50%; bottom: 22px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: max-content; max-width: min(560px, 92vw); padding: 9px 12px; border: 1px solid #65736a; border-radius: 12px; background: #1d241f; box-shadow: var(--shadow); font-size: 13px; transform: translateX(-50%); }
+.geri-bar[hidden] { display: none; }
+.geri-bar #geriNot { flex: 1 1 200px; overflow-wrap: anywhere; }
 .pack-box { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(24, 29, 26, 0.7); }
 .pack-box summary { cursor: pointer; font-size: 13px; font-weight: 650; }
 .pack-box .eyebrow { margin: 12px 0 6px; }

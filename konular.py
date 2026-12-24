@@ -355,16 +355,20 @@ def _archive_name(base: str) -> str:
     return f"{base}-{time.strftime('%Y%m%d-%H%M%S')}"
 
 
-def archive_topic(root: Path, topic_id: str) -> None:
+def archive_topic(root: Path, topic_id: str) -> str:
+    """Konuyu _arsiv altına taşır (silmez); arşiv klasörünün adını döner (geri getirmek için)."""
     folder = topic_dir(root, topic_id)
     if len(list_all(root)) <= 1:
         raise TopicError("Son konu arşivlenemez.")
     target = root / "_arsiv"
     target.mkdir(exist_ok=True)
-    shutil.move(str(folder), str(target / _archive_name(topic_id)))
+    name = _archive_name(topic_id)
+    shutil.move(str(folder), str(target / name))
+    return name
 
 
-def archive_room(root: Path, topic_id: str, room_id: str) -> None:
+def archive_room(root: Path, topic_id: str, room_id: str) -> str:
+    """Odayı konunun odalar/_arsiv klasörüne taşır (silmez); arşiv klasörünün adını döner."""
     folder = room_dir(root, topic_id, room_id)
     topic = topic_dir(root, topic_id)
     rooms = _rooms(topic)
@@ -385,7 +389,9 @@ def archive_room(root: Path, topic_id: str, room_id: str) -> None:
             _write_json(child, child_meta)
     target = topic_dir(root, topic_id) / "odalar" / "_arsiv"
     target.mkdir(exist_ok=True)
-    shutil.move(str(folder), str(target / _archive_name(room_id)))
+    name = _archive_name(room_id)
+    shutil.move(str(folder), str(target / name))
+    return name
 
 
 def _arsiv_kayitlari(base: Path, meta_file: str) -> list[dict]:

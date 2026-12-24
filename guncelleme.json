@@ -1,24 +1,25 @@
 {
-  "surum": "0.75.1",
-  "notlar": "Premiere'de renk artık Dialab'a uğramadan, doğrudan Color Lab motorundan geliyor (motor Mac'te açıksa): panel kareyi motora verir, değerleri alır ve Lumetri'ye kendisi yazar; Dialab kapalı olsa da çalışır.",
+  "surum": "0.76.0",
+  "notlar": "İlk kullanım kolaylaştı: Şef'te dokunulur hazır örnekler ve kredi, dosya, geri alma notları var; hatalar teknik metin yerine ne yapılacağını söylüyor, uzun işte geçen süre ve \"takılmadı\" notu görünüyor, arşivlenen proje ya da oda tek dokunuşla geri geliyor; ek model çağrısı yok.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "060e9f02b2c022122fc2c9fc4b8d62a738e8ed0eaf6999678c81b5c8a2dc89dc",
     "README.md": "0a0285db6165ed59675cf5b24083c99f27fcbdadb606f3c2e42ecfd12da1ac85",
-    "VERSION": "232d5ba566f21664da183b750d60bc32157b10f99be4432cf6cf7a2032a4b588",
-    "app.py": "46a23c17ea0842e3208c3ec12afb559243c936cb08778deaebac653a9a894539",
+    "VERSION": "0d388adbcf4c0592c06a83808e1f99e7d61755e698f65e6aead6f76161fb4079",
+    "app.py": "bf601be411e1b85a08a26732fd9e3cf8397c3a1e8315c64be50542851390e0fa",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
-    "konular.py": "9568826c9ce3b47589b13d7ac6114233712a9a10803a6ac21f06c60c5f12d0d9",
-    "static/app.js": "bf5241286e44f1cdfd3dc3279dfc88fbbfb22c8d19d1bed21e1e94cd789d1e40",
+    "konular.py": "2c25c63d8624eee975f942f21d037356d4061e3a4a01b3d77982e3e04c3353d5",
+    "static/app.js": "63e775b538020ccd787cd9c41142d190dca963fd17349792c53987c4fad70d2d",
     "static/arac.js": "6aade4325306f413733a229f74971972e9af352c3d4f72639787e9e25ae9b9bf",
     "static/arka_oda.js": "6c04d03f0b04e36f2593e3e1d5dc77955e8de640c8e030ce9509fb9394946e24",
-    "static/degisiklikler.js": "7921d4abdb1b1b55f40b8d296b75ceeadf3ed1d489d15fddf68efba35a3601a8",
+    "static/baslangic.js": "fdae3813f77a349f5d4e555a58b9521c50c37857c842ca748301852a556be64f",
+    "static/degisiklikler.js": "4ca4b167ad7fa5fcb403ceae585d2e32fe215e68b34c6424a6741c647cbc2295",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "4d1321281261f29be4883d95cfa40e6c43e580c69f825db1921af4bfcc919e36",
+    "static/dil_en.js": "8e9505260050096fbcdf38eb244052c230783ec6c888959bd0640f1d0fac5ba9",
     "static/gorev.js": "0655081dcdca51e5577e5d599be682b3975c6f08a9dca358ae0bd33898397ea0",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
-    "static/index.html": "30dc1cd0aae64b34bc2aa6205d3aa26edd0d733a41fd9f51d49051bd5376f6ab",
+    "static/index.html": "cdc1e048a0a8ee084fa55c5e39194a1eb1ed3cfcdcc3e6f59189f09b6dd808f0",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "4538df7a4dc2ea366481d2e0fef4133661de967ffefc0e49d35e3257654ff658",
     "static/premiere_panel.js": "989735904aa3f94fd23a5f215be873bac5bc7e7f7925c858d0d9c481312ad1d5",
@@ -27,6 +28,6 @@
     "static/senaryo_bilgi.js": "cfe49d464871b667458c9a7fd9c85089c3151e70da253993c4bcf4c918c76a44",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
     "static/sirket.js": "599e40f110db6325b3b9b42536b3cac65f71a5a6edda18dfe24dc9c8825547e6",
-    "static/styles.css": "53cb8738bc0f743b91ddbebb5776c12a497399bf97c46b0297798af30741968b"
+    "static/styles.css": "825feed9696ffd1a071608e15d3328f23c770f60afffa3f48d6397b455daf589"
   }
 }
