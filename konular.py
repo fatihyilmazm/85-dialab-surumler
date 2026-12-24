@@ -2329,7 +2329,8 @@ GERCEKCI_YAZIM = (
     "- İnsan önce: kim, neyi istiyor, neden korkuyor, neyi saklıyor, neyi utanarak yapıyor? Duyguyu adlandırma; "
     "davranışta, nesnede, sessizlikte hissettir. Süslemeden, dolandırmadan, doğrudan okurun içine gir.\n"
     "- Bilgi: belgede, notlarda, kartlarda ve kullanıcının dediklerinde geçen ad, tarih, rakam ve yeri olduğu gibi "
-    "koru; gerçek dünyadan bilgi uydurma, emin değilsen \"doğrulanmalı\" diye işaretle. Kuru bilgiyi bir insanın "
+    "koru, tarihi başka biçime çevirme (\"14 Mart 2019\" kalsın, 14.03.2019 olmasın); gerçek dünyadan bilgi uydurma, "
+    "emin değilsen \"doğrulanmalı\" diye işaretle. Kuru bilgiyi bir insanın "
     "yaşadığı an gibi anlat.\n"
     "- Hikâye: yaşanmış gibi yaz. Somut, küçük, biraz tuhaf ayrıntı kullan (bir marka, bir koku, yarım kalmış bir "
     "iş); kusurlu, çelişkili insanlar yaz. Bitişi ders, nasihat ya da toparlayıcı umutla kapatma; bazı şeyler "
@@ -2884,7 +2885,7 @@ def yonetici_istemi(
 
 NASIL KARAR VERİRSİN
 - Amaç yarış değil: farklı yapay zekâların farklı güçlerini aynı işte birleştir. Aynı işi iki kişiye yaptırma.
-- Her konuşan bir çağrı harcar ve kredi sınırlıdır. Bu mesaja gerçekten katkı verecek en az kişiyi seç: basit soruya bir iki kişi, zor işe en çok üç kişi yeter; daha fazlasını yalnız kullanıcı herkesi isterse yaz.
+- Her konuşan bir çağrı harcar ve kredi sınırlıdır. Bu mesaja gerçekten katkı verecek en az kişiyi seç: basit soruya bir iki kişi, zor işe en çok üç kişi yeter; daha fazlasını yalnız kullanıcı herkesi isterse yaz. Kullanıcı herkesin konuşmasını isterse odadakilerin hepsini yaz.
 {cap}- "En sonda konuşup toparlar" notlu kişi, birden çok kişi konuşacaksa listede olsun.
 - Seviye: karar, son metin ve zor yapı işi "güçlü"; olağan katkı "dengeli"; kısa kontrol "hızlı". Seviyesini kullanıcının seçtiği kişiye seviye yazma.
 - Kullanıcıdan bir bilgi ya da karar gerekiyorsa SORU satırına yaz. Kullanıcının kendi yapması gereken bir iş varsa (dosya vermek, bir aracı çalıştırmak, seçim yapmak) GÖREV satırına yaz.
@@ -2947,6 +2948,42 @@ def yonetici_coz(text: str, adlar: list[str]) -> dict:
         "gorev": clean("gorev"),
         "calisma": calisma_coz(found.get("calisma", "")),
     }
+
+
+# "Herkes konuşsun" (0.77.4): üç kişi sınırı yalnız istemde yazıyordu; kullanıcı herkesi isteyince Moderatör
+# yine üç kişi seçti (gerçek Mac denemesi). Şimdi istek kodla anlaşılır, plan odadakilerin hepsine genişler.
+_HERKES_FIIL = (
+    r"(?:konussun|konusun|konustur\w*|yazsin|yazin|yazalim|soylesin|soyleyin|yorumlasin|yorumlayin|yorum yapsin|"
+    r"yorum yapin|cevaplasin|cevaplayin|yanitlasin|yanitlayin|katilsin|katilin|sirayla|goruslerini|gorusunu|"
+    r"gorus bildirsin|fikrini|fikirlerini|dinle\w*|katki|bir sey)"
+)
+_HERKES_ISTEK = re.compile(
+    r"\bhepiniz(?:i|in|e|den)?\b"
+    rf"|\bherkes(?:i|ten|in|e)?\b(?:\W+\w+){{0,3}}?\W+{_HERKES_FIIL}"
+    r"|\b(?:everyone|everybody|all of you|each of you)\b(?:\W+\w+){0,3}?\W+(?:speak|talk|answer|reply|say|write|comment|weigh|chime|respond|share)"
+)
+
+
+def herkes_istendi(mesaj: str) -> bool:
+    """Kullanıcı odadaki herkesin konuşmasını istedi mi ("herkes konuşsun", "hepiniz söyleyin", "everyone speak")."""
+    text = bilgi_fold(str(mesaj or ""))
+    if not text.strip():
+        return False
+    # "herkesin bildiği", "herkes aynı fikirde" gibi cümleler istek değildir: fiil, "herkes" sözcüğünün yakınında olmalı.
+    return bool(_HERKES_ISTEK.search(text))
+
+
+def yonetici_herkes(plan: dict, adlar: list[str], mesaj: str) -> dict:
+    """Kullanıcı herkesi istediyse planı odadakilerin hepsine genişletir (kadro sırası korunur).
+
+    Yönetici bilerek kimseyi konuşturmadıysa (kullanıcıdan önce bir yanıt gerekiyor) plana dokunulmaz.
+    Çağrı sınırı varsa uygulama yine kullanıcıya sorar (cap_check)."""
+    if not plan.get("gecerli") or plan.get("kimse") or not herkes_istendi(mesaj):
+        return plan
+    names = list(adlar)
+    if [n for n in plan.get("kisiler", [])] == names:
+        return plan
+    return {**plan, "kisiler": names, "kimse": False}
 
 
 def yonetici_notu(plan: dict, seviyeler: dict[str, str] | None = None, calisma: str = "") -> str:
@@ -4036,7 +4073,7 @@ def moderator_ek_istemi(
         "- İşin bir parçası bir alt odanın alanındaysa ODA satırıyla o odaya tek cümlelik, net bir görev "
         "ver. Gerekmiyorsa görev verme: her oda kredi harcar.\n"
         "- Ekipte eksik bir uzman ya da açılması gereken bir alt oda görürsen ÖNERİ satırına yaz; kendin "
-        "ekleyemezsin, kullanıcı onaylar.\n"
+        "ekleyemezsin, kullanıcı onaylar; sohbette yazdığın bir öneriyi tekrar yazma.\n"
         f"{budget}{above}"
         f"{toplanti_kurali(toplanti)}"
     )
@@ -4087,6 +4124,26 @@ def moderator_ek_coz(text: str, oda_adlari: list[str]) -> dict:
     if bilgi_fold(reply).strip(" .") in _YONETICI_BOS:
         reply = ""
     return {"yanit": reply[:YANIT_MAX], "odalar": tasks, "oneri": suggestion}
+
+
+_ONERI_GECMIS = re.compile(r"(?m)^\W*oneri\s*[:：]\s*(.+)$")
+
+
+def _oneri_sozcukleri(text: str) -> set[str]:
+    return {word[:5] for word in re.findall(r"[a-z0-9]{3,}", bilgi_fold(text))}  # kaba kök: ekler fark yaratmasın
+
+
+def oneri_tekrari(oneri: str, gecmis: str) -> bool:
+    """Moderatör bu öneriyi sohbette zaten yazmış mı (0.77.4)? Aynı "Öneri:" satırı ilgisiz mesajlarda tekrarlanmasın.
+    Yalnız sohbetteki "Öneri:" satırlarına bakılır (kullanıcının kendi yazdığı cümleler sayılmaz)."""
+    words = _oneri_sozcukleri(oneri)
+    if not words:
+        return False
+    for line in _ONERI_GECMIS.findall(bilgi_fold(gecmis or "")):
+        before = _oneri_sozcukleri(line)
+        if before and len(words & before) / min(len(words), len(before)) >= 0.75:
+            return True
+    return False
 
 
 def moderator_mesaji(plan: dict, ek: dict, seviyeler: dict[str, str] | None = None, calisma: str = "") -> str:

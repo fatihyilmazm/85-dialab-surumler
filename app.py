@@ -1975,6 +1975,24 @@ def baglanti_ipucu(model: str, detail: str) -> str:
 _GIRIS_KALIPLARI = ("auth", "login", "log in", "sign in", "signed in", "credential", "unauthorized", "api key", "not logged")
 
 
+_YEDEK_EK = {"Claude": "da", "GPT": "de"}  # "Claude da", "GPT de" (okunuşa göre ünlü uyumu)
+
+
+def yedek_notu(model: str) -> str:
+    """Hata veren yapay zekâdan başka bağlı olan yoksa bunu söyler (0.77.4): kullanıcı "başkası devralır" sanmasın.
+    Gemini isteğe bağlıdır, yalnız bağlıysa yedek sayılır. Model çağırmaz."""
+    try:
+        durum = command_availability()
+    except Exception:  # hata cümlesi hiçbir zaman ikinci bir hata çıkarmasın
+        return ""
+    if any(durum.get(m, {}).get("available") for m in ("claude", "gpt", "gemini") if m != model):
+        return ""
+    eksik = [DISPLAY_NAMES[m] for m in ("claude", "gpt") if m != model]
+    if not eksik:
+        return ""
+    return f" {' ve '.join(eksik)} {_YEDEK_EK[eksik[-1]]} bağlı değil; iş başka yapay zekâya geçemez."
+
+
 def sade_hata(model: str, result: ModelResult) -> str:
     """Aracın ham hata metnini, ne yapılacağını söyleyen kısa bir cümleye çevirir (ekranda bu görünür).
     Ham metin `result.error`da kalır; Hata bildir raporu ve limit/bağlantı tanısı onu okur. Model çağırmaz."""
@@ -1985,19 +2003,19 @@ def sade_hata(model: str, result: ModelResult) -> str:
     if kind == "cancel":
         return detail
     if kind == "missing":
-        return f"{ad} bu bilgisayarda kurulu değil. {baglan}; kurulumu o yapar."
+        return f"{ad} bu bilgisayarda kurulu değil. {baglan}; kurulumu o yapar." + yedek_notu(model)
     if kind == "start":
-        return f"{ad} başlatılamadı. {baglan}; sürerse Hata bildir'e bas."
+        return f"{ad} başlatılamadı. {baglan}; sürerse Hata bildir'e bas." + yedek_notu(model)
     if kind == "timeout":
         return f"{ad} çok uzun süre yanıt vermedi. Mesajı yeniden gönder; iş büyükse daha küçük parçalara böl."
     if model == "gemini" and any(word in low for word in ("quota", "429", "exhausted", "rate limit")):
         return "Gemini'nin ücretsiz kotası dolmuş olabilir; haftalık yenilenir. O zamana kadar Claude ya da GPT'yi kullan."
     if konular.limit_mi(detail):
-        return f"{ad} kullanım limiti dolmuş görünüyor. Limit açılınca mesajı yeniden gönder; başka bir yapay zekâ bağlarsan iş onda sürer."
+        return f"{ad} kullanım limiti dolmuş görünüyor. Limit açılınca mesajı yeniden gönder; başka bir yapay zekâ bağlarsan iş onda sürer." + yedek_notu(model)
     if konular.baglanti_kesik_mi(detail):
         return f"{ad} yanıt veremedi: internet bağlantısı yok ya da koptu. Bağlantı gelince mesajı yeniden gönder."
     if any(word in low for word in _GIRIS_KALIPLARI):
-        return f"{ad} için giriş yapılmamış görünüyor. {baglan}, sonra hesabınla gir."
+        return f"{ad} için giriş yapılmamış görünüyor. {baglan}, sonra hesabınla gir." + yedek_notu(model)
     if model == "gemini" and Path(model_command(model)[0]).name == "gemini":
         return "Google eski Gemini aracını ücretsiz hesaplara kapattı. Ayarlar › Yapay zekâ bağlantıları'nda Bağla ile yeni ücretsiz aracı kur."
     if kind == "empty":
@@ -2453,7 +2471,10 @@ def call_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
         if fresh:  # aynı limit için not bir kez gösterilir; sınama başarısızsa yenisi eklenmez
             notes.append(f"{DISPLAY_NAMES[current]} limiti doldu, {DISPLAY_NAMES[substitute]} yerine geçti.")
         current, name = substitute, ""
-    if not result.ok and result.kind != "cancel":  # sonuçta yanıt alınamadı: "gerçek çağrı"dan ayrı sayılır
+    if not result.ok and result.kind in ("missing", "start"):  # komut hiç çalışmadı (0.77.4): çağrı yapılmadı, sayılmaz
+        with CALL_LOCK:
+            CALLS["toplam"] = max(CALLS["toplam"] - 1, 0)
+    elif not result.ok and result.kind != "cancel":  # sonuçta yanıt alınamadı: "gerçek çağrı"dan ayrı sayılır
         with CALL_LOCK:
             CALLS["hata"] = CALLS.get("hata", 0) + 1
     if not result.ok:
@@ -3624,7 +3645,7 @@ def ask_moderator(
     if not plan["gecerli"]:
         run_state.add_error("Yöneticinin planı okunamadı; herkes sırayla konuşuyor.")
         return None
-    return plan
+    return konular.yonetici_herkes(plan, [p["ad"] for p in present], message)  # "herkes konuşsun" denince hepsi
 
 
 def resolve_mode(config: dict[str, Any], message: str, info: dict[str, Any], chosen: str = "") -> str:
@@ -4310,7 +4331,7 @@ def ask_room_moderator(
         else:
             run_state.add_error("Moderatörün planı okunamadı; ekip sırayla konuşuyor.")
             return None, extra
-    return plan, extra
+    return konular.yonetici_herkes(plan, [p["ad"] for p in present], message), extra  # "herkes konuşsun" denince hepsi
 
 
 def run_cascade(user_message: str, config: dict[str, Any], appended: bool = False) -> None:
@@ -4381,6 +4402,8 @@ def meeting(
             if run_state.cancel_event.is_set():
                 run_state.update(phase="cancelled", model=None, notice="Akış durduruldu; söz sizde.")
                 return ""
+            if extra.get("oneri") and konular.oneri_tekrari(extra["oneri"], history_before):
+                extra["oneri"] = ""  # aynı öneri sohbette zaten yazıldı: tekrar etme
             if decision is not None:
                 levels = decision["seviye"]
                 if decision["kimse"]:
@@ -7476,9 +7499,10 @@ YONETIM: dict[str, dict[str, Any]] = {}
 YONET_KART_AD = "Ayar"
 
 
-def _yonet(ad: str, kullanim: str, plan: Any, risk: str = "d", ayricalik: bool = False, kartsiz: bool = False) -> None:
+def _yonet(ad: str, kullanim: str, plan: Any, risk: str = "d", ayricalik: bool = False, kartsiz: bool = False, okuma: bool = False) -> None:
     # kartsiz: bu eylemde kartı yalnız plan() kendisi ister (needs_tap); risk ve köprü ayar izni kartı kendiliğinden açmaz.
-    YONETIM[ad] = {"kullanim": kullanim, "plan": plan, "risk": risk, "ayricalik": ayricalik, "kartsiz": kartsiz}
+    # okuma (0.77.4): yalnız durum okur, hiçbir şey değiştirmez; köprünün "ayar izni" yoksa bile kart açmaz.
+    YONETIM[ad] = {"kullanim": kullanim, "plan": plan, "risk": risk, "ayricalik": ayricalik, "kartsiz": kartsiz, "okuma": okuma}
 
 
 def _al(args: list[str], i: int, ne: str) -> str:
@@ -7714,17 +7738,84 @@ def _konu_arsiv(args, kaynak):
     @_kilitli
     def run():
         _bosta()
-        konular.archive_topic(KONULAR_DIR, topic["id"])
-        proje_izinlerini_kapat(topic["id"])
+        folder = konular.archive_topic(KONULAR_DIR, topic["id"])
+        proje_izinlerini_kapat(topic["id"], folder)
         _ekrani_tazele()
 
     return f"{topic['name']} projesi arşivlensin", True, run
 
 
-def proje_izinlerini_kapat(topic_id: str) -> None:
+# Arşivden dönen projenin eski izinleri (0.77.4, kullanıcı seçti: "geri getirirken bana sor"): arşivlenirken açık olanlar
+# burada hatırlanır, geri gelince hiçbiri kendiliğinden açılmaz; kullanıcı kartta ya da çubukta dokunursa eskisi gibi döner.
+# {"arsiv": {arşiv klasörü: izinler}, "bekleyen": {geri gelen proje kimliği: izinler}}; yalnız ad, kimlik ve evet/hayır.
+ESKI_IZIN_DOSYA = "eski_izinler.json"
+ESKI_IZIN_MAX = 40
+
+
+def eski_izinler_oku() -> dict[str, dict[str, dict[str, Any]]]:
+    try:
+        raw = json.loads((DATA_DIR / ESKI_IZIN_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    out: dict[str, dict[str, dict[str, Any]]] = {"arsiv": {}, "bekleyen": {}}
+    for key in out:
+        value = raw.get(key) if isinstance(raw, dict) else None
+        if isinstance(value, dict):
+            out[key] = {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, dict)}
+    return out
+
+
+def eski_izinler_yaz(data: dict[str, dict[str, dict[str, Any]]]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / ESKI_IZIN_DOSYA, {key: dict(list(value.items())[-ESKI_IZIN_MAX:]) for key, value in data.items()})
+
+
+def proje_acik_izinleri(topic_id: str) -> dict[str, Any]:
+    """Projede şu an kendiliğinden işleyebilecek açık izinler (arşivlemeden önce bakılır)."""
+    links = kopru_baglar()
+    found: dict[str, Any] = {}
+    if topic_id in links["baglar"]:
+        found["claude"] = True
+        if topic_id in links["oto"]:
+            found["oto"] = True
+        if topic_id in links["sohbet"]:
+            found["sohbet"] = True
+    if topic_id in resolve_ayar()["konular"]:
+        found["resolve"] = True
+    tools = [aid for aid, v in arac_ayar().items() if topic_id in v["konular"]]
+    if tools:
+        found["araclar"] = tools
+    if any(g["konu"] == topic_id and g["acik"] for g in zamanli_oku()):
+        found["zamanli"] = True
+    return found
+
+
+def eski_izin_adlari(found: dict[str, Any]) -> list[str]:
+    """Kartta ve çubukta görünen kısa adlar: neyin açılacağı açıkça yazılır."""
+    names = []
+    if found.get("claude"):
+        names.append("Claude bağlantısı" + (" (onaysız)" if found.get("oto") else ""))
+    if found.get("sohbet"):
+        names.append("sohbet paylaşımı")
+    if found.get("resolve"):
+        names.append("Resolve izni")
+    for aid in found.get("araclar") or []:
+        if aid in konular.ARAC_KATALOG:
+            names.append(f"{konular.ARAC_KATALOG[aid]['ad']} izni")
+    if found.get("zamanli"):
+        names.append("zamanlı tur")
+    return names
+
+
+def proje_izinlerini_kapat(topic_id: str, klasor: str = "") -> None:
     """Arşivlenen ya da arşivden dönen projede kendiliğinden işleyebilecek her şey kapanır: Claude bağlantısı (Onaysız,
     sohbet paylaşımı), Resolve ve araç izni, zamanlı tur. Aynı adla açılan yeni proje eskisinin kimliğini alabildiği için
-    izinler ona da geçmez."""
+    izinler ona da geçmez. `klasor` (arşiv klasörü) verilirse kapanan izinler geri gelince önerilmek üzere hatırlanır."""
+    found = proje_acik_izinleri(topic_id)
+    if klasor and found:
+        data = eski_izinler_oku()
+        data["arsiv"][klasor] = found
+        eski_izinler_yaz(data)
     if topic_id in kopru_baglar()["baglar"]:
         _bag_yaz(konular=[i for i in kopru_baglar()["baglar"] if i != topic_id])
     resolve = resolve_ayar()
@@ -7740,6 +7831,60 @@ def proje_izinlerini_kapat(topic_id: str) -> None:
         tasks = zamanli_oku()
         if any(g["konu"] == topic_id and g["acik"] for g in tasks):
             zamanli_yaz([{**g, "acik": False} if g["konu"] == topic_id else g for g in tasks])
+
+
+def eski_izinleri_beklet(klasor: str, topic_id: str, ad: str) -> dict[str, Any] | None:
+    """Geri gelen projenin arşivlenirken açık olan izinleri varsa bekletir (hiçbiri açılmaz); arayüzün gösterdiği özet döner."""
+    data = eski_izinler_oku()
+    found = data["arsiv"].pop(klasor, None)
+    if not found:
+        return None
+    data["bekleyen"][topic_id] = found
+    eski_izinler_yaz(data)
+    return {"tur": "izin", "konu": topic_id, "ad": ad, "ne": eski_izin_adlari(found)}
+
+
+def bekleyen_izin(topic_id: str) -> dict[str, Any]:
+    found = eski_izinler_oku()["bekleyen"].get(topic_id)
+    if not found:
+        raise ValueError("Bu proje için açılacak eski izin yok.")
+    return found
+
+
+def proje_izinlerini_ac(topic_id: str) -> list[str]:
+    """Kullanıcının dokunuşuyla: geri gelen projenin arşivlenirken açık olan izinleri eskisi gibi açılır (bir kez)."""
+    found = bekleyen_izin(topic_id)
+    topic = topic_entry(topic_id)
+    if topic is None:
+        raise ValueError("Proje bulunamadı.")
+    if found.get("claude") and gelen_baglanabilir(topic):
+        links = kopru_baglar()
+        _bag_yaz(
+            konular=list(dict.fromkeys([*links["baglar"], topic_id])),
+            oto=list(dict.fromkeys([*links["oto"], *([topic_id] if found.get("oto") else [])])),
+            sohbet=list(dict.fromkeys([*links["sohbet"], *([topic_id] if found.get("sohbet") else [])])),
+        )
+    if found.get("resolve"):
+        resolve = resolve_ayar()
+        if topic_id not in resolve["konular"]:
+            resolve["konular"] = [*resolve["konular"], topic_id]
+            atomic_write_json(DATA_DIR / RESOLVE_DOSYA, resolve)
+    tools = arac_ayar()
+    changed = False
+    for aid in found.get("araclar") or []:
+        if aid in tools and topic_id not in tools[aid]["konular"]:
+            tools[aid]["konular"] = [*tools[aid]["konular"], topic_id]
+            changed = True
+    if changed:
+        arac_ayar_kaydet(tools)
+    if found.get("zamanli"):
+        with ZAMANLI_KILIT:
+            tasks = zamanli_oku()
+            zamanli_yaz([{**g, "acik": True} if g["konu"] == topic_id else g for g in tasks])
+    data = eski_izinler_oku()
+    data["bekleyen"].pop(topic_id, None)
+    eski_izinler_yaz(data)
+    return eski_izin_adlari(found)
 
 
 def _arsiv_kaydi(records: list[dict[str, Any]], klasor: Any) -> dict[str, Any]:
@@ -7774,10 +7919,30 @@ def _konu_geri_getir(args, kaynak):
 
     @_kilitli
     def run():
-        proje_izinlerini_kapat(konular.konu_geri_getir(KONULAR_DIR, record))
+        restored = konular.konu_geri_getir(KONULAR_DIR, record)
+        proje_izinlerini_kapat(restored)
+        eski = eski_izinleri_beklet(record["klasor"], restored, record["ad"])
+        if eski:  # izinler kendiliğinden açılmaz: eski halini açmak için onay kartı bırakılır
+            add_front_card(
+                "yonet", YONET_KART_AD, metin=_izin_ac_metni(eski["ad"], eski["ne"]),
+                degisiklik={"anahtar": "konu.izin_ac", "arg": [eski["ad"]]}, kaynak="moderator",
+            )
+            return "Claude bağlantısı, araç izni ve zamanlı tur kapalı geldi; eskisi gibi açmak için kart bıraktım"
         return "Claude bağlantısı, araç izni ve zamanlı tur kapalı geldi"
 
     return f"{record['ad']} projesi arşivden geri gelsin", False, run
+
+
+def _izin_ac_metni(ad: str, ne: list[str]) -> str:
+    return f"{ad}: arşivlenmeden önce açık olan izinler yeniden açılsın ({', '.join(ne)})"
+
+
+def _konu_izin_ac(args, kaynak):
+    if kaynak == "kopru":
+        raise ValueError("Arşivden dönen projenin izinlerini yalnız sen açarsın; uygulamada Şef'in kartına dokun.")
+    topic = _projesi(args, kaynak)
+    found = bekleyen_izin(topic["id"])
+    return _izin_ac_metni(topic["name"], eski_izin_adlari(found)), True, _kilitli(lambda: proje_izinlerini_ac(topic["id"]) and None)
 
 
 def _oda_geri_getir(args, kaynak):
@@ -8803,6 +8968,7 @@ _yonet("konu.ad", "proje, yeni ad", _konu_ad)
 _yonet("konu.sabit", "proje, ac|kapat", _konu_sabit)
 _yonet("konu.arsiv", "proje", _konu_arsiv, risk="o")
 _yonet("konu.geri_getir", "proje", _konu_geri_getir)
+_yonet("konu.izin_ac", "proje", _konu_izin_ac, risk="o", ayricalik=True)
 _yonet("konu.moderatorlu", "proje", _konu_moderatorlu, risk="o")
 _yonet("oda.ad", "proje, oda, yeni ad", _oda_ad)
 _yonet("oda.amac", "proje, oda, amaç", _oda_amac)
@@ -8826,9 +8992,9 @@ _yonet("ogrenilen.onayla", "kart adı", _ogrenilen("onayla", False, "onaylandı"
 _yonet("ogrenilen.kapat", "kart adı", _ogrenilen("kapat", False, "kapatıldı"))
 _yonet("ogrenilen.sil", "kart adı", _ogrenilen("sil", True, "silinsin"), risk="o")
 _yonet("resolve.ayar", "acik|bu_konu|zincir|kisiler|serbest|oto, değer, proje(bu_konu)", _resolve_ayar, ayricalik=True)
-_yonet("resolve.oku", "", _resolve_oku)
+_yonet("resolve.oku", "", _resolve_oku, okuma=True)
 _yonet("arac.ayar", "|".join(konular.ARAC_KATALOG) + ", acik|bu_konu|klasor|motor, değer, proje(bu_konu)", _arac_ayar, ayricalik=True)
-_yonet("arac.oku", "|".join(konular.ARAC_KATALOG), _arac_oku)
+_yonet("arac.oku", "|".join(konular.ARAC_KATALOG), _arac_oku, okuma=True)
 _yonet("kopru.klasor", "tam yol | kapat", _kopru_klasor, ayricalik=True)
 _yonet("kopru.bagla", "proje", _kopru_bagla, ayricalik=True)
 _yonet("kopru.coz", "proje", _kopru_coz)
@@ -8896,7 +9062,7 @@ def yonet_calistir(action: dict[str, Any], kaynak: str = "moderator", onayli: bo
     try:
         text, needs_tap, run = entry["plan"](args, kaynak)
         own_call = bool(entry.get("kartsiz"))  # kartı yalnız plan() ister (bkz. _yonet kartsiz)
-        if kaynak == "kopru" and not own_call and (entry["ayricalik"] or not kopru_baglar()["ayar"]):
+        if kaynak == "kopru" and not own_call and not entry.get("okuma") and (entry["ayricalik"] or not kopru_baglar()["ayar"]):
             needs_tap = True
         if (needs_tap or sorulsun or (entry["risk"] == "o" and not own_call)) and not onayli:
             add_front_card("yonet", YONET_KART_AD, metin=text, degisiklik={"anahtar": name, "arg": args}, kaynak=kaynak)
@@ -14982,6 +15148,7 @@ class AppHandler(BaseHTTPRequestHandler):
         topic = body.get("konu") or ACTIVE["konu"]
         room = body.get("oda")
         archived: dict[str, Any] | None = None  # arşivlenen şeyin kaydı: arayüz "Geri getir" der
+        eski_izin: dict[str, Any] | None = None  # geri gelen projenin kapalı gelen eski izinleri: arayüz "Eskisi gibi aç" der
         try:
             with file_lock:
                 if operation == "konu_yeni":
@@ -15020,7 +15187,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     if is_front(topic):
                         raise konular.TopicError("Şef hep durur; arşivlenmez.")
                     folder = konular.archive_topic(KONULAR_DIR, topic)
-                    proje_izinlerini_kapat(topic)
+                    proje_izinlerini_kapat(topic, folder)
                     archived = {"tur": "konu", "konu": topic, "klasor": folder, **_arsiv_ad(konular.arsiv_konulari(KONULAR_DIR), folder)}
                 elif operation == "oda_arsiv":
                     folder = konular.archive_room(KONULAR_DIR, topic, room)
@@ -15029,7 +15196,10 @@ class AppHandler(BaseHTTPRequestHandler):
                     record = _arsiv_kaydi(konular.arsiv_konulari(KONULAR_DIR), body.get("klasor"))
                     restored = konular.konu_geri_getir(KONULAR_DIR, record)
                     proje_izinlerini_kapat(restored)  # Claude bağlantısı, araç izni ve zamanlı tur kapalı gelir
+                    eski_izin = eski_izinleri_beklet(record["klasor"], restored, record["ad"])  # açılmaz, yalnız önerilir
                     konular.set_active(KONULAR_DIR, restored)
+                elif operation == "konu_izin_ac":
+                    proje_izinlerini_ac(topic if isinstance(topic, str) else "")  # kullanıcının dokunuşu: eski izinler açılır
                 elif operation == "oda_geri":
                     record = _arsiv_kaydi(konular.arsiv_odalari(KONULAR_DIR, topic), body.get("klasor"))
                     konular.set_active(KONULAR_DIR, topic, konular.oda_geri_getir(KONULAR_DIR, topic, record))
@@ -15039,7 +15209,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 apply_active()
                 ensure_chat_file()
                 remember_work_topic(ACTIVE["konu"])
-        except konular.TopicError as exc:
+        except (konular.TopicError, ValueError) as exc:
             self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
         except OSError as exc:
@@ -15048,6 +15218,8 @@ class AppHandler(BaseHTTPRequestHandler):
         payload = topics_payload()
         if archived:
             payload["arsivlenen"] = archived
+        if eski_izin:
+            payload["izin"] = eski_izin
         self.send_json(payload)
 
     def handle_limit(self, body: Any) -> None:

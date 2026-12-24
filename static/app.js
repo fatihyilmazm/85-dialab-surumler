@@ -3655,6 +3655,8 @@ let kadroBackup = null; // öneriden önceki liste ("Mevcut kadroya dön")
 let kadroAnaliz = null; // ekip analizi: odadaki kayıtlardan sayılır, model çağırmaz
 let kadroLimits = { amac: 600, ad: 30, rol: 4000, kisilik: 600, en_cok_ek: 15 };
 let kadroAuto = false;
+let kadroAcilis = ""; // açılışta ekranın parmak izi (kaydedilmemiş değişiklik uyarısı için)
+let kadroKapatHazir = false; // uyarı gösterildi; bir kez daha basılırsa kapanır
 let kadroBusy = false;
 let kadroTypesBuilt = false;
 let kadroLibrary = new Map(); // rol kimliği -> kütüphane rolü
@@ -4369,10 +4371,31 @@ async function openKadro(auto = false) {
   soon.textContent = "Ekip arkadaşı davet etme sonraki aşamada.";
   ui.kadroHumans.append(soon);
   renderKadroList();
+  kadroKapatHazir = false;
+  kadroAcilis = kadroImza();
   ui.kadroAmac.focus();
 }
 
+// Kaydedilmemiş kadro (0.77.4): "Odaya gir"e basmadan kapatınca seçimler sessizce kaybolmasın.
+function kadroImza() {
+  return JSON.stringify([
+    ui.kadroAmac.value, ui.kadroGenre.value, ui.kadroMode.value, ui.kadroMod.checked,
+    wholeNumber(ui.kadroCap.value), kadroDraft.map(kadroCleanMember),
+  ]);
+}
+
+function kadroKapatIste() {
+  if (kadroKapatHazir || !ui.kadroPanel.classList.contains("open") || kadroImza() === kadroAcilis) {
+    closeKadro();
+    return;
+  }
+  kadroKapatHazir = true;
+  kadroStatusText(DIL.t("Değişiklikler kaydedilmedi. Kaydetmek için Odaya gir; yine de kapatmak için bir kez daha bas."), true);
+  ui.kadroEnter.scrollIntoView({ block: "center" }); // uyarı ve "Odaya gir" panelin altında: kullanıcı görsün
+}
+
 function closeKadro() {
+  kadroKapatHazir = false;
   ui.kadroPanel.classList.remove("open");
   ui.kadroPanel.setAttribute("aria-hidden", "true");
   window.setTimeout(() => { ui.kadroBackdrop.hidden = true; }, 180);
@@ -4409,8 +4432,8 @@ async function saveKadro(withCast) {
 }
 
 ui.kadroButton.addEventListener("click", () => openKadro(false));
-ui.closeKadro.addEventListener("click", closeKadro);
-ui.kadroBackdrop.addEventListener("click", closeKadro);
+ui.closeKadro.addEventListener("click", kadroKapatIste);
+ui.kadroBackdrop.addEventListener("click", kadroKapatIste);
 ui.kadroFree.addEventListener("click", () => kadroSuggest({}));
 ui.kadroAi.addEventListener("click", () => kadroSuggest({ ai: true }));
 ui.kadroAmac.addEventListener("input", () => {
@@ -4462,7 +4485,7 @@ ui.kadroRestore.addEventListener("click", () => {
   renderKadroList();
 });
 ui.kadroEnter.addEventListener("click", () => saveKadro(true));
-ui.kadroLater.addEventListener("click", () => (kadroAuto ? saveKadro(false) : closeKadro()));
+ui.kadroLater.addEventListener("click", () => (kadroAuto ? saveKadro(false) : kadroKapatIste()));
 
 // Uygulamayı kapat: iki adım (yanlışlıkla basılmasın), sonra sunucu kapanır.
 let quitArmed = null;
@@ -7081,6 +7104,13 @@ function showGeriBar(kayit) {
   geriKayit = kayit || null;
   geri.bar.hidden = !geriKayit;
   if (!geriKayit) return;
+  if (geriKayit.tur === "izin") {
+    // Geri gelen projenin izinleri kapalı gelir; eskisi gibi açmak için kullanıcıya sorulur (kendiliğinden açılmaz).
+    geri.not.textContent = DIL.t('"{0}" geri geldi. Kapalı gelenler: {1}. Eskisi gibi açayım mı?', geriKayit.ad, geriKayit.ne.join(", "));
+    geri.dugme.textContent = DIL.t("Eskisi gibi aç");
+    return;
+  }
+  geri.dugme.textContent = DIL.t("Geri getir");
   geri.not.textContent = DIL.t(
     geriKayit.tur === "oda" ? '"{0}" odası arşivlendi, silinmedi.' : '"{0}" projesi arşivlendi, silinmedi.',
     geriKayit.ad
@@ -7093,9 +7123,10 @@ geri.dugme.addEventListener("click", async () => {
   if (!record) return;
   geri.dugme.disabled = true;
   try {
-    const body = record.tur === "oda" ? { islem: "oda_geri", konu: record.konu, klasor: record.klasor } : { islem: "konu_geri", klasor: record.klasor };
-    await api("/api/konular", { method: "POST", body: JSON.stringify(body) });
-    showGeriBar(null);
+    let body = record.tur === "oda" ? { islem: "oda_geri", konu: record.konu, klasor: record.klasor } : { islem: "konu_geri", klasor: record.klasor };
+    if (record.tur === "izin") body = { islem: "konu_izin_ac", konu: record.konu };
+    const data = await api("/api/konular", { method: "POST", body: JSON.stringify(body) });
+    showGeriBar(data.izin || null); // geri gelen projenin eski izinleri varsa: açmak için bir soru daha
     await loadAll();
   } catch (error) {
     ui.statusText.textContent = error.message;

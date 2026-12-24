@@ -220,7 +220,18 @@ h2 { letter-spacing: -0.03em; }
   position: sticky;
   bottom: 0;
   padding: 8px 28px 22px;
-  background: linear-gradient(transparent, var(--bg) 20%);
+  background: var(--bg); /* düz: sohbet yazısı durum şeridinin arkasından görünmesin */
+}
+
+.composer-wrap::before { /* yumuşak geçiş şeridin üstünde kalır */
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: 22px;
+  background: linear-gradient(transparent, var(--bg));
+  pointer-events: none;
 }
 
 .run-status {
