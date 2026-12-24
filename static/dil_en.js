@@ -2767,7 +2767,10 @@ window.DIL_EN = {
 "GitHub yedeği kapatıldı.": "GitHub backup turned off.",
 "Parola bu Mac'e kaydedildi.": "The password was saved on this Mac.",
 "Şimdiki sohbetlerin ve projelerin GitHub'daki en yeni geçerli yedeğe döner. Önce şimdiki hâl bu Mac'te saklanır. Emin misin?": "Your current chats and projects go back to the newest valid backup on GitHub. Your current state is kept on this Mac first. Are you sure?",
-"GitHub'dan indiriliyor…": "Downloading from GitHub…"
+"GitHub'dan indiriliyor…": "Downloading from GitHub…",
+"sorun çözer": "solves problems",
+"Şef: tek muhatabın. Bu odadan çağırırsan sorunu burada çözer, kadroyu düzeltir, gerekirse iş verir. Tıkla: mesaja @Şef ekle (yalnız Şef yanıtlar, 1 çağrı; odanın ekibi çalışmaz).": "Chief: your single point of contact. Call it from this room and it solves the problem here, fixes the roster and hands out work if needed. Click: add @sef to the message (only the Chief replies, 1 call; the room's team does not run).",
+"Odalarda hata çıkınca yalnız kısa not yazar (çağrı harcamaz).": "When a room hits an error it only writes a short note (no calls)."
 },
 "k": {
 "{0} sn": "{0} s",
@@ -3448,7 +3451,8 @@ window.DIL_EN = {
 "Son yedek: {0} · {1} dosya · {2}": "Last backup: {0} · {1} files · {2}",
 "Geri yüklenecek: {0} · {1}": "To be restored: {0} · {1}",
 "Geri yüklendi: {0}. Uygulama yeniden başlıyor…": "Restored: {0}. The app is restarting…",
-"Nöbetçi bugün {0}/{1}": "Watch officer today: {0}/{1}"
+"Nöbetçi bugün {0}/{1}": "Watch officer today: {0}/{1}",
+"Odalarda iş hatayla bitince ya da bir üye takılınca bakar (bugün {0}/{1} çağrı).": "Looks into it when a job in a room ends with an error or a member gets stuck (today {0}/{1} calls)."
 },
 "h": {
 "2. Elinde ne var? <small>(birden çok seçebilirsin)</small>": "2. What do you have? <small>(you can pick several)</small>",

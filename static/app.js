@@ -3713,6 +3713,21 @@ function makeHumanChip(name) {
   return chip;
 }
 
+// Şef her odada (0.85.0): rozete dokununca mesaja @Şef eklenir; o mesajı odanın ekibi değil Şef yanıtlar (1 çağrı).
+function makeSefChip() {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "chip sef";
+  const name = document.createElement("span");
+  name.textContent = "Şef";
+  const sub = document.createElement("small");
+  sub.textContent = "sorun çözer";
+  chip.append(makeDot("claude", "Ş"), name, sub);
+  chip.title = "Şef: tek muhatabın. Bu odadan çağırırsan sorunu burada çözer, kadroyu düzeltir, gerekirse iş verir. Tıkla: mesaja @Şef ekle (yalnız Şef yanıtlar, 1 çağrı; odanın ekibi çalışmaz).";
+  chip.addEventListener("click", () => mentionInInput("Şef"));
+  return chip;
+}
+
 function renderRoster(kadro) {
   kadroState = kadro;
   setLevelInfo(kadro);
@@ -3724,6 +3739,7 @@ function renderRoster(kadro) {
   ui.roster.hidden = false;
   ui.rosterChips.replaceChildren(makeHumanChip(kadro.kullanici || "Sen"));
   for (const member of kadro.uyeler.filter((m) => m.acik)) ui.rosterChips.append(makeChip(member));
+  ui.rosterChips.append(makeSefChip());
   if (kadro.amac) {
     const short = kadro.amac.length > 150 ? `${kadro.amac.slice(0, 150)}…` : kadro.amac;
     ui.rosterPurpose.textContent = `Amaç: ${short}`;

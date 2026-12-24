@@ -487,6 +487,9 @@
       box.append(html("p", "", `Tek muhatabın. Seçili yapay zekâ: ${engineName(sk.data.sef.motor) || "yok"}.`));
       box.append(html("p", "", sk.data.sef.oto ? "Ekipleri kendisi başlatır (sınırlı, açık)." : "Ekipleri sen onaylayınca başlatır."));
       box.append(html("p", "", sk.data.sef.bekleyen ? `${sk.data.sef.bekleyen} iş onay bekliyor.` : "Bekleyen iş yok."));
+      box.append(html("p", "", sk.data.sef.nobet
+        ? `Odalarda iş hatayla bitince ya da bir üye takılınca bakar (bugün ${sk.data.sef.nobet_n}/${sk.data.sef.nobet_sinir} çağrı).`
+        : "Odalarda hata çıkınca yalnız kısa not yazar (çağrı harcamaz)."));
       return box;
     }
     if (item.tur === "proje") {

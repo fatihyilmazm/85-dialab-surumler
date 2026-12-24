@@ -821,6 +821,16 @@ def directed_participants(message: str, everyone: list[dict[str, Any]]) -> list[
     return found
 
 
+SEF_TOKEN = "sef"
+
+
+def sef_cagrildi(message: str, config: dict[str, Any]) -> bool:
+    """Mesajda `@Şef` var mı (0.85.0)? Odada adı "Şef" olan bir üye zaten varsa o üyeye gider, Şef çağrılmaz."""
+    if any(p["token"] == SEF_TOKEN for p in participants(config)):
+        return False
+    return any(mention_token(m.group(1)) == SEF_TOKEN for m in MENTION_ANY.finditer(message or ""))
+
+
 # Sesli konuşmada kullanıcı kimle konuşacağını seçer (Claude, GPT, Gemini): o yapay zekâ bu odada
 # kapalı olsa da yalnız bu mesaj için tek çağrıyla yanıtlar ve yanıtı kısa, konuşur gibi yazar.
 SESLI_KURAL = (
@@ -2173,7 +2183,7 @@ def claude_stream_answer(stdout: str) -> tuple[str, str]:
 def pending_image() -> Path | None:
     """Bu odada konuşmacılara gidecek paylaşılan ekran karesi ("Toplantıya göster" denmişse)."""
     room = ctx()
-    if is_front(room.konu):
+    if is_front(room.konu) or getattr(_YEREL, "sef_oda", False):
         return None
     return konular.ekran_bekleyen(KONULAR_DIR, room.konu, room.oda)
 
@@ -2192,7 +2202,7 @@ def video_durum() -> dict[str, Any]:
 def pending_video_frames() -> list[Path]:
     """Bu odada konuşmacılara gidecek video kareleri (kullanıcı bir video verdiyse; Şef sohbetinde hiçbir zaman)."""
     room = ctx()
-    if is_front(room.konu):
+    if is_front(room.konu) or getattr(_YEREL, "sef_oda", False):
         return []
     return konular.video_kareleri(KONULAR_DIR, room.konu, room.oda)
 
@@ -4172,25 +4182,36 @@ def run_job(
     config: dict[str, Any],
     room: Oda | None = None,
     appended: bool = False,
+    sef: bool = False,
 ) -> None:
     """Bir mesajın akışı. Akış başladığı odada kalır (kullanıcı bu sırada başka odaya geçebilir).
-    Bitince, akış sürerken yazılıp sıraya giren mesajlar aynı iş içinde sırayla çalışır."""
+    Bitince, akış sürerken yazılıp sıraya giren mesajlar aynı iş içinde sırayla çalışır.
+    `sef` (0.85.0): kullanıcı bu odada kendi mesajında @Şef yazdı (yalnız /api/send koyar): ilk mesajı Şef yanıtlar."""
     item: tuple[Oda, str, dict[str, Any], bool] = (room or active_ctx(), user_message, config, appended)
+    sef_ilk = sef
     skip_tur = getattr(_YEREL, "tur_atla", False)  # Claude'dan gelen görev kendi -yanit.md kaydını yazar; ikinci kayıt yok
     _YEREL.tur_atla = False
     while True:
         room_now, message, room_config, was_appended = item
+        sef_bu, sef_ilk = sef_ilk and not is_front(room_now.konu), False  # Şef'in çağrısı odanın video ve ekran karesini yemez
         video_giden = bool(  # bu mesajla giden video varsa iş bitince silinir; sonradan verilen sıradaki mesaja kalır
-            room_now.konu and room_now.oda and not is_front(room_now.konu)
+            room_now.konu and room_now.oda and not is_front(room_now.konu) and not sef_bu
             and konular.video_bilgi(KONULAR_DIR, room_now.konu, room_now.oda)
         )
         tur = None if skip_tur else kopru_tur_basla(room_now)
         skip_tur = False
+        takilma_basla = sef_takilma_basla(room_now) if not sef_bu else None  # üye "erişemiyorum" derse Şef fark eder (çağrısız)
         with odada(room_now):
             run_state.update(yer=room_label(room_now))
             try:
                 if is_front(room_now.konu):
                     run_front(message, was_appended)
+                elif sef_bu:
+                    _YEREL.sef_oda = True  # bu iş parçacığında model çağrısına odanın görüntüsü eklenmez
+                    try:
+                        run_front(message, was_appended, kaynak=room_now)
+                    finally:
+                        _YEREL.sef_oda = False
                 elif is_moderated(room_now.konu):
                     run_cascade(message, room_config, was_appended)
                 else:
@@ -4206,8 +4227,13 @@ def run_job(
                         kopru_tur_yaz(room_now, tur, message)
                     except Exception as exc:  # kayıt akışı hiçbir zaman bozmaz
                         hata_kaydet("köprü", f"Tur kaydı yazılamadı: {exc}")
+                if takilma_basla is not None:
+                    try:
+                        sef_takilma_bak(room_now, takilma_basla)
+                    except Exception as exc:  # fark etme akışı hiçbir zaman bozmaz
+                        hata_kaydet("moderatör", f"Takılma bakışı çalışmadı: {exc}")
                 try:  # paylaşılan ekran karesi bu mesajın konuşmacılarına gitti; bir daha gitmez
-                    if room_now.konu and room_now.oda and konular.ekran_bekleyen(KONULAR_DIR, room_now.konu, room_now.oda):
+                    if room_now.konu and room_now.oda and not sef_bu and konular.ekran_bekleyen(KONULAR_DIR, room_now.konu, room_now.oda):
                         konular.ekran_gonderildi(KONULAR_DIR, room_now.konu, room_now.oda)
                 except (OSError, konular.TopicError):
                     pass
@@ -4223,7 +4249,7 @@ def run_job(
         if not PENDING:  # iş bitiyor: hata olduysa teknik eleman bakar, moderatör yazar (çağrısız)
             snap = run_state.snapshot()
             if snap.get("job_id") == job_id and not is_front(room_now.konu):
-                front_watch(snap.get("errors") or [], snap.get("yer"))
+                front_watch(snap.get("errors") or [], snap.get("yer"), None if sef_bu else room_now)
             if snap.get("job_id") == job_id:  # onaylanıp sıraya alınmış Şef işi beklemede kalmasın
                 card = siradaki_kart(run_state.cancel_event.is_set())
                 if card:
@@ -5795,7 +5821,10 @@ def sirket_payload(yalniz_canli: bool = False) -> dict[str, Any]:
             }
         )
     return {
-        "sef": {"ad": konular.KAPI_AD, "motor": chef_engine, "oto": sef_ayar()["baslatir"], "bekleyen": len(cards)},
+        "sef": {
+            "ad": konular.KAPI_AD, "motor": chef_engine, "oto": sef_ayar()["baslatir"], "bekleyen": len(cards),
+            "nobet": bool(sef_ayar().get("nobet")), "nobet_n": sef_ayar().get("nobet_cagri", 0), "nobet_sinir": SEF_NOBET_GUNLUK,
+        },
         "projeler": projects,
         "canli": live,
         "sayac": sirket_sayac(live),
@@ -6718,9 +6747,10 @@ def _adi_gecen_projeler(message: str) -> list[dict[str, Any]]:
     return found[:2]
 
 
-def front_people(message: str = "") -> str:
-    """Her odada kim var. Adı geçen (yoksa son çalışılan) proje başa gelir ve eklenen kişilerin görevi de yazar."""
-    focus = [t["id"] for t in _adi_gecen_projeler(message)] or [SON_IS_KONU["konu"]]
+def front_people(message: str = "", odak: Oda | None = None) -> str:
+    """Her odada kim var. Adı geçen (yoksa kullanıcının yazdığı oda, o da yoksa son çalışılan) proje başa gelir ve
+    eklenen kişilerin görevi de yazar."""
+    focus = [t["id"] for t in _adi_gecen_projeler(message)] or [odak.konu if odak is not None else SON_IS_KONU["konu"]]
     topics = [t for t in konular.list_all(KONULAR_DIR) if not is_front(t["id"])]
     topics.sort(key=lambda t: t["id"] not in focus)
     lines: list[str] = []
@@ -6757,13 +6787,17 @@ def front_people(message: str = "") -> str:
     return "\n".join(lines)
 
 
-def front_chat_excerpt(message: str) -> tuple[str, bool]:
-    """Kullanıcı bir odada ne konuşulduğunu sorarsa o odanın son mesajları (ek çağrı yok). (istem bloğu, içerik var mı)"""
+def front_chat_excerpt(message: str, odak: Oda | None = None) -> tuple[str, bool]:
+    """Kullanıcı bir odada ne konuşulduğunu sorarsa o odanın son mesajları (ek çağrı yok). (istem bloğu, içerik var mı)
+    `odak`: kullanıcı @Şef'i bu odadan yazdı; proje ya da oda adı söylemediyse "bu oda" budur."""
     words = konular.bilgi_fold(message)
     if not _SOHBET_SORUSU.search(words):
         return "", False
     topics = _adi_gecen_projeler(message)
-    if not topics and re.search(r"proje|\boda|ekip|orada|sohbet", words):
+    if not topics and odak is not None:
+        here = topic_entry(odak.konu)
+        topics = [here] if here else []
+    elif not topics and re.search(r"proje|\boda|ekip|orada|sohbet", words):
         last = topic_entry(SON_IS_KONU["konu"])
         topics = [last] if last else []
     blocks: list[str] = []
@@ -6771,6 +6805,8 @@ def front_chat_excerpt(message: str) -> tuple[str, bool]:
     key = konular._ad_anahtar(message)
     for topic in topics:
         named = [r for r in topic["rooms"] if len(konular._ad_anahtar(r["name"])) >= 3 and konular._ad_anahtar(r["name"]) in key]
+        if not named and odak is not None and topic["id"] == odak.konu:
+            named = [r for r in topic["rooms"] if r["id"] == odak.oda]
         rooms = named or sorted(topic["rooms"], key=lambda r: (r["son"], r["id"] == topic.get("ana_oda")), reverse=True)
         if not rooms:
             continue
@@ -6861,14 +6897,18 @@ def _proje_kartlari(topic: str) -> list[str]:
     ]
 
 
-def front_status(message: str, snippets: bool = True) -> tuple[str, bool]:
-    """Gidişat sorulunca: adı geçen projenin (yoksa hepsinin) durumu. (istem bloğu, oda mesajı girdi mi)"""
+def front_status(message: str, snippets: bool = True, odak: Oda | None = None) -> tuple[str, bool]:
+    """Gidişat sorulunca: adı geçen projenin (yoksa hepsinin) durumu. (istem bloğu, oda mesajı girdi mi)
+    `odak`: kullanıcı Şef'i bir odadan çağırdıysa "bu proje", "burada" o projedir."""
     words = konular.bilgi_fold(message)
     if not _DURUM_SORUSU.search(words):
         return "", False
     snippets = snippets and not _KURMA_SOZU.search(words)
     named = _adi_gecen_projeler(message)
-    if not named and re.search(r"\bproje(?:nin|min|mizin|de|me|ye)?\b|\borada", words):
+    if not named and odak is not None and re.search(r"\bproje(?:nin|min|mizin|de|me|ye)?\b|\bbur(?:a|ada|asi)\b|\bbu oda\b|\borada", words):
+        here = topic_entry(odak.konu)
+        named = [here] if here else []
+    elif not named and re.search(r"\bproje(?:nin|min|mizin|de|me|ye)?\b|\borada", words):
         last = topic_entry(SON_IS_KONU["konu"])
         named = [last] if last else []
     topics = named or sorted(
@@ -6949,7 +6989,9 @@ def sef_ayar() -> dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
     spent = raw.get("cagri") if raw.get("gun") == today else 0
     spent = spent if isinstance(spent, int) and not isinstance(spent, bool) else 0
-    return {"baslatir": raw.get("baslatir") is True, "gun": today, "cagri": max(0, spent)}
+    watch = raw.get("nobet_cagri") if raw.get("gun") == today else 0  # 0.85.0: oda nöbetinin bugünkü çağrısı (eski dosyada yok = 0)
+    watch = watch if isinstance(watch, int) and not isinstance(watch, bool) else 0
+    return {"baslatir": raw.get("baslatir") is True, "gun": today, "cagri": max(0, spent), "nobet": raw.get("nobet") is True, "nobet_cagri": max(0, watch)}
 
 
 def sef_yaz(**degisen: Any) -> None:
@@ -6971,9 +7013,9 @@ def sef_kendisi_baslar(cagri: int, sohbet_okundu: bool, kendi_ekibi: bool) -> tu
     return True, ""
 
 
-def front_state(message: str = "") -> dict[str, Any]:
+def front_state(message: str = "", odak: Oda | None = None) -> dict[str, Any]:
     """Moderatörün göreceği kısa durum: konular ve odalardaki kişiler, bağlı yapay zekâlar, sürüm, son hatalar;
-    bir odanın mesajları yalnız kullanıcı `message` içinde sorarsa."""
+    bir odanın mesajları yalnız kullanıcı `message` içinde sorarsa. `odak`: kullanıcı Şef'i bu odadan çağırdı (0.85.0)."""
     available = command_availability()
     words = {"girisli": "hazır", "girissiz": "giriş gerekli"}
     engines = []
@@ -6995,9 +7037,13 @@ def front_state(message: str = "") -> dict[str, Any]:
     with UPDATE_LOCK:
         found = UPDATE_STATE["son"]
     version = APP_VERSION + (f" (yeni sürüm {found.get('uzak')} var)" if found and found.get("var") else "")
-    chat, chat_read = front_chat_excerpt(message)
-    status, status_read = front_status(message, snippets=not chat)
+    chat, chat_read = front_chat_excerpt(message, odak)
+    status, status_read = front_status(message, snippets=not chat, odak=odak)
+    bu_oda = ""
+    if odak is not None and odak.konu:
+        bu_oda = f"{(topic_entry(odak.konu) or {}).get('name', '')} › {room_name(odak.konu, odak.oda)}"
     return {
+        "bu_oda": bu_oda,
         "kullanici": USER_NAME,
         "yapay_zeka": ", ".join(engines),
         "surum": version,
@@ -7005,7 +7051,7 @@ def front_state(message: str = "") -> dict[str, Any]:
         "hatalar": [f"{e['saat']} {e['kaynak']}: {e['metin']}" for e in son_hatalar()],
         "yonetim": yonet_katalog(),
         "ayarlar": yonet_ayar_ozeti(),
-        "kisiler": front_people(message),
+        "kisiler": front_people(message, odak),
         "arsiv": front_archive(message),
         "durum": status,
         "oto": sef_ayar()["baslatir"],
@@ -7698,6 +7744,16 @@ def _sef_baslat(args, kaynak):
     on = _acik(args)
     text = f"Şef ekipleri kendisi başlatsın (günde en çok {SEF_GUNLUK} çağrı)" if on else "Şef ekibi başlatmadan önce sorsun"
     return text, on, lambda: sef_yaz(baslatir=on)
+
+
+def _sef_nobet(args, kaynak):
+    on = _acik(args)
+    text = (
+        f"Bir odada iş hatayla bitince ya da bir üye \"erişemiyorum\" deyince Şef 1 çağrıyla bakıp odaya çözüm yazsın (günde en çok {SEF_NOBET_GUNLUK} çağrı)"
+        if on
+        else "Şef hata çıkınca odalara çağrı harcamadan yalnız kısa not yazsın"
+    )
+    return text, on, lambda: sef_yaz(nobet=on)
 
 
 def _guncelle_kontrol(args, kaynak):
@@ -9121,6 +9177,7 @@ _yonet("uygulama.profil", "hitap|is|hakkimda|tercihler|gonder, değer", _profil,
 _yonet("uygulama.model", "claude|gpt|gemini, guclu|dengeli|hizli, ad", _model_adi, ayricalik=True)
 _yonet("uygulama.sef", "claude|gpt|gemini", _sef_motoru, ayricalik=True)
 _yonet("uygulama.sef_baslat", "ac|kapat", _sef_baslat, ayricalik=True)
+_yonet("uygulama.sef_nobet", "ac|kapat", _sef_nobet, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
 _yonet("uygulama.guncelle_uygula", "", _guncelle_uygula, risk="o")
 _yonet("uygulama.klasor_ac", "", _klasor_ac)
@@ -9218,7 +9275,7 @@ def yonet_ayar_ozeti() -> str:
         f"dil {profile['dil']}, Resolve {onoff(resolve['acik'])}, köprü {onoff(kopru_ayar()['klasor'])}, "
         f"Claude'a bağlı proje {len(baglar['baglar'])} (sohbeti paylaşılan {len(baglar['sohbet'])}), onaysız günlük sınır {baglar['gunluk']}, "
         f"Geliştirici {onoff(gelistirici_ayar()['acik'])}, yayın kipi {gelistirici_ayar()['yayin']}, "
-        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}"
+        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}"
     )
 
 
@@ -9436,16 +9493,35 @@ def front_engine() -> str | None:
     return next((m for m in (chosen, "claude", "gpt", "gemini") if available.get(m, {}).get("available")), None)
 
 
-def run_front(user_message: str, appended: bool = False) -> None:
-    """Moderatör sohbetinde bir mesaj: 1 çağrı; yanıt ve eylemler. Model yoksa ücretsiz yönlendirme."""
-    history_before = read_history()
+def front_post_oda(oda: Oda, text: str, engine: str = "claude") -> None:
+    """Şef'in bir odadaki sesi (0.85.0): çağrısız, o odanın sohbetine "Şef" etiketiyle yazılır."""
+    with odada(oda):
+        append_message(engine if engine in DISPLAY_NAMES else "claude", text, label=konular.KAPI_AD, olay={"tur": "moderator"})
+
+
+def front_oda_karti_notu(oda: Oda, onceki: set[Any]) -> str:
+    """Odadan çağrılan Şef onay bekleyen kart açtıysa: kartlar Şef'in odasında durur, orada tek satır iz bırakılır."""
+    yeni = [c for c in front_cards() if c.get("id") not in onceki and c.get("durum") in ("bekliyor", "sirada")]
+    if not yeni:
+        return ""
+    where = f"{(topic_entry(oda.konu) or {}).get('name', '')} › {room_name(oda.konu, oda.oda)}"
+    front_post(f"{where} odasından çağırdın: {len(yeni)} kart onayını bekliyor.")
+    return f"• Onay kartı Şef'te bekliyor ({len(yeni)}): üstteki Şef düğmesinden bak."
+
+
+def run_front(user_message: str, appended: bool = False, kaynak: Oda | None = None) -> None:
+    """Moderatör sohbetinde bir mesaj: 1 çağrı; yanıt ve eylemler. Model yoksa ücretsiz yönlendirme.
+    `kaynak` (0.85.0): mesaj başka bir odadan (@Şef) geldi; yanıt o odaya yazılır, odanın sohbeti istemde olmaz
+    (yalnız kullanıcı sorarsa), kartlar yine Şef'in odasında durur."""
+    post = front_post if kaynak is None else (lambda text, engine="claude": front_post_oda(kaynak, text, engine))
+    history_before = "" if kaynak is not None else read_history()
     if not appended:
         append_message("fatih", user_message)
     else:
         history_before = history_before.rstrip()
     engine = front_engine()
     if engine is None:
-        front_post(
+        post(
             "Henüz bağlı bir yapay zekâ yok; o yüzden şimdilik sana yalnız yol gösterebilirim. Bağlantılar "
             "ekranında Claude ya da ChatGPT'nin yanındaki Bağla'ya bas; giriş yapınca buradan devam ederiz. "
             "İstersen aşağıdan bir paket seçip kendin de kurabilirsin."
@@ -9457,7 +9533,7 @@ def run_front(user_message: str, appended: bool = False) -> None:
     level = "guclu"  # Şef hep seçili yapay zekânın en güçlü modeliyle çalışır (ad Ayarlar'dan değiştirilebilir)
     run_state.update(phase="running", model=engine, kisi=konular.KAPI_AD, notice="Şef düşünüyor…")
     tanitim = user_message.lstrip().startswith(TANITIM_BASI)
-    state = front_state("" if tanitim else user_message)  # nottaki sözcükler bir odanın sohbetini okutmasın
+    state = front_state("" if tanitim else user_message, kaynak)  # nottaki sözcükler bir odanın sohbetini okutmasın
     prompt = konular.kapi_istemi(state, user_message, trim_history(history_before, konular.KAPI_GECMIS))
     with CALL_LOCK:
         CALLS["toplam"] += 1
@@ -9470,13 +9546,17 @@ def run_front(user_message: str, appended: bool = False) -> None:
         return
     if not result.ok:
         run_state.add_error(result.sade or result.error, teknik=f"Şef yanıt veremedi ({result.error})")
-        front_post(f"Şu an yanıt veremedim. {result.sade or temiz_hata(result.error)}")
+        post(f"Şu an yanıt veremedim. {result.sade or temiz_hata(result.error)}")
         run_state.update(phase="failed", model=None, notice="Şef yanıt veremedi.")
         return
     parsed = konular.kapi_coz(result.text)
+    onceki = {c.get("id") for c in front_cards()}
     lines = front_actions(parsed["eylemler"], state["sohbet_okundu"], tanitim)
+    if kaynak is not None:
+        note = front_oda_karti_notu(kaynak, onceki)
+        lines = lines + ([note] if note else [])
     text = parsed["yanit"] or ("Tamam." if lines else "Not aldım.")
-    front_post(text + ("\n\n" + "\n".join(lines) if lines else ""), result.yapan or engine)
+    post(text + ("\n\n" + "\n".join(lines) if lines else ""), result.yapan or engine)
     run_state.update(phase="complete", model=None, kisi=None, notice="Bitti: 1 çağrı. Söz sende.")
 
 
@@ -9718,25 +9798,175 @@ def finish_job(job_id: str) -> None:
     run_job(job_id, message, config, room, appended=True)
 
 
-def front_watch(errors: list[str], where: dict[str, Any] | None = None) -> None:
+SEF_ODA_NOT_TEKRAR = 3 * 3600  # aynı sorun aynı odaya bu süre içinde ikinci not yazdırmaz
+SEF_ODA_NOT_GORULEN: dict[tuple[str, str, str], float] = {}
+
+
+def front_watch(errors: list[str], where: dict[str, Any] | None = None, oda: Oda | None = None) -> None:
     """Bir iş hatayla bitti: teknik eleman bakar, moderatör sohbetine yazar. Program hatası ("Akış
     hatası") Geliştirme odasına ve teknik ekibe iletilir; yapay zekâ hatası (limit, bağlantı) iletilmez.
-    Aynı hata kısa süre içinde ikinci kez bildirilmez. Model çağırmaz."""
+    Aynı hata kısa süre içinde ikinci kez bildirilmez. `oda` verilirse (Şef'in kendi odası değil) o odaya da
+    kısa bir Şef notu yazılır (0.85.0). Model çağırmaz."""
     if not FRONT["konu"] or not errors:
         return
     now = time.time()
     fresh = [e for e in errors if now - KAPI_HATA_GORULEN.get(e, 0) > KAPI_HATA_TEKRAR]
-    if not fresh:
-        return
     for error in fresh:
         KAPI_HATA_GORULEN[error] = now
     place = f"{where['ad']} odasında " if where and where.get("ad") else ""
     code = [e for e in fresh if e.startswith("Akış hatası")]
+    lines: list[str] = []
     try:
-        lines = front_report("\n".join(code), "hata", f"Yer: {place.strip() or 'bilinmiyor'}", escalate=bool(code))
-        front_post(f"Az önce {place}bir sorun çıktı: {fresh[-1]}\n\n" + "\n".join(lines))
+        if fresh:
+            lines = front_report("\n".join(code), "hata", f"Yer: {place.strip() or 'bilinmiyor'}", escalate=bool(code))
+            front_post(f"Az önce {place}bir sorun çıktı: {fresh[-1]}\n\n" + "\n".join(lines))
+        elif oda is not None:  # Şef'in odasındaki rapor eskidi ama bu odadaki kullanıcı hâlâ bir not görmeli
+            lines = front_report("", "hata", escalate=False)
     except (OSError, ValueError, RuntimeError, konular.TopicError) as exc:
         hata_kaydet("moderatör", f"Hata raporu yazılamadı: {exc}")
+    if oda is not None and not is_front(oda.konu):
+        sef_oda_notu(oda, errors[-1], lines)
+
+
+def sef_oda_notu(oda: Oda, error: str, lines: list[str]) -> None:
+    """Bir iş hatayla bitti: Şef o odaya çağrısız, kısa bir not yazar (sorun, teknik elemanın bulduğu, @Şef çağrısı).
+    Aynı sorun aynı odaya `SEF_ODA_NOT_TEKRAR` içinde ikinci kez yazılmaz."""
+    key = (oda.konu or "", oda.oda or "", error)
+    now = time.time()
+    if now - SEF_ODA_NOT_GORULEN.get(key, 0) < SEF_ODA_NOT_TEKRAR:
+        return
+    SEF_ODA_NOT_GORULEN[key] = now
+    for old in [k for k, t in SEF_ODA_NOT_GORULEN.items() if now - t > SEF_ODA_NOT_TEKRAR]:
+        del SEF_ODA_NOT_GORULEN[old]
+    bits = [f"Burada bir sorun çıktı: {temiz_hata(error)}"]
+    bits += ["• " + temiz_hata(line).lstrip("•· ")[:240] for line in lines[:3] if line.strip()]
+    bits.append("Bu odadan bana @Şef yazarsan bakarım (1 çağrı); odanın ekibi o mesajda çalışmaz.")
+    try:
+        with odada(oda):
+            append_message("claude", "\n".join(bits), label=konular.KAPI_AD, olay={"tur": "moderator"})
+    except (OSError, ValueError, konular.TopicError) as exc:
+        hata_kaydet("moderatör", f"Oda notu yazılamadı: {exc}")
+        return
+    sef_oda_nobet(oda, error, lines)
+
+
+def sef_takilma_basla(oda: Oda) -> int | None:
+    """Tur başında odanın sohbet dosyasının boyutu (yalnız bu turdan sonrası taranır). Şef'in odası ve zamanlı tur taranmaz."""
+    if is_front(oda.konu) or run_state.otomatik:
+        return None
+    try:
+        return oda.chat.stat().st_size
+    except OSError:
+        return 0
+
+
+def sef_takilma_bak(oda: Oda, basla: int) -> str | None:
+    """Tur bitti: üyelerin bu turdaki yanıtlarında erişim/araç eksikliği sözü varsa Şef çağrısız not yazar (nöbet açıksa 1 çağrı).
+    Kullanıcının kendi sözü ve Şef'in yazdıkları taranmaz. Yalnız sabit bir etiket kullanılır, üyenin cümlesi hiçbir yere gitmez."""
+    if run_state.otomatik:
+        return None
+    try:
+        with oda.chat.open("rb") as handle:
+            handle.seek(basla)
+            fresh = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    for head, body in sohbet_bloklari(fresh):
+        if head == DISPLAY_NAMES["fatih"] or head.startswith(konular.KAPI_AD):
+            continue
+        label = konular.sef_takilma_isareti(body)
+        if label:
+            sef_takilma_notu(oda, label)
+            return label
+    return None
+
+
+def sef_takilma_notu(oda: Oda, label: str) -> None:
+    """Bir üye takıldı: odaya çağrısız kısa not; aynı etiket aynı odaya `SEF_ODA_NOT_TEKRAR` içinde ikinci kez yazılmaz."""
+    key = (oda.konu or "", oda.oda or "", "takilma:" + label)
+    now = time.time()
+    if now - SEF_ODA_NOT_GORULEN.get(key, 0) < SEF_ODA_NOT_TEKRAR:
+        return
+    SEF_ODA_NOT_GORULEN[key] = now
+    phrase = konular.SEF_TAKILMA_CUMLE[label]
+    text = f"Burada bir üye {phrase}.\nBu odadan bana @Şef yazarsan yolunu bulurum (araştırma kartı, video, ayar; 1 çağrı); odanın ekibi o mesajda çalışmaz."
+    try:
+        with odada(oda):
+            append_message("claude", text, label=konular.KAPI_AD, olay={"tur": "moderator"})
+    except (OSError, ValueError, konular.TopicError) as exc:
+        hata_kaydet("moderatör", f"Oda notu yazılamadı: {exc}")
+        return
+    sef_oda_nobet(oda, f"Bir üye {phrase}.", [], "takilma")
+
+
+# Oda nöbeti (0.85.0, kullanıcı 24 Ara'da kartta "Sorun çıkınca Şef de düşünsün" dedi): bir odada iş hatayla bitince, nöbet açıksa
+# Şef 1 çağrıyla nedenine bakar ve odaya "Sorun / Çözüm" yazar. Varsayılan KAPALI (açmak kullanıcı dokunuşu ister), günde en çok
+# SEF_NOBET_GUNLUK çağrı, aynı anda tek iş, aynı sorun aynı odada bir kez (not tekrarıyla aynı pencere), zamanlı turda hiç.
+# Yalnız öğüt yazar: hiçbir eylem satırı çalıştırmaz. Modele hata metni ve oda adı gider; sohbet, belge ve not ASLA.
+SEF_NOBET_GUNLUK = 20
+SEF_NOBET: dict[str, bool] = {"calisiyor": False}
+# Ekranda zaten "ne yapılacağını" söyleyen sade hatalar (sade_hata): model gerekmez, çağrı harcanmaz.
+SEF_NOBET_ATLA = ("kullanım limiti", "bağlantısı yok", "giriş yapılmamış", "kurulu değil", "kotası dolmuş", "başlatılamadı", "ücretsiz hesaplara kapattı")
+
+
+def sef_arka_plan(func: Callable[..., None], *args: Any) -> None:
+    """Model çağrısı iş akışını bekletmesin: kendi iş parçacığında. Testler bunu doğrudan çalıştırır."""
+    threading.Thread(target=func, args=args, daemon=True, name="sef-nobet").start()
+
+
+def sef_oda_nobet(oda: Oda, error: str, lines: list[str], tur: str = "hata") -> bool:
+    """Nöbet açıksa ve sınırlar tutuyorsa Şef'in tek çağrısını arka planda başlatır. Başladıysa True.
+    `tur` "takilma": bir üye erişemediğini söyledi; `error` sabit bir cümledir (üyenin sözü modele gitmez)."""
+    state = sef_ayar()
+    low = error.lower()
+    if not state.get("nobet") or run_state.otomatik or SEF_NOBET["calisiyor"] or state.get("nobet_cagri", 0) >= SEF_NOBET_GUNLUK:
+        return False
+    if any(word in low for word in SEF_NOBET_ATLA):
+        return False
+    engine = front_engine()
+    if engine is None:
+        return False
+    with file_lock:
+        count = sef_ayar().get("nobet_cagri", 0)
+        if count >= SEF_NOBET_GUNLUK:
+            return False
+        sef_yaz(nobet_cagri=count + 1)  # çağrı başlarken sayılır, model hata verse de
+    SEF_NOBET["calisiyor"] = True
+    where = f"{(topic_entry(oda.konu) or {}).get('name', '')} › {room_name(oda.konu, oda.oda)}"
+    try:
+        config = room_config_for(oda)
+        people = ", ".join(f"{p['ad']} [{DISPLAY_NAMES[p['motor']]}]" for p in participants(config) if p["acik"]) or "kimse açık değil"
+    except (RuntimeError, OSError, konular.TopicError):
+        people = "bilinmiyor"
+    prompt = konular.sef_nobet_istemi(where, people, temiz_hata(error), [temiz_hata(line) for line in lines[:3]], front_state()["yapay_zeka"], tur)
+    sef_arka_plan(sef_oda_nobet_calis, oda, engine, prompt, count + 1)
+    return True
+
+
+def sef_oda_nobet_calis(oda: Oda, engine: str, prompt: str, nth: int) -> None:
+    """Arka plan işi: tek model çağrısı; biçimine uyan yanıt odaya yazılır. Hata akışı durdurmaz, yeniden denenmez."""
+    try:
+        with CALL_LOCK:
+            CALLS["toplam"] += 1
+        result = call_model(engine, prompt, model_name_for(load_config(), engine, "dengeli"))
+        record_usage("Şef nöbeti", engine, result, prompt)
+        if not result.ok:
+            hata_kaydet("moderatör", f"Oda nöbeti yanıt alamadı: {result.error}")
+            return
+        parsed = konular.sef_nobet_ayikla(result.text)
+        if parsed is None:
+            hata_kaydet("moderatör", "Oda nöbeti beklenen biçimde yazmadı.")
+            return
+        front_post_oda(
+            oda,
+            f"Bakıştım (1 çağrı; oda nöbeti bugün {nth}/{SEF_NOBET_GUNLUK}).\nSorun: {parsed['sorun']}\nÇözüm: {parsed['cozum']}\n"
+            "Bir şey yapmamı istersen @Şef yaz.",
+            result.yapan or engine,
+        )
+    except Exception as exc:  # noqa: BLE001 - arka plan işi hiçbir zaman süreci düşürmez
+        hata_kaydet("moderatör", f"Oda nöbeti çalışmadı: {exc}")
+    finally:
+        SEF_NOBET["calisiyor"] = False
 
 
 def front_payload() -> dict[str, Any]:
@@ -17782,15 +18012,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 if said is not None:
                     self.send_json({**front_payload(), **said}, HTTPStatus.ACCEPTED)
                     return
+            sef = not is_front(ACTIVE["konu"]) and sef_cagrildi(message, config)  # 0.85.0: bu odada @Şef
             kime = body.get("kime")
-            if kime is not None:
+            if kime is not None and not sef:
                 try:
                     message, config = voice_request(message, config, kime)
                 except ValueError as exc:
                     self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                     return
             duzen = body.get("sesli_duzen")
-            if duzen is not None and kime is None:
+            if duzen is not None and kime is None and not sef:
                 try:
                     config = voice_room_request(config, duzen)
                 except ValueError as exc:
@@ -17802,6 +18033,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 busy = run_state.data["running"]
                 if busy and run_state.data.get("job_id") in OTHER_JOBS:
                     self.send_json({"error": "Bir işlem sürüyor; bitince yaz."}, HTTPStatus.CONFLICT)
+                    return
+                if busy and sef:  # Şef tek çağrıyla ayrı çalışır; sürerken bir işin içine karışmaz
+                    self.send_json({"error": "Bir iş sürüyor; bitince @Şef yaz. Takıldıysa önce Durdur'a bas."}, HTTPStatus.CONFLICT)
                     return
                 if busy:
                     # Toplantı sürerken söz alma: mesaj hemen odaya düşer, sıradakiler duyar. Bu oda bu
@@ -17821,6 +18055,7 @@ class AppHandler(BaseHTTPRequestHandler):
             thread = threading.Thread(
                 target=run_job,
                 args=(job_id, message.strip(), config, room),
+                kwargs={"sef": True} if sef else {},
                 daemon=True,
                 name=f"model-run-{job_id[:8]}",
             )
@@ -17845,6 +18080,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 config = load_effective_config()
             except RuntimeError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            if isinstance(message, str) and sef_cagrildi(message, config):  # odada @Şef: odanın ekibi çalışmaz, 1 çağrı
+                self.send_json({"kapi": True, "toplam": 1, "oturum": calls_so_far(), "motor": front_engine(), "oto": sef_ayar()["baslatir"]})
                 return
             self.send_json(
                 estimate_calls(
