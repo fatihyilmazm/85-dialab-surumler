@@ -2655,6 +2655,8 @@ window.DIL_EN = {
 "acil": "urgent",
 "yönlendir": "hand-off",
 "Senden beklenen": "Waiting for you",
+"Özet uyarı kapalı": "Summary alerts off",
+"Otomatik tekrar kapalı": "Automatic repeat off",
 "Liste": "List",
 "Daireye tıkla, liste o çağrı adına göre süzülür.": "Click a circle and the list is filtered by that call name.",
 "Süzgeci kaldır": "Clear the filter",
@@ -3329,7 +3331,9 @@ window.DIL_EN = {
 "{0} önce": "{0} ago",
 "{0} sa {1} dk": "{0} h {1} min",
 "{0} mesaj bekliyor": "{0} messages waiting",
-"Süzgeç: {0}": "Filter: {0}"
+"Süzgeç: {0}": "Filter: {0}",
+"Bugün {0} özet uyarı": "Today: {0} summary alerts",
+"Otomatik tekrar bugün {0}/{1}": "Automatic repeat today: {0}/{1}"
 },
 "h": {
 "2. Elinde ne var? <small>(birden çok seçebilirsin)</small>": "2. What do you have? <small>(you can pick several)</small>",

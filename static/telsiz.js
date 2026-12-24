@@ -19,6 +19,8 @@
     mine: document.querySelector("#telsizSayacSenden"),
     mineBox: document.querySelector("#telsizSayacSendenKutu"),
     closed: document.querySelector("#telsizSayacKapanan"),
+    todayAlerts: document.querySelector("#telsizBugunUyari"),
+    todayRepeat: document.querySelector("#telsizBugunTekrar"),
     off: document.querySelector("#telsizKapali"),
     list: document.querySelector("#telsizListe"),
     pulse: document.querySelector("#telsizNabiz"),
@@ -297,6 +299,9 @@
     ui.mine.textContent = String(count.senden || 0);
     ui.mineBox.classList.toggle("dikkat", (count.senden || 0) > 0);
     ui.closed.textContent = String(count.kapanan);
+    const today = data.bugun || {};
+    ui.todayAlerts.textContent = today.bildirim === false ? "Özet uyarı kapalı" : `Bugün ${today.uyari || 0} özet uyarı`;
+    ui.todayRepeat.textContent = today.tekrar_acik ? `Otomatik tekrar bugün ${today.tekrar || 0}/${today.tekrar_sinir || 10}` : "Otomatik tekrar kapalı";
     ui.off.hidden = Boolean(data.acik);
     const all = Array.isArray(data.mesajlar) ? data.mesajlar : [];
     const rows = state.filter ? all.filter((row) => row.kimden === state.filter || row.kime === state.filter) : all;

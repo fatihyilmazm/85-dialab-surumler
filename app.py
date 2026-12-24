@@ -8979,6 +8979,55 @@ def _telsiz_durum(args, kaynak):
     return "Telsiz durumu", False, lambda: telsiz_tara()["ozet"]
 
 
+def _telsiz_ayar(args, kaynak):
+    """bildirim: tek özet uyarı ve günlük rapor (Şef sohbetine; model çağrısı yok; varsayılan açık).
+    tekrar: otomatik tekrar (ALDIM gelmeyen mesaj bir kez yeniden yazılır; varsayılan KAPALI). Tekrarı açmak kullanıcı dokunuşu ister (alıcının çağrısı harcanır); kapatmak kartsız."""
+    which = _secim(args, 0, ("bildirim", "tekrar"), "Ayar")
+    on = _acik(args, 1)
+    if which == "bildirim":
+        return "Telsiz uyarısı ve günlük rapor " + ("açılsın" if on else "kapansın"), False, lambda: telsiz_ayar_yaz(bildirim=on)
+    text = (
+        f"Telsizde ALDIM gelmeyen mesaj bir kez yeniden yazılsın (günde en çok {TELSIZ_TEKRAR_GUNLUK}; her tekrar alıcının bir çağrısını harcar)"
+        if on else "Telsizde otomatik tekrar kapansın"
+    )
+    return text, on, lambda: telsiz_ayar_yaz(tekrar=on)
+
+
+def _telsiz_tekrar(args, kaynak):
+    """"Şuna yeniden sor": cevap bekleyen bir mesajın tekrarı yazılır (alıcının bir çağrısı harcanır; her seferinde kart)."""
+    entry = telsiz_acik_istek(_al(args, 0, "Mesaj numarası"))
+
+    def run():
+        copy = telsiz_tekrar_yaz(entry, time.time())
+        if not copy:
+            raise ValueError("Defter yazılamadı.")
+        return f"{telsiz_ad_oku(entry['kime'])} için yeniden yazıldı"
+
+    return f"“{telsiz_konu(entry) or entry['no']}” mesajı {telsiz_ad_oku(entry['kime'])} için yeniden sorulsun (alıcının bir çağrısı harcanır)", False, run
+
+
+def _telsiz_devret(args, kaynak):
+    """"Bunu şuna ver": cevap bekleyen mesaj bilinen başka bir çağrı adına gider, ilk mesaj YÖNLENDİR ile kapanır (her seferinde kart)."""
+    entry = telsiz_acik_istek(_al(args, 0, "Mesaj numarası"))
+    target = telsiz_ad(_al(args, 1, "Yeni çağrı adı"))
+    reason = telsiz_yonlendirme_engeli(entry, target)
+    if reason:
+        raise ValueError(reason[0].upper() + reason[1:] + ".")
+
+    def run():
+        with TELSIZ_KILIT:
+            forwarded = telsiz_ilet(entry, target)
+            if not forwarded:
+                raise ValueError("Defter yazılamadı.")
+            telsiz_yaz(
+                "dialab", entry["kimden"], "yonlendir",
+                f"YÖNLENDİR {entry['no']}: {target}\nYeni numara: {forwarded}\nDevredildi: kullanıcının isteğiyle.", yanit=False, yanit_no=entry["no"],
+            )
+        return f"{telsiz_ad_oku(target)} adına gitti"
+
+    return f"“{telsiz_konu(entry) or entry['no']}” mesajı {telsiz_ad_oku(entry['kime'])} yerine {telsiz_ad_oku(target)} adına verilsin", False, run
+
+
 # ad, değerler (Moderatör istemine girer: kısa tut), plan, risk, köprüde her zaman kart
 _yonet("uygulama.bildirim", "ac|kapat", _bildirim)
 _yonet("uygulama.uzunluk", "|".join(konular.UZUNLUK_IDS), _uzunluk)
@@ -9037,10 +9086,13 @@ _yonet("kopru.oda_proje_ac", "ac|kapat", _kopru_izin("yonet", "Claude oda ve pro
 _yonet("kopru.ayar_yetkisi", "ac|kapat", _kopru_izin("ayar", "Claude ayarları değiştirebilsin"), ayricalik=True)
 _yonet("kopru.yaz", "başlık, metin", _kopru_yazi, ayricalik=True)
 _yonet("kopru.uyandir", "(gizli; kullanıcı girer)", _gizli, risk="y")
-_yonet("telsiz.ad", "çağrı adı, proje, oda, kişi (oda ve kişi boş olabilir)", _telsiz_ad, ayricalik=True)
-_yonet("telsiz.ad_sil", "çağrı adı", _telsiz_ad_sil, risk="o")
-_yonet("telsiz.rol", "çağrı adı, rol metni (en çok 200 karakter; yok = kartı kaldır), insan (yalnız kişi için)", _telsiz_rol)
+_yonet("telsiz.ad", "ad, proje, oda, kişi", _telsiz_ad, ayricalik=True)
+_yonet("telsiz.ad_sil", "ad", _telsiz_ad_sil, risk="o")
+_yonet("telsiz.rol", "ad, rol ≤200 ya da yok, insan", _telsiz_rol)
 _yonet("telsiz.durum", "", _telsiz_durum)
+_yonet("telsiz.ayar", "bildirim|tekrar, ac|kapat", _telsiz_ayar, ayricalik=True)
+_yonet("telsiz.tekrar", "no ya da sonu: 2301-01", _telsiz_tekrar, risk="o")
+_yonet("telsiz.devret", "no, yeni ad", _telsiz_devret, risk="o")
 _yonet("gelistirici.ayar", "acik|motor|yayin, değer", _gel_ayar, ayricalik=True)
 _yonet("gelistirici.iptal", "", _gel_iptal)
 _yonet("gelistirici.yayinla", "", _gel_yayinla, risk="o")
@@ -14066,7 +14118,15 @@ TELSIZ_ADLAR_MAX = 30
 TELSIZ_ROL_MAX = 200  # rol kartı metni
 TELSIZ_ROLLER_MAX = 40
 TELSIZ_SON_IZ_MAX = 200
+TELSIZ_UYARI_ARALIK = 900  # sn: tek özet uyarı en çok 15 dakikada bir (0.80.0)
+TELSIZ_UYARI_SEVIYE = 3  # teşhis basamağı ve üstü "takılı" sayılır (kontrol basamağı yalnız ekranda)
+TELSIZ_TEKRAR_GUNLUK = 10  # günde en çok bu kadar otomatik tekrar (alıcının bir çağrısını harcar)
+TELSIZ_TEKRAR_SEVIYE = 2  # ALDIM gelmeden 60 sn (kontrol basamağı) geçtiyse
+TELSIZ_TEKRAR_YAS = 3600  # bir saatten eskiye otomatik tekrar yazılmaz
+TELSIZ_TEKRARLANAN_MAX = 300
+TELSIZ_RAPOR_SAAT = 21  # günlük rapor yerel saatle 21:00'den sonra, günde bir kez
 TELSIZ_KILIT = threading.RLock()
+TELSIZ_POSTA: list[str] = []  # Şef sohbetine yazılacaklar: kilit açıldıktan sonra gönderilir (kilit sırası bozulmasın)
 TELSIZ_ONBELLEK: dict[str, Any] = {}
 TELSIZ_SON: dict[str, Any] = {"veri": None, "gorev": False}
 TELSIZ_OZET: dict[str, Any] = {"metin": "", "t": 0.0}
@@ -14095,6 +14155,9 @@ Alıcı (Claude, Codex ya da bir Dialab odası) cevabını AYRI bir dosyaya yaza
 Basamaklar (cevap gelmedikçe): 10 sn ALDIM gecikti, 60 sn kontrol, 3 dk teşhis, 10 dk yükselt. ALDIM geldikten sonra cevap süresi (varsayılan 2 dk) dolunca gecikti, 1 dk sonra teşhis, 8 dk sonra yükselt; İLERLEME gelmeye devam ettikçe süre yeniden sayılır.
 Anlık özet `OZET.md` dosyasındadır: tek cümle, "Senden beklenen" (kullanıcıya sorulan, cevap bekleyen), "Kimde ne bekliyor", "Kim ne iş yapar" (rol kartları), kimin son izi ne zaman. Merkez gibi uzaktan yöneten bir Claude önce bu dosyayı okur; Dialab açıkken yarım dakikada bir tazelenir.
 Rol kartı: `YONET: telsiz.rol | çağrı adı | rol metni | insan` (insan yalnız kişi içindir). Merkezin ya da başkasının mesajı da aynı biçimde bu klasöre yazılır; Telsiz ekranındaki haritada görünür.
+
+Bildirimler (Dialab açıkken, model çağırmadan): tıkanan mesaj için Şef sohbetine TEK özet uyarı (en çok 15 dakikada bir, mesaj başına değil) ve akşam 21:00'den sonra günlük rapor (`RAPOR.md`, gövde yok).
+Otomatik tekrar (varsayılan KAPALI; kullanıcı açar, günde en çok 10): 60 sn geçtiği halde ALDIM gelmeyen mesaj bir kez tekrar yazılır: aynı kimden/kime/tür, başlıkta `tekrar: <asıl no>`, gövdenin ilk satırı `TEKRAR`. Bu aynı mesajdır: `ALDIM`/`BİTTİ` asıl numarayla ya da bu numarayla yazılabilir, ikisi de asıl mesaja sayılır.
 
 Dialab odalarına mesaj: çağrı adı Dialab'da bir odaya bağlanmışsa (YONET: telsiz.ad | çağrı adı | proje | oda | kişi) Dialab ALDIM'ı kendisi yazar ve mesajı o odaya görev olarak verir.
 Görev yine kullanıcının onay kartını (ya da Onaysız ayarını ve çağrı sınırlarını) bekler; odanın cevabı BİTTİ olarak buraya düşer. gelen/ klasörüne bırakılan her görev de buraya kaydedilir.
@@ -14247,6 +14310,7 @@ def telsiz_durum_oku() -> dict[str, Any]:
     done = raw.get("yonlendirilen")
     tasks = raw.get("gorev_no")
     traces = raw.get("son_iz")
+    repeated = raw.get("tekrarlanan")
     return {
         "yonlendirilen": [s for s in done if isinstance(s, str)][-500:] if isinstance(done, list) else [],
         "gorev_no": {k: v for k, v in tasks.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(tasks, dict) else {},
@@ -14255,6 +14319,28 @@ def telsiz_durum_oku() -> dict[str, Any]:
             for k, v in traces.items()
             if isinstance(k, str) and isinstance(v, dict) and isinstance(v.get("t"), (int, float))
         } if isinstance(traces, dict) else {},
+        "uyari": telsiz_uyari_oku(raw.get("uyari")),
+        "tekrar": telsiz_gunluk_oku(raw.get("tekrar")),
+        "tekrarlanan": {k: v for k, v in repeated.items() if isinstance(k, str) and isinstance(v, str) and TELSIZ_NO_RE.match(k) and TELSIZ_NO_RE.match(v)} if isinstance(repeated, dict) else {},  # tekrar no -> asıl no
+        "rapor": raw["rapor"] if isinstance(raw.get("rapor"), str) else "",
+    }
+
+
+def telsiz_gunluk_oku(raw: Any) -> dict[str, Any]:
+    """{"gun": "YYYY-AA-GG", "n": sayı}: günlük sayaç (otomatik tekrar). Bozuksa sıfır."""
+    if isinstance(raw, dict) and isinstance(raw.get("gun"), str) and isinstance(raw.get("n"), int) and raw["n"] >= 0:
+        return {"gun": raw["gun"][:10], "n": raw["n"]}
+    return {"gun": "", "n": 0}
+
+
+def telsiz_uyari_oku(raw: Any) -> dict[str, Any]:
+    """Son özet uyarı: zaman, o an takılı olanların numaraları ve günlük sayaç."""
+    raw = raw if isinstance(raw, dict) else {}
+    nos = raw.get("set")
+    return {
+        "t": float(raw["t"]) if isinstance(raw.get("t"), (int, float)) else 0.0,
+        "set": [n for n in nos if isinstance(n, str) and TELSIZ_NO_RE.match(n)][-100:] if isinstance(nos, list) else [],
+        **telsiz_gunluk_oku(raw),
     }
 
 
@@ -14262,7 +14348,11 @@ def telsiz_durum_yaz(state: dict[str, Any]) -> None:
     tasks = dict(list(state["gorev_no"].items())[-500:])
     traces = dict(sorted(state["son_iz"].items(), key=lambda kv: kv[1]["t"])[-TELSIZ_SON_IZ_MAX:])
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(DATA_DIR / TELSIZ_DURUM_DOSYASI, {"yonlendirilen": state["yonlendirilen"][-500:], "gorev_no": tasks, "son_iz": traces})
+    repeated = dict(list(state["tekrarlanan"].items())[-TELSIZ_TEKRARLANAN_MAX:])
+    atomic_write_json(DATA_DIR / TELSIZ_DURUM_DOSYASI, {
+        "yonlendirilen": state["yonlendirilen"][-500:], "gorev_no": tasks, "son_iz": traces,
+        "uyari": state["uyari"], "tekrar": state["tekrar"], "tekrarlanan": repeated, "rapor": state["rapor"],
+    })
 
 
 def telsiz_gorev_no(stem: str) -> str:
@@ -14294,9 +14384,35 @@ def telsiz_adlar_yaz(names: Any) -> dict[str, dict[str, str]]:
         if not isinstance(row, dict) or not isinstance(row.get("proje"), str) or not row["proje"].strip():
             raise ValueError(f"“{name}” için proje adı gerekli.")
         clean[name] = {k: gelen_deger(str(row.get(k) or ""), 80) for k in ("proje", "oda", "kisi")}
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(DATA_DIR / TELSIZ_AYAR, {"adlar": clean, "roller": telsiz_roller()})
+    telsiz_dosya_yaz(adlar=clean)
     return clean
+
+
+def telsiz_ayar() -> dict[str, bool]:
+    """Bildirim (tek özet uyarı + günlük rapor; varsayılan AÇIK) ve otomatik tekrar (varsayılan KAPALI). telsiz.json "ayar"."""
+    try:
+        raw = json.loads((DATA_DIR / TELSIZ_AYAR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    row = raw.get("ayar") if isinstance(raw, dict) else None
+    row = row if isinstance(row, dict) else {}
+    return {"bildirim": row.get("bildirim") is not False, "tekrar": row.get("tekrar") is True}
+
+
+def telsiz_ayar_yaz(**degisen: bool) -> dict[str, bool]:
+    new = {**telsiz_ayar(), **{k: bool(v) for k, v in degisen.items() if k in ("bildirim", "tekrar")}}
+    telsiz_dosya_yaz(ayar=new)
+    return new
+
+
+def telsiz_dosya_yaz(*, adlar: Any = None, roller: Any = None, ayar: Any = None) -> None:
+    """telsiz.json tek dosyadır (adlar, roller, ayar): biri yazılırken ötekiler olduğu gibi korunur."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / TELSIZ_AYAR, {
+        "adlar": telsiz_adlar() if adlar is None else adlar,
+        "roller": telsiz_roller() if roller is None else roller,
+        "ayar": telsiz_ayar() if ayar is None else ayar,
+    })
 
 
 def telsiz_roller() -> dict[str, dict[str, Any]]:
@@ -14316,8 +14432,7 @@ def telsiz_roller() -> dict[str, dict[str, Any]]:
 def telsiz_roller_yaz(cards: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     if len(cards) > TELSIZ_ROLLER_MAX:
         raise ValueError(f"En çok {TELSIZ_ROLLER_MAX} rol kartı olabilir.")
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(DATA_DIR / TELSIZ_AYAR, {"adlar": telsiz_adlar(), "roller": cards})
+    telsiz_dosya_yaz(roller=cards)
     return cards
 
 
@@ -14406,6 +14521,7 @@ def telsiz_yaz(
     sure: int | None = None,
     yanit_no: str = "",
     zincir: Any = (),
+    tekrar: str = "",
     zaman: float | None = None,
 ) -> str | None:
     """Deftere bir mesaj yazar (numarayı kendisi verir). Klasör yoksa, ad ya da metin geçersizse sessizce None."""
@@ -14431,6 +14547,7 @@ def telsiz_yaz(
                     f"TELSİZ {no} | kimden: {sender} | kime: {target} | kopya: {copies} | tür: {TELSIZ_TURLER[kind]} | "
                     f"yanıt: {'evet' if wants else 'hayır'} | süre: {f'{sure} sn' if sure else '—'} | yanıt-no: {yanit_no or '—'} | onay: yok"
                     + (f" | zincir: {chain}" if chain else "")
+                    + (f" | tekrar: {tekrar}" if TELSIZ_NO_RE.match(tekrar or "") else "")
                 )
                 temp = folder / f".{no}.tmp"
                 temp.write_text(head + "\n" + body + "\n", encoding="utf-8")
@@ -14462,16 +14579,19 @@ def telsiz_bilinen(entries: dict[str, dict[str, Any]] | None = None) -> list[str
     return sorted(names)
 
 
-def telsiz_satirlar(entries: dict[str, dict[str, Any]], simdi: float, gorev_neden: Any = None) -> list[dict[str, Any]]:
-    """Her istek için durum satırı: açık mı, hangi basamakta, kaç saniyedir. Model çağırmaz, dosya yazmaz."""
+def telsiz_satirlar(entries: dict[str, dict[str, Any]], simdi: float, gorev_neden: Any = None, kopyalar: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Her istek için durum satırı: açık mı, hangi basamakta, kaç saniyedir. Model çağırmaz, dosya yazmaz.
+    kopyalar (tekrar no -> asıl no): Dialab'ın yazdığı tekrarlar ayrı satır olmaz; onlara gelen cevap asıl mesaja sayılır."""
+    copies = kopyalar or {}
     lower = {no.lower(): no for no in entries}
     threads: dict[str, list[dict[str, Any]]] = {}
     for entry in entries.values():
         if entry["tip"] in ("aldim", "ilerleme", "bitti", "yonlendir") and lower.get(entry["ref"].lower()):
-            threads.setdefault(lower[entry["ref"].lower()], []).append(entry)
+            owner = lower[entry["ref"].lower()]
+            threads.setdefault(copies.get(owner, owner), []).append(entry)
     rows: list[dict[str, Any]] = []
     for no, entry in entries.items():
-        if entry["tip"] not in ("istek", "bilgi"):
+        if entry["tip"] not in ("istek", "bilgi") or no in copies:
             continue
         age = max(0.0, simdi - entry["zaman"])
         row = {
@@ -14577,14 +14697,21 @@ def telsiz_nabiz(state: dict[str, Any], rows: list[dict[str, Any]], names: dict[
     return result
 
 
-def telsiz_arsivle(folder: Path, entries: dict[str, dict[str, Any]], rows: list[dict[str, Any]], broken: list[dict[str, Any]], simdi: float) -> set[str]:
-    """Kapanıp bir gün geçen konuşmaları (istek + cevaplar), yedi günden eski izlenmeyenleri ve sahipsiz cevapları arsiv/ klasörüne alır."""
+def telsiz_arsivle(
+    folder: Path, entries: dict[str, dict[str, Any]], rows: list[dict[str, Any]], broken: list[dict[str, Any]], simdi: float, kopyalar: dict[str, str] | None = None,
+) -> set[str]:
+    """Kapanıp bir gün geçen konuşmaları (istek + cevaplar), yedi günden eski izlenmeyenleri ve sahipsiz cevapları arsiv/ klasörüne alır.
+    Tekrar kopyaları (kopyalar: tekrar no -> asıl no) ve onlara gelen cevaplar asıl mesajla birlikte gider."""
+    copies = kopyalar or {}
     lower = {no.lower(): no for no in entries}
-    thread_files: dict[str, list[dict[str, Any]]] = {no: [entry] for no, entry in entries.items() if entry["tip"] in ("istek", "bilgi")}
+    thread_files: dict[str, list[dict[str, Any]]] = {no: [entry] for no, entry in entries.items() if entry["tip"] in ("istek", "bilgi") and no not in copies}
     orphans: list[dict[str, Any]] = []
     for entry in entries.values():
-        if entry["tip"] in ("aldim", "ilerleme", "bitti", "yonlendir"):
+        if entry["no"] in copies and copies[entry["no"]] in thread_files:
+            thread_files[copies[entry["no"]]].append(entry)
+        elif entry["tip"] in ("aldim", "ilerleme", "bitti", "yonlendir"):
             owner = lower.get(entry["ref"].lower())
+            owner = copies.get(owner, owner)
             (thread_files[owner] if owner in thread_files else orphans).append(entry)
     moving: list[str] = []
     gone: set[str] = set()
@@ -14627,7 +14754,7 @@ def telsiz_oda_isle(folder: Path, entries: dict[str, dict[str, Any]], simdi: flo
     lower = {no.lower(): no for no in entries}
     acked = {lower.get(e["ref"].lower()) for e in entries.values() if e["tip"] in ("aldim", "bitti", "yonlendir")}
     for no, entry in sorted(entries.items(), key=lambda kv: kv[1]["zaman"]):
-        if entry["tip"] != "istek" or entry["kime"] not in names or no in state["yonlendirilen"] or simdi - entry["zaman"] > TELSIZ_YONLENDIR_YAS:
+        if entry["tip"] != "istek" or entry["kime"] not in names or no in state["yonlendirilen"] or no in state["tekrarlanan"] or simdi - entry["zaman"] > TELSIZ_YONLENDIR_YAS:
             continue
         target = names[entry["kime"]]
         topic = _find_topic(target["proje"], {})
@@ -14701,26 +14828,36 @@ def telsiz_yonlendirme_satiri(text: str) -> str | None:
     return None
 
 
+def telsiz_yonlendirme_engeli(entry: dict[str, Any], target: str) -> str:
+    """Mesaj bu adrese yönlendirilemiyorsa nedeni (yoksa boş): oda cevabındaki YÖNLENDİR ve sesle devretme aynı kuralı kullanır."""
+    if not target:
+        return "çağrı adı okunamadı"
+    if target == entry["kime"]:
+        return "mesaj kendisine yönlendirilemez"
+    if target == entry["kimden"]:
+        return "mesaj gönderene geri yönlendirilemez"
+    if len(entry["zincir"]) >= TELSIZ_ZINCIR_MAX or target in entry["zincir"]:
+        return "mesaj bu ağda zaten çok el değiştirdi"
+    if target not in telsiz_bilinen():
+        return f"“{target}” diye bir çağrı adı tanımıyorum (bilinenler: {', '.join(telsiz_bilinen()[:8]) or 'yok'})"
+    return ""
+
+
+def telsiz_ilet(entry: dict[str, Any], target: str) -> str | None:
+    """Mesajı yeni alıcıya yeni numarayla yazar (aynı gönderen, aynı tür, zincire eski alıcı eklenir)."""
+    return telsiz_yaz(
+        entry["kimden"], target, entry["tur"], entry["metin"] or telsiz_konu(entry) or entry["no"], kopya=entry["kopya"],
+        sure=entry["sure"], zincir=[*entry["zincir"], entry["kime"]],
+    )
+
+
 def telsiz_yonlendir(entry: dict[str, Any], hedef_ham: str, metin: str) -> None:
     """Oda "bu bana ait değil" dedi: mesaj, bilinen bir çağrı adına yeni numarayla (zincirli) gider; gönderene YÖNLENDİR cevabı yazılır."""
     target = telsiz_ad(hedef_ham)
-    reason = ""
-    if not target:
-        reason = "çağrı adı okunamadı"
-    elif target == entry["kime"]:
-        reason = "mesaj kendisine yönlendirilemez"
-    elif target == entry["kimden"]:
-        reason = "mesaj gönderene geri yönlendirilemez"
-    elif len(entry["zincir"]) >= TELSIZ_ZINCIR_MAX or target in entry["zincir"]:
-        reason = "mesaj bu ağda zaten çok el değiştirdi"
-    elif target not in telsiz_bilinen():
-        reason = f"“{target}” diye bir çağrı adı tanımıyorum (bilinenler: {', '.join(telsiz_bilinen()[:8]) or 'yok'})"
+    reason = telsiz_yonlendirme_engeli(entry, target)
     forwarded = None
     if not reason:
-        forwarded = telsiz_yaz(
-            entry["kimden"], target, entry["tur"], entry["metin"] or telsiz_konu(entry) or entry["no"], kopya=entry["kopya"],
-            sure=entry["sure"], zincir=[*entry["zincir"], entry["kime"]],
-        )
+        forwarded = telsiz_ilet(entry, target)
         reason = "" if forwarded else "defter yazılamadı"
     if reason:
         telsiz_cevap(entry, "BİTTİ", f"Yönlendirilemedi: {reason}.\n\n{metin.strip()[:800]}")
@@ -14792,8 +14929,11 @@ def telsiz_ozet_metni(veri: dict[str, Any]) -> str:
     humans = {ad for ad, card in cards.items() if card.get("insan")}
     open_rows = [r for r in rows if r["durum"] == "acik"]
     lines = ["# Telsiz özeti", "", veri["ozet"], "",
-             "Bu dosya yalnız Dialab açıkken güncellenir: en alttaki \"Güncelleme\" saati eskiyse Dialab kapalıdır, aşağıdakiler eski olabilir.", "",
-             "## Senden beklenen", ""]
+             "Bu dosya yalnız Dialab açıkken güncellenir: en alttaki \"Güncelleme\" saati eskiyse Dialab kapalıdır, aşağıdakiler eski olabilir.", ""]
+    today = veri.get("bugun")
+    if today:
+        lines += [f"Bugün: {today['uyari']} özet uyarı; otomatik tekrar {today['tekrar']}/{today['tekrar_sinir']} ({'açık' if today['tekrar_acik'] else 'kapalı'}).", ""]
+    lines += ["## Senden beklenen", ""]
     if not humans:
         lines.append("- Senin çağrı adın tanımlı değil. Tanımla: `YONET: telsiz.rol | <çağrı adın> | <rolün> | insan`.")
     else:
@@ -14835,14 +14975,190 @@ def telsiz_ozet_yaz(folder: Path, veri: dict[str, Any]) -> None:
         return
 
 
+def telsiz_gun(simdi: float) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(simdi))
+
+
+def telsiz_gunluk(sayac: dict[str, Any], simdi: float) -> int:
+    """Günlük sayaç bugüne aitse sayısı, değilse 0."""
+    return sayac["n"] if sayac["gun"] == telsiz_gun(simdi) else 0
+
+
+def telsiz_tekrar_yaz(entry: dict[str, Any], simdi: float, state: dict[str, Any] | None = None) -> str | None:
+    """Mesajın tekrarı: aynı gönderen, alıcı, tür ve süre; başlıkta `tekrar: <asıl no>`, gövdenin ilk satırı TEKRAR.
+    Dialab'ın durumunda (tekrar no -> asıl no) saklanır: state verilirse yalnız onda (yazmak çağırana kalır), verilmezse dosyaya da yazılır."""
+    wait = telsiz_sure_duz(max(0, int(simdi - entry["zaman"])))
+    body = (
+        f"TEKRAR: {entry['no']} numaralı mesaj {wait} önce gönderildi, ALDIM gelmedi. Bu aynı mesajdır, iki kez yapma: "
+        f"önce aldığını `ALDIM {entry['no']}` diye yaz, sonra işi yap.\n\n{entry['metin'] or telsiz_konu(entry) or entry['no']}"
+    )
+    with TELSIZ_KILIT:
+        copy = telsiz_yaz(entry["kimden"], entry["kime"], entry["tur"], body, kopya=entry["kopya"], yanit=entry["yanit"], sure=entry["sure"], tekrar=entry["no"])
+        if copy:
+            saved = state if state is not None else telsiz_durum_oku()
+            saved["tekrarlanan"][copy] = entry["no"]
+            if state is None:
+                telsiz_durum_yaz(saved)
+    return copy
+
+
+def telsiz_otomatik_tekrar(rows: list[dict[str, Any]], entries: dict[str, dict[str, Any]], state: dict[str, Any], simdi: float) -> bool:
+    """Ayar açıksa: ALDIM gelmeden 60 sn geçen (bir saatten genç) mesaja BİR kez tekrar yazar; günde en çok 10. Bilgi, Dialab odası ve kişi kartlı adlar tekrar edilmez.
+    Model çağırmaz; maliyeti alıcının bir çağrısıdır ve ekranda "bugün n/10" diye yazar."""
+    if not telsiz_ayar()["tekrar"]:
+        return False
+    names, cards = telsiz_adlar(), telsiz_roller()
+    used = telsiz_gunluk(state["tekrar"], simdi)
+    done = set(state["tekrarlanan"].values())
+    changed = False
+    for row in sorted(rows, key=lambda r: -r["gecen"]):
+        if used >= TELSIZ_TEKRAR_GUNLUK:
+            break
+        if row["durum"] != "acik" or row["asama"] != "aldim_bekliyor" or row["seviye"] < TELSIZ_TEKRAR_SEVIYE or row["gecen"] > TELSIZ_TEKRAR_YAS:
+            continue
+        if row["no"] in done or row["kime"] in names or cards.get(row["kime"], {}).get("insan") or row["no"] not in entries:
+            continue
+        copy = telsiz_tekrar_yaz(entries[row["no"]], simdi, state)
+        if copy:
+            done.add(row["no"])
+            used += 1
+            changed = True
+    if changed:
+        state["tekrar"] = {"gun": telsiz_gun(simdi), "n": used}
+    return changed
+
+
+def telsiz_uyari(rows: list[dict[str, Any]], state: dict[str, Any], simdi: float) -> bool:
+    """Tek özet uyarı: teşhis basamağına ya da ötesine YENİ bir mesaj girdiyse, son uyarıdan en az 15 dakika geçmişse Şef sohbetine bir cümle. Mesaj başına bildirim yok."""
+    if not telsiz_ayar()["bildirim"]:
+        return False
+    stuck = [r["no"] for r in rows if r["durum"] == "acik" and r["seviye"] >= TELSIZ_UYARI_SEVIYE]
+    last = state["uyari"]
+    if not [no for no in stuck if no not in last["set"]]:
+        if len([no for no in last["set"] if no in stuck]) != len(last["set"]):
+            last["set"] = [no for no in last["set"] if no in stuck]  # çözülenler listeden düşer
+            return True
+        return False
+    if simdi - last["t"] < TELSIZ_UYARI_ARALIK:
+        return False
+    state["uyari"] = {"t": simdi, "set": stuck[-100:], "gun": telsiz_gun(simdi), "n": telsiz_gunluk(last, simdi) + 1}
+    TELSIZ_POSTA.append(f"Telsiz uyarısı: {telsiz_ozet_cumle(rows)} Ayrıntı için Telsiz ekranına bak.")
+    return True
+
+
+def telsiz_rapor_metni(rows: list[dict[str, Any]], state: dict[str, Any], simdi: float) -> str:
+    """Bugünün sayıları: gövde ve konu yok. Boş döner: bugün hiç istek yok."""
+    gun = telsiz_gun(simdi)
+    today = [r for r in rows if r["durum"] != "bilgi" and telsiz_gun(r["zaman"]) == gun]
+    if not today:
+        return ""
+    answered = [r for r in today if r["durum"] == "kapandi"]
+    waiting = [r for r in today if r["durum"] in ("acik", "eski")]
+    acks = [r["aldim_sn"] for r in today if r["aldim_sn"] is not None]
+    answers = [r["yanit_sn"] for r in answered if r["yanit_sn"] is not None]
+    parts = [f"Telsiz günlük raporu: bugün {len(today)} mesaj, {len(answered)} cevaplandı, {len(waiting)} cevapsız."]
+    if acks or answers:
+        parts.append(
+            " ".join(filter(None, (
+                f"ALDIM ortalama {telsiz_sure_duz(round(sum(acks) / len(acks)))}." if acks else "",
+                f"Cevap ortalama {telsiz_sure_duz(round(sum(answers) / len(answers)))}." if answers else "",
+            )))
+        )
+    ayar = telsiz_ayar()
+    parts.append(
+        f"Uyarı {telsiz_gunluk(state['uyari'], simdi)}. Otomatik tekrar {telsiz_gunluk(state['tekrar'], simdi)}/{TELSIZ_TEKRAR_GUNLUK}"
+        f" ({'açık' if ayar['tekrar'] else 'kapalı'}); her biri alıcıda bir çağrı. Dialab'ın kendi model çağrısı: 0."
+    )
+    return " ".join(parts)
+
+
+def telsiz_rapor(rows: list[dict[str, Any]], state: dict[str, Any], folder: Path, simdi: float) -> bool:
+    """Günde bir kez, yerel saatle 21:00'den sonra: Şef sohbetine ve RAPOR.md'ye bugünün özeti (bugün istek yoksa yazılmaz)."""
+    gun = telsiz_gun(simdi)
+    if not telsiz_ayar()["bildirim"] or state["rapor"] == gun or time.localtime(simdi).tm_hour < TELSIZ_RAPOR_SAAT:
+        return False
+    text = telsiz_rapor_metni(rows, state, simdi)
+    if not text:
+        return False
+    state["rapor"] = gun
+    try:
+        (folder / "RAPOR.md").write_text(f"# Telsiz günlük raporu\n\n{text}\n\nGüncelleme: {time.strftime('%d.%m.%Y %H:%M', time.localtime(simdi))}\n", encoding="utf-8")
+    except OSError:
+        pass
+    TELSIZ_POSTA.append(text)
+    return True
+
+
+def telsiz_bugun(state: dict[str, Any], simdi: float) -> dict[str, Any]:
+    """Ekranda ve ham veride görünen bugünkü sayılar (yalnız tam sayı ve açık/kapalı)."""
+    ayar = telsiz_ayar()
+    return {
+        "uyari": telsiz_gunluk(state["uyari"], simdi), "tekrar": telsiz_gunluk(state["tekrar"], simdi),
+        "tekrar_sinir": TELSIZ_TEKRAR_GUNLUK, "tekrar_acik": ayar["tekrar"], "bildirim": ayar["bildirim"],
+    }
+
+
+def telsiz_posta_gonder() -> None:
+    """Biriken uyarı ve raporlar Şef sohbetine yazılır (kilit dışında; sohbet yoksa ya da hata varsa taramayı bozmaz)."""
+    with TELSIZ_KILIT:
+        waiting = TELSIZ_POSTA[:]
+        TELSIZ_POSTA.clear()
+    for text in waiting:
+        try:
+            front_post(text)
+        except Exception:  # sohbet yazılamadıysa tarama yine de çalışsın
+            pass
+
+
+def telsiz_mesaj_bul(text: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Sesle söylenen numara: tamamı ya da sonu ("2301-01"). Dönen: mesaj ve durum satırı. Bulunamazsa ya da birden çok eşleşirse ValueError."""
+    key = (text or "").strip().lower()
+    if not key:
+        raise ValueError("Mesaj numarası eksik.")
+    folder = telsiz_klasor()
+    if folder is None:
+        raise ValueError("Telsiz kapalı: köprü klasörü seçilmemiş.")
+    now = time.time()
+    copies = telsiz_durum_oku()["tekrarlanan"]
+    entries = {no: e for no, e in telsiz_oku(folder, now)[0].items() if no not in copies}
+    found = [e for no, e in entries.items() if e["tip"] in ("istek", "bilgi") and no.lower().endswith(key)]
+    if not found:
+        raise ValueError(f"“{text.strip()}” numaralı mesajı bulamadım.")
+    if len(found) > 1:
+        raise ValueError(f"“{text.strip()}” birden çok mesaja uyuyor; numaranın daha çok kısmını yaz.")
+    row = next(r for r in telsiz_satirlar(entries, now, None, copies) if r["no"] == found[0]["no"])
+    return found[0], row
+
+
+def telsiz_acik_istek(text: str) -> dict[str, Any]:
+    """Tekrar ve devretme için: cevap bekleyen, Dialab odasında olmayan bir istek."""
+    entry, row = telsiz_mesaj_bul(text)
+    if entry["tip"] == "bilgi":
+        raise ValueError("Bilgi mesajına cevap beklenmez; tekrar ya da devir gerekmez.")
+    if row["durum"] == "kapandi":
+        raise ValueError("Bu mesaj zaten cevaplandı.")
+    if row["durum"] != "acik":
+        raise ValueError("Bu mesaj bir günden eski, artık izlenmiyor.")
+    if entry["kime"] in telsiz_adlar():
+        raise ValueError(f"Bu mesaj Dialab odasında ({telsiz_ad_oku(entry['kime'])}); kullanıcı kartı ya da çağrı sınırı bekliyor olabilir, buradan tekrar edilmez.")
+    return entry
+
+
 def telsiz_bos(acik: bool = False) -> dict[str, Any]:
     return {"acik": acik, "mesajlar": [], "nabiz": [], "adlar": telsiz_adlar(), "roller": telsiz_roller(), "hatali": [],
             "sayac": {"acik": 0, "takili": 0, "kapanan": 0, "senden": 0},
+            "bugun": telsiz_bugun(telsiz_durum_oku(), time.time()),
             "ozet": "Telsiz kapalı: köprü klasörü seçilmemiş." if not acik else "Telsizde açık mesaj yok.", "zaman": int(time.time())}
 
 
 def telsiz_tara(simdi: float | None = None) -> dict[str, Any]:
-    """Defteri bir kez tarar: odalara ALDIM ve görev verir, basamakları hesaplar, eskiyi arsive alır, OZET.md'yi tazeler. Model çağırmaz."""
+    """Defteri bir kez tarar: odalara ALDIM ve görev verir, basamakları hesaplar, eskiyi arsive alır, OZET.md'yi tazeler, uyarı ve raporu Şef sohbetine yazar. Model çağırmaz."""
+    data = telsiz_tara_ic(simdi)
+    telsiz_posta_gonder()
+    return data
+
+
+def telsiz_tara_ic(simdi: float | None = None) -> dict[str, Any]:
     now = time.time() if simdi is None else simdi
     with TELSIZ_KILIT:
         folder = telsiz_klasor()
@@ -14856,16 +15172,24 @@ def telsiz_tara(simdi: float | None = None) -> dict[str, Any]:
             if telsiz_oda_isle(folder, entries, now):
                 entries, broken = telsiz_oku(folder, now)
             state = telsiz_durum_oku()
+            copies = state["tekrarlanan"]
             traces = state["son_iz"]
             before = dict(traces)
             for entry in entries.values():
+                if entry["no"] in copies:
+                    continue  # Dialab'ın yazdığı tekrar, gönderenin izi değildir
                 old = traces.get(entry["kimden"])
                 if old is None or entry["zaman"] > old["t"]:
                     traces[entry["kimden"]] = {"t": entry["zaman"], "tip": entry["tip"], "no": entry["no"]}
             if traces != before:
                 telsiz_durum_yaz(state)
-            rows = telsiz_satirlar(entries, now, lambda no: telsiz_neden_gorev(no, state))
-            gone = telsiz_arsivle(folder, entries, rows, broken, now)
+            rows = telsiz_satirlar(entries, now, lambda no: telsiz_neden_gorev(no, state), copies)
+            changed = telsiz_otomatik_tekrar(rows, entries, state, now)
+            changed = telsiz_uyari(rows, state, now) or changed
+            changed = telsiz_rapor(rows, state, folder, now) or changed
+            if changed:
+                telsiz_durum_yaz(state)
+            gone = telsiz_arsivle(folder, entries, rows, broken, now, copies)
         except OSError as exc:
             data = telsiz_bos(True)
             data["hata"] = temiz_hata(exc)
@@ -14886,6 +15210,7 @@ def telsiz_tara(simdi: float | None = None) -> dict[str, Any]:
             "hatali": [{"dosya": b["dosya"], "neden": b["neden"]} for b in broken if b["dosya"] not in {e["dosya"] for e in entries.values()}][:10],
             "sayac": {"acik": len(open_rows), "takili": len([r for r in open_rows if r["seviye"] >= 2]), "kapanan": len([r for r in rows if r["durum"] == "kapandi"]),
                       "senden": len([r for r in open_rows if r["kime"] in humans])},
+            "bugun": telsiz_bugun(state, now),
             "ozet": telsiz_ozet_cumle(rows),
             "zaman": int(now),
         }

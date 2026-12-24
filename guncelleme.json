@@ -1,12 +1,12 @@
 {
-  "surum": "0.79.0",
-  "notlar": "Telsiz ekranına harita görünümü ve \"Senden beklenen\" sayacı geldi; rol kartları (merkez, kişi) eklendi ve OZET.md artık kimde ne beklediğini ve senden beklenenleri tek dosyada yazıyor (model çağrısı yok).",
+  "surum": "0.80.0",
+  "notlar": "Telsizde tıkanma için tek özet uyarı (en çok 15 dakikada bir) ve akşam günlük rapor Şef sohbetine yazılıyor; ALDIM gelmeyen mesaja kapalı gelen, günde en çok 10 otomatik tekrar var; sesle \"şuna yeniden sor\" ve \"bunu şuna ver\" kartla çalışıyor (model çağrısı yok).",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "060e9f02b2c022122fc2c9fc4b8d62a738e8ed0eaf6999678c81b5c8a2dc89dc",
     "README.md": "0a0285db6165ed59675cf5b24083c99f27fcbdadb606f3c2e42ecfd12da1ac85",
-    "VERSION": "9ed2eb811f25f8b5408e71838c3412be5e1b94ff2206cf4cb771040a777ec025",
-    "app.py": "addccec9c4358a0f764e2b6a902577e2c5bc6ab4324a2a62bc57591faca52412",
+    "VERSION": "c5b722ad80eb4002720d2b0aa86b29b66877e7c765e88aa50a8633d303a65817",
+    "app.py": "b993be3179d30aae7ef05939205f53b56a61741f2527bb59fe3c202f27df9e14",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
     "konular.py": "e59134d28422c373b3eff19b5263393d526225d3386e671ea793a4f271859d0b",
@@ -14,12 +14,12 @@
     "static/arac.js": "6aade4325306f413733a229f74971972e9af352c3d4f72639787e9e25ae9b9bf",
     "static/arka_oda.js": "6c04d03f0b04e36f2593e3e1d5dc77955e8de640c8e030ce9509fb9394946e24",
     "static/baslangic.js": "fdae3813f77a349f5d4e555a58b9521c50c37857c842ca748301852a556be64f",
-    "static/degisiklikler.js": "3d8f8441c424ac0c6c7201360f5f2c0959f5a0bf705b10241e71983b90047bfe",
+    "static/degisiklikler.js": "5ff75f5d5b0da7c36ea0ad56ec54c6905659cf6fda25af4965632199c10319e0",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "85e967842ec2a823ee9d9638f3f5bb340ec72bb6ab7c329b0e5867ae9f2da3b5",
+    "static/dil_en.js": "5404e3a60d749622c0558d7015233500bf5cbc98d83aa36bb297633477b2428a",
     "static/gorev.js": "0655081dcdca51e5577e5d599be682b3975c6f08a9dca358ae0bd33898397ea0",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
-    "static/index.html": "968b7de997e655cbdd725d986987634883ad9730e704ae289ae326d42e980ce1",
+    "static/index.html": "a61aa80dad637bccc033826174ea23b047edc7fd5877385cf3d76ffcbc7b9c88",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "4787edf4122ffe9e01bc723829cc69b0022c9624d3497226bf36b50ac6df3bee",
     "static/premiere_panel.js": "af3ab9aa93fba68fdcb540209be9433132298b3caca92cd4b7a691b762a1e403",
@@ -28,7 +28,7 @@
     "static/senaryo_bilgi.js": "573a0bd7409f9cd871316dfe7b944bef9a1d46793d96ad1a6b76e56a25effb88",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
     "static/sirket.js": "599e40f110db6325b3b9b42536b3cac65f71a5a6edda18dfe24dc9c8825547e6",
-    "static/styles.css": "a16b8521429d04d20e2328e45d150a9f02006d4895790d85d1e7caeec63d3f45",
-    "static/telsiz.js": "43d89559fa7fe13c9d917097d7c3fe6e2337269480ac86e719f8ffbeba9b16a1"
+    "static/styles.css": "5337e47b0593cebfe7065c6f3150a3ab75a5f99838060b086f992aade1414b4e",
+    "static/telsiz.js": "3fd432cdaa013b2498b5a9c63c382536b19729f22d8e051be574322412ea3a90"
   }
 }
