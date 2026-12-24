@@ -1293,8 +1293,18 @@
       <div class="sirket-sayac">
         <div class="sirket-sayi"><b>Açık mesajlar</b><strong id="telsizSayacAcik">0</strong></div>
         <div class="sirket-sayi" id="telsizSayacTakiliKutu"><b>Takılı</b><strong id="telsizSayacTakili">0</strong></div>
+        <div class="sirket-sayi" id="telsizSayacSendenKutu"><b>Senden beklenen</b><strong id="telsizSayacSenden">0</strong></div>
         <div class="sirket-sayi"><b>Cevaplanan</b><strong id="telsizSayacKapanan">0</strong></div>
+        <div class="sirket-gorunum" role="group" aria-label="Görünüm">
+          <button id="telsizHaritaBtn" class="ghost-button small" type="button" aria-pressed="true">Harita</button>
+          <button id="telsizListeBtn" class="ghost-button small" type="button" aria-pressed="false">Liste</button>
+        </div>
       </div>
+      <div id="telsizHarita" class="telsiz-harita">
+        <p class="field-hint">Daireye tıkla, liste o çağrı adına göre süzülür.</p>
+        <div id="telsizHaritaTuval" class="telsiz-tuval"></div>
+      </div>
+      <p id="telsizSuzgec" class="telsiz-suzgec" hidden><span id="telsizSuzgecAd"></span> <button id="telsizSuzgecKaldir" class="ghost-button small" type="button">Süzgeci kaldır</button></p>
       <p id="telsizKapali" class="field-hint" hidden>Telsiz, köprü klasörünü kullanır. Köprü kurulu değil; sohbetin altındaki Bağla düğmesine basınca kurulur.</p>
       <h3 class="telsiz-baslik">Açık mesajlar</h3>
       <ul id="telsizListe" class="telsiz-liste"></ul>

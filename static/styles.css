@@ -1509,3 +1509,37 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .telsiz-etiket[data-durum="bekliyor"] { color: #e8b04a; }
 .telsiz-etiket[data-durum="yanit"] { color: #8fc4a4; }
 .telsiz-etiket[data-durum="tikandi"] { color: var(--danger); }
+
+/* Telsiz haritası: çağrı adları düğüm, mesajlar ok. Çizgi açıksa (cevap bekliyorsa) akar; kapalıysa soluk. */
+.telsiz-harita { margin: 0 0 12px; }
+.telsiz-tuval { border: 1px solid var(--line); border-radius: 12px; background: #131715; }
+.telsiz-svg { display: block; width: 100%; height: auto; max-height: 420px; }
+.telsiz-dugum { cursor: pointer; outline: none; }
+.telsiz-dugum .telsiz-sekil { fill: #222b25; stroke: #8f9b92; stroke-width: 2; }
+.telsiz-dugum[data-durum="bilgi"] .telsiz-sekil { stroke: var(--gemini); }
+.telsiz-dugum[data-durum="ilgileniyor"] .telsiz-sekil { stroke: var(--gpt); }
+.telsiz-dugum[data-durum="bekliyor"] .telsiz-sekil { stroke: #e8b04a; }
+.telsiz-dugum[data-durum="yanit"] .telsiz-sekil { stroke: #5f8f73; }
+.telsiz-dugum[data-durum="tikandi"] .telsiz-sekil { stroke: var(--danger); stroke-width: 3; }
+.telsiz-dugum.sec .telsiz-sekil, .telsiz-dugum:focus-visible .telsiz-sekil { fill: #2f3a32; stroke-width: 4; }
+.telsiz-dugum-ad { fill: #cdd3ce; stroke: #131715; stroke-width: 4px; paint-order: stroke; font-size: 12px; font-weight: 600; pointer-events: none; }
+.telsiz-rozet { fill: #e8b04a; stroke: none; }
+.telsiz-rozet-yazi { fill: #1b1b14; font-size: 11px; font-weight: 800; pointer-events: none; }
+.telsiz-ok { stroke: #8f9b92; stroke-width: 2; opacity: 0.4; }
+.telsiz-ok-uc { fill: #8f9b92; opacity: 0.4; }
+.telsiz-ok.acik, .telsiz-ok-uc.acik { opacity: 1; }
+.telsiz-ok.acik { stroke-width: 2.6; stroke-dasharray: 7 6; animation: telsiz-akis 1s linear infinite; }
+.telsiz-ok[data-durum="bilgi"] { stroke: var(--gemini); }
+.telsiz-ok-uc[data-durum="bilgi"] { fill: var(--gemini); }
+.telsiz-ok[data-durum="ilgileniyor"] { stroke: var(--gpt); }
+.telsiz-ok-uc[data-durum="ilgileniyor"] { fill: var(--gpt); }
+.telsiz-ok[data-durum="bekliyor"] { stroke: #e8b04a; }
+.telsiz-ok-uc[data-durum="bekliyor"] { fill: #e8b04a; }
+.telsiz-ok[data-durum="yanit"] { stroke: #5f8f73; }
+.telsiz-ok-uc[data-durum="yanit"] { fill: #5f8f73; }
+.telsiz-ok[data-durum="tikandi"] { stroke: var(--danger); }
+.telsiz-ok-uc[data-durum="tikandi"] { fill: var(--danger); }
+.telsiz-ok-sayi { fill: #cdd3ce; font-size: 11px; font-weight: 700; pointer-events: none; }
+.telsiz-suzgec { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+@keyframes telsiz-akis { to { stroke-dashoffset: -26; } }
+@media (prefers-reduced-motion: reduce) { .telsiz-ok.acik { animation: none; } }

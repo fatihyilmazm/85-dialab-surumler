@@ -8943,6 +8943,38 @@ def _telsiz_ad_sil(args, kaynak):
     return f"“{name}” çağrı adının oda bağı kaldırılsın", True, run
 
 
+def _telsiz_rol(args, kaynak):
+    """Rol kartı: bu çağrı adı kim, ne iş yapar (en çok 200 karakter). "yok" kartı kaldırır (onay kartı ister). Üçüncü değer "insan": kişi, oda değil."""
+    name = _al(args, 0, "Çağrı adı").strip().lower()
+    if not TELSIZ_AD_RE.match(name):
+        raise ValueError("Çağrı adı küçük harf, rakam ve tireden oluşmalı (en çok 31 karakter, örnek: merkez).")
+    text = _al(args, 1, "Rol metni").strip()
+    flag = args[2].strip().lower() if len(args) > 2 else ""
+    if flag not in ("", "insan"):
+        raise ValueError("Üçüncü değer yalnız \"insan\" olabilir (kişi içinse).")
+    cards = telsiz_roller()
+    if text.lower() == "yok":
+        if name not in cards:
+            raise ValueError(f"“{name}” için rol kartı yok.")
+
+        @_kilitli
+        def remove():
+            telsiz_roller_yaz({k: v for k, v in telsiz_roller().items() if k != name})
+
+        return f"“{name}” rol kartı kaldırılsın", True, remove
+    if len(text) > TELSIZ_ROL_MAX:
+        raise ValueError(f"Rol metni en çok {TELSIZ_ROL_MAX} karakter olabilir.")
+    text = gelen_deger(text, TELSIZ_ROL_MAX)
+    if name not in cards and len(cards) >= TELSIZ_ROLLER_MAX:
+        raise ValueError(f"En çok {TELSIZ_ROLLER_MAX} rol kartı olabilir.")
+
+    @_kilitli
+    def run():
+        telsiz_roller_yaz({**telsiz_roller(), name: {"rol": text, "insan": flag == "insan"}})
+
+    return f"“{name}” rol kartı: {text}" + (" (kişi)" if flag == "insan" else ""), False, run
+
+
 def _telsiz_durum(args, kaynak):
     return "Telsiz durumu", False, lambda: telsiz_tara()["ozet"]
 
@@ -9007,6 +9039,7 @@ _yonet("kopru.yaz", "başlık, metin", _kopru_yazi, ayricalik=True)
 _yonet("kopru.uyandir", "(gizli; kullanıcı girer)", _gizli, risk="y")
 _yonet("telsiz.ad", "çağrı adı, proje, oda, kişi (oda ve kişi boş olabilir)", _telsiz_ad, ayricalik=True)
 _yonet("telsiz.ad_sil", "çağrı adı", _telsiz_ad_sil, risk="o")
+_yonet("telsiz.rol", "çağrı adı, rol metni (en çok 200 karakter; yok = kartı kaldır), insan (yalnız kişi için)", _telsiz_rol)
 _yonet("telsiz.durum", "", _telsiz_durum)
 _yonet("gelistirici.ayar", "acik|motor|yayin, değer", _gel_ayar, ayricalik=True)
 _yonet("gelistirici.iptal", "", _gel_iptal)
@@ -14030,6 +14063,8 @@ TELSIZ_CEVAP_MAX = 1500
 TELSIZ_OZET_ARALIK = 30  # sn: değişmese de OZET.md bu sıklıkla tazelenir ("Dialab ayakta" işareti)
 TELSIZ_SATIR_MAX = 60
 TELSIZ_ADLAR_MAX = 30
+TELSIZ_ROL_MAX = 200  # rol kartı metni
+TELSIZ_ROLLER_MAX = 40
 TELSIZ_SON_IZ_MAX = 200
 TELSIZ_KILIT = threading.RLock()
 TELSIZ_ONBELLEK: dict[str, Any] = {}
@@ -14058,7 +14093,8 @@ Alıcı (Claude, Codex ya da bir Dialab odası) cevabını AYRI bir dosyaya yaza
 3. Cevaplayamıyorsan uydurma: `YÖNLENDİR <no>: <çağrı adı>`; Dialab mesajı o ada yeni bir numarayla yollar (en çok 2 kez).
 
 Basamaklar (cevap gelmedikçe): 10 sn ALDIM gecikti, 60 sn kontrol, 3 dk teşhis, 10 dk yükselt. ALDIM geldikten sonra cevap süresi (varsayılan 2 dk) dolunca gecikti, 1 dk sonra teşhis, 8 dk sonra yükselt; İLERLEME gelmeye devam ettikçe süre yeniden sayılır.
-Anlık özet `OZET.md` dosyasındadır (tek cümle, açık mesajlar, kimin son izi ne zaman).
+Anlık özet `OZET.md` dosyasındadır: tek cümle, "Senden beklenen" (kullanıcıya sorulan, cevap bekleyen), "Kimde ne bekliyor", "Kim ne iş yapar" (rol kartları), kimin son izi ne zaman. Merkez gibi uzaktan yöneten bir Claude önce bu dosyayı okur; Dialab açıkken yarım dakikada bir tazelenir.
+Rol kartı: `YONET: telsiz.rol | çağrı adı | rol metni | insan` (insan yalnız kişi içindir). Merkezin ya da başkasının mesajı da aynı biçimde bu klasöre yazılır; Telsiz ekranındaki haritada görünür.
 
 Dialab odalarına mesaj: çağrı adı Dialab'da bir odaya bağlanmışsa (YONET: telsiz.ad | çağrı adı | proje | oda | kişi) Dialab ALDIM'ı kendisi yazar ve mesajı o odaya görev olarak verir.
 Görev yine kullanıcının onay kartını (ya da Onaysız ayarını ve çağrı sınırlarını) bekler; odanın cevabı BİTTİ olarak buraya düşer. gelen/ klasörüne bırakılan her görev de buraya kaydedilir.
@@ -14108,6 +14144,15 @@ def telsiz_sure_oku(sn: int) -> str:
     if sn < 3600:
         return f"{sn // 60} dakikadır"
     return f"{sn // 3600} saattir"
+
+
+def telsiz_sure_duz(sn: int) -> str:
+    """"16 saniye", "4 dakika", "1 saat": ek almadan (listelerde "… önce", "en eskisi …" için)."""
+    if sn < 60:
+        return f"{sn} saniye"
+    if sn < 3600:
+        return f"{sn // 60} dakika"
+    return f"{sn // 3600} saat"
 
 
 def telsiz_sure(value: str) -> int | None:
@@ -14250,8 +14295,30 @@ def telsiz_adlar_yaz(names: Any) -> dict[str, dict[str, str]]:
             raise ValueError(f"“{name}” için proje adı gerekli.")
         clean[name] = {k: gelen_deger(str(row.get(k) or ""), 80) for k in ("proje", "oda", "kisi")}
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(DATA_DIR / TELSIZ_AYAR, {"adlar": clean})
+    atomic_write_json(DATA_DIR / TELSIZ_AYAR, {"adlar": clean, "roller": telsiz_roller()})
     return clean
+
+
+def telsiz_roller() -> dict[str, dict[str, Any]]:
+    """Rol kartları (telsiz.json "roller"): çağrı adı -> {rol, insan}. Bir odaya bağlı olmak gerekmez; kart yalnız ekranda ve OZET.md'de görünür."""
+    try:
+        raw = json.loads((DATA_DIR / TELSIZ_AYAR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    cards = raw.get("roller") if isinstance(raw, dict) else None
+    result: dict[str, dict[str, Any]] = {}
+    for name, row in (cards.items() if isinstance(cards, dict) else []):
+        if isinstance(name, str) and TELSIZ_AD_RE.match(name) and isinstance(row, dict) and isinstance(row.get("rol"), str) and row["rol"].strip():
+            result[name] = {"rol": row["rol"].strip()[:TELSIZ_ROL_MAX], "insan": row.get("insan") is True}
+    return result
+
+
+def telsiz_roller_yaz(cards: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    if len(cards) > TELSIZ_ROLLER_MAX:
+        raise ValueError(f"En çok {TELSIZ_ROLLER_MAX} rol kartı olabilir.")
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / TELSIZ_AYAR, {"adlar": telsiz_adlar(), "roller": cards})
+    return cards
 
 
 def telsiz_hazirla(folder: Path) -> None:
@@ -14485,7 +14552,8 @@ def telsiz_ozet_cumle(rows: list[dict[str, Any]]) -> str:
 
 def telsiz_nabiz(state: dict[str, Any], rows: list[dict[str, Any]], names: dict[str, Any], simdi: float) -> list[dict[str, Any]]:
     """Her çağrı adının son izi (Claude oturumları sürekli nabız atamaz: son yazdığı dosya sayılır) ve ona bekleyen mesajlar."""
-    ad_list = set(state["son_iz"]) | set(names)
+    cards = telsiz_roller()
+    ad_list = set(state["son_iz"]) | set(names) | set(cards)
     for row in rows:
         ad_list |= {row["kimden"], row["kime"]}
     result = []
@@ -14502,6 +14570,7 @@ def telsiz_nabiz(state: dict[str, Any], rows: list[dict[str, Any]], names: dict[
             status = "ilgileniyor"
         result.append({
             "ad": ad, "oku": telsiz_ad_oku(ad), "dialab": ad in names, "durum": status,
+            "rol": cards.get(ad, {}).get("rol", ""), "insan": bool(cards.get(ad, {}).get("insan")),
             "son_iz": int(trace["t"]) if trace else None, "gecen": max(0, int(simdi - trace["t"])) if trace else None,
             "son_tip": trace["tip"] if trace else "", "bekleyen": len(waiting), "en_eski": max((r["gecen"] for r in waiting), default=0),
         })
@@ -14717,14 +14786,36 @@ def telsiz_neden_gorev(no: str, state: dict[str, Any]) -> str:
 
 
 def telsiz_ozet_metni(veri: dict[str, Any]) -> str:
+    """OZET.md: bulutta çalışan bir Claude'un (Merkez) tek dosyadan okuyacağı durum. Mesaj gövdesi yok, yalnız ilk satırdan kısa konu."""
     rows = veri["mesajlar"]
-    lines = ["# Telsiz özeti", "", veri["ozet"], ""]
+    cards = veri.get("roller", {})
+    humans = {ad for ad, card in cards.items() if card.get("insan")}
     open_rows = [r for r in rows if r["durum"] == "acik"]
-    if open_rows:
-        lines += ["## Açık mesajlar", ""] + [f"- {r['soz']} [{r['no']}]" for r in open_rows[:20]] + [""]
-    lines += ["## Nabız (kimin son izi ne zaman)", ""]
-    for n in veri["nabiz"]:
-        trace = "hiç iz yok" if n["gecen"] is None else f"son iz {telsiz_sure_oku(n['gecen']).replace('dır', '').replace('dir', '')} önce"
+    lines = ["# Telsiz özeti", "", veri["ozet"], "",
+             "Bu dosya yalnız Dialab açıkken güncellenir: en alttaki \"Güncelleme\" saati eskiyse Dialab kapalıdır, aşağıdakiler eski olabilir.", "",
+             "## Senden beklenen", ""]
+    if not humans:
+        lines.append("- Senin çağrı adın tanımlı değil. Tanımla: `YONET: telsiz.rol | <çağrı adın> | <rolün> | insan`.")
+    else:
+        mine = [r for r in open_rows if r["kime"] in humans]
+        lines += [f"- {r['soz']} [{r['no']}]" for r in mine[:10]] if mine else ["- Şu an senden beklenen yok."]
+    lines += ["", "## Kimde ne bekliyor", ""]
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for row in open_rows:
+        groups.setdefault(row["kime"], []).append(row)
+    if not groups:
+        lines.append("- Kimsede açık mesaj yok.")
+    for ad, items in sorted(groups.items(), key=lambda kv: (-max(r["seviye"] for r in kv[1]), -max(r["gecen"] for r in kv[1])))[:15]:
+        role = cards.get(ad, {}).get("rol", "")
+        stuck = len([r for r in items if r["seviye"] >= 2])
+        oldest = telsiz_sure_duz(max(r["gecen"] for r in items))
+        lines.append(f"- {ad}" + (f" ({role})" if role else "") + f": {len(items)} mesaj, en eskisi {oldest}" + (f", {stuck} takılı" if stuck else ""))
+        lines += [f"  - {r['soz']} [{r['no']}]" for r in sorted(items, key=lambda r: -r["gecen"])[:3]]
+    if cards:
+        lines += ["", "## Kim ne iş yapar", ""] + [f"- {ad}: {card['rol']}" + (" (kişi)" if card.get("insan") else "") for ad, card in sorted(cards.items())[:TELSIZ_ROLLER_MAX]]
+    lines += ["", "## Nabız (kimin son izi ne zaman)", ""]
+    for n in veri["nabiz"][:30]:
+        trace = "hiç iz yok" if n["gecen"] is None else f"son iz {telsiz_sure_duz(n['gecen'])} önce"
         lines.append(f"- {n['oku']}: {trace}" + (f"; {n['bekleyen']} mesaj bekliyor" if n["bekleyen"] else ""))
     if veri["hatali"]:
         lines += ["", "## Okunamayan dosyalar", ""] + [f"- {h['dosya']}: {h['neden']}" for h in veri["hatali"][:10]]
@@ -14745,7 +14836,8 @@ def telsiz_ozet_yaz(folder: Path, veri: dict[str, Any]) -> None:
 
 
 def telsiz_bos(acik: bool = False) -> dict[str, Any]:
-    return {"acik": acik, "mesajlar": [], "nabiz": [], "adlar": telsiz_adlar(), "hatali": [], "sayac": {"acik": 0, "takili": 0, "kapanan": 0},
+    return {"acik": acik, "mesajlar": [], "nabiz": [], "adlar": telsiz_adlar(), "roller": telsiz_roller(), "hatali": [],
+            "sayac": {"acik": 0, "takili": 0, "kapanan": 0, "senden": 0},
             "ozet": "Telsiz kapalı: köprü klasörü seçilmemiş." if not acik else "Telsizde açık mesaj yok.", "zaman": int(time.time())}
 
 
@@ -14782,14 +14874,18 @@ def telsiz_tara(simdi: float | None = None) -> dict[str, Any]:
         open_rows = [r for r in rows if r["durum"] == "acik"]
         shown = open_rows[:40] + [r for r in rows if r["durum"] != "acik"][:20]
         names = telsiz_adlar()
+        cards = telsiz_roller()
+        humans = {ad for ad, card in cards.items() if card["insan"]}
         data = {
             "acik": True,
             "klasor": str(folder),
             "mesajlar": shown[:TELSIZ_SATIR_MAX],
             "nabiz": telsiz_nabiz(state, rows, names, now),
             "adlar": names,
+            "roller": cards,
             "hatali": [{"dosya": b["dosya"], "neden": b["neden"]} for b in broken if b["dosya"] not in {e["dosya"] for e in entries.values()}][:10],
-            "sayac": {"acik": len(open_rows), "takili": len([r for r in open_rows if r["seviye"] >= 2]), "kapanan": len([r for r in rows if r["durum"] == "kapandi"])},
+            "sayac": {"acik": len(open_rows), "takili": len([r for r in open_rows if r["seviye"] >= 2]), "kapanan": len([r for r in rows if r["durum"] == "kapandi"]),
+                      "senden": len([r for r in open_rows if r["kime"] in humans])},
             "ozet": telsiz_ozet_cumle(rows),
             "zaman": int(now),
         }

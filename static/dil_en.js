@@ -2653,7 +2653,13 @@ window.DIL_EN = {
 "bilgi": "info",
 "karar": "decision",
 "acil": "urgent",
-"yönlendir": "hand-off"
+"yönlendir": "hand-off",
+"Senden beklenen": "Waiting for you",
+"Liste": "List",
+"Daireye tıkla, liste o çağrı adına göre süzülür.": "Click a circle and the list is filtered by that call name.",
+"Süzgeci kaldır": "Clear the filter",
+"Haritada gösterecek çağrı adı yok.": "There are no call names to show on the map.",
+"kişi": "person"
 },
 "k": {
 "{0} sn": "{0} s",
@@ -3322,7 +3328,8 @@ window.DIL_EN = {
 "{0} yazar; {1} yalnız {2}'in yazdığında risk, sorun ya da eksik geçerse konuşur. Sorun yoksa bir çağrı kalır.": "{0} writes; {1} speaks only if {2}'s text mentions a risk, problem or gap. If there is no problem, one call is saved.",
 "{0} önce": "{0} ago",
 "{0} sa {1} dk": "{0} h {1} min",
-"{0} mesaj bekliyor": "{0} messages waiting"
+"{0} mesaj bekliyor": "{0} messages waiting",
+"Süzgeç: {0}": "Filter: {0}"
 },
 "h": {
 "2. Elinde ne var? <small>(birden çok seçebilirsin)</small>": "2. What do you have? <small>(you can pick several)</small>",

@@ -1,10 +1,12 @@
-// 85 Dialab: Telsiz ekranı. Projeler arası telsiz mesajlarının canlı durumu: açık mesajlar (kimden kime, durum rengi,
-// geçen süre, hangi basamakta), kimin son izi ne zaman ve tek cümlelik özet.
+// 85 Dialab: Telsiz ekranı. Projeler arası telsiz mesajlarının canlı durumu: harita (kim kime yazdı, durum rengi),
+// açık mesajlar (kimden kime, durum rengi, geçen süre, hangi basamakta), kimin son izi ne zaman ve tek cümlelik özet.
 // Yalnız bakmak içindir: GET /api/telsiz okur, hiçbir şey yazmaz, başlatmaz, onaylamaz ve model çağırmaz.
-// Panel açıkken ve sekme görünürken 3 sn'de bir yenilenir. Katı CSP: satır içi stil yok; bütün metin textContent ile yazılır.
+// Panel açıkken ve sekme görünürken 3 sn'de bir yenilenir. Katı CSP: satır içi stil yok; bütün metin textContent ile yazılır,
+// SVG öğeleri createElementNS ile kurulur, görünüm sınıflar ve data-durum ile verilir.
 (() => {
   "use strict";
 
+  const NS = "http://www.w3.org/2000/svg";
   const ui = {
     button: document.querySelector("#telsizButton"),
     panel: document.querySelector("#telsizPanel"),
@@ -14,16 +16,31 @@
     open: document.querySelector("#telsizSayacAcik"),
     stuck: document.querySelector("#telsizSayacTakili"),
     stuckBox: document.querySelector("#telsizSayacTakiliKutu"),
+    mine: document.querySelector("#telsizSayacSenden"),
+    mineBox: document.querySelector("#telsizSayacSendenKutu"),
     closed: document.querySelector("#telsizSayacKapanan"),
     off: document.querySelector("#telsizKapali"),
     list: document.querySelector("#telsizListe"),
     pulse: document.querySelector("#telsizNabiz"),
     done: document.querySelector("#telsizKapanan"),
+    mapBox: document.querySelector("#telsizHarita"),
+    canvas: document.querySelector("#telsizHaritaTuval"),
+    mapBtn: document.querySelector("#telsizHaritaBtn"),
+    listBtn: document.querySelector("#telsizListeBtn"),
+    filterBar: document.querySelector("#telsizSuzgec"),
+    filterName: document.querySelector("#telsizSuzgecAd"),
+    filterClear: document.querySelector("#telsizSuzgecKaldir"),
   };
   if (!ui.button || !ui.panel) return;
 
   const POLL_MS = 3000;
-  const state = { open: false, timer: 0, busy: false };
+  const VIEW_KEY = "dialab.telsiz.gorunum";
+  const state = { open: false, timer: 0, busy: false, data: null, view: "harita", filter: "", mapSig: "" };
+  try {
+    if (window.localStorage.getItem(VIEW_KEY) === "liste") state.view = "liste";
+  } catch {
+    // saklama kapalıysa Harita kalır
+  }
 
   // Durum rengi: data-durum özniteliği (bosta, bilgi, ilgileniyor, bekliyor, yanit, tikandi); renkler styles.css'te.
   const LABEL = {
@@ -34,6 +51,7 @@
     yanit: "Yanıt verdi",
     tikandi: "Tıkandı",
   };
+  const RANK = { tikandi: 5, bekliyor: 4, ilgileniyor: 3, yanit: 2, bilgi: 1 }; // bir çizgide en kötü durum görünür
   const KIND = { soru: "soru", is: "iş", bilgi: "bilgi", karar: "karar", acil: "acil", yonlendir: "yönlendir" };
   // Basamak: ALDIM gelmeden (yolda, aldim_gecikti, kontrol, teshis, yukselt) ve ALDIM'dan sonra (calisiyor, cevap_gecikti, ...).
   const STEP = {
@@ -51,6 +69,13 @@
     const item = document.createElement(tag);
     if (className) item.className = className;
     if (text !== undefined) item.textContent = text;
+    return item;
+  }
+
+  function svg(name, attrs = {}, parent = null) {
+    const item = document.createElementNS(NS, name);
+    for (const [key, value] of Object.entries(attrs)) item.setAttribute(key, String(value));
+    if (parent) parent.append(item);
     return item;
   }
 
@@ -95,8 +120,10 @@
     const top = node("div", "telsiz-ust");
     top.append(chip(row.durum));
     top.append(node("b", "telsiz-yol", row.ad));
+    if (row.insan) top.append(node("span", "telsiz-tur", "kişi"));
     top.append(node("span", "telsiz-sure", row.gecen === null ? "Henüz iz yok" : `${span(row.gecen)} önce`));
     item.append(top);
+    if (row.rol) item.append(node("p", "telsiz-not", row.rol));
     if (row.bekleyen) item.append(node("p", "telsiz-not", `${row.bekleyen} mesaj bekliyor`));
     return item;
   }
@@ -105,18 +132,180 @@
     list.replaceChildren(...(rows.length ? rows.map(build) : [node("li", "telsiz-bos", empty)]));
   }
 
+  // ---- harita: çağrı adları düğüm, aralarındaki mesajlar ok --------------------------------------------
+  const MAP_W = 720;
+  const MAP_H = 400;
+  const NODE_R = 24;
+
+  function graph(data) {
+    const rows = Array.isArray(data.mesajlar) ? data.mesajlar : [];
+    const pulse = Array.isArray(data.nabiz) ? data.nabiz : [];
+    const nodes = new Map();
+    const touch = (name) => {
+      if (!nodes.has(name)) nodes.set(name, { ad: name, durum: "bosta", rol: "", insan: false, bekleyen: 0, komsu: new Set() });
+      return nodes.get(name);
+    };
+    for (const item of pulse) Object.assign(touch(item.ad), { durum: item.durum, rol: item.rol || "", insan: Boolean(item.insan), bekleyen: item.bekleyen || 0 });
+    const edges = new Map();
+    for (const row of rows) {
+      touch(row.kimden).komsu.add(row.kime);
+      touch(row.kime).komsu.add(row.kimden);
+      const key = `${row.kimden}>${row.kime}`;
+      if (!edges.has(key)) edges.set(key, { a: row.kimden, b: row.kime, sayi: 0, acik: false, renk: "bilgi" });
+      const edge = edges.get(key);
+      edge.sayi += 1;
+      if (row.durum === "acik") edge.acik = true;
+      if ((RANK[row.renk] || 0) > (RANK[edge.renk] || 0)) edge.renk = row.renk;
+    }
+    return { nodes, edges };
+  }
+
+  // Yerleşim: en çok kişiyle konuşan ortada (en az üç komşusu varsa), gerisi halkada; yoksa hepsi halkada.
+  function place(nodes) {
+    const names = [...nodes.keys()].sort();
+    const pos = new Map();
+    if (!names.length) return pos;
+    let center = "";
+    let best = 2;
+    for (const name of names) {
+      const degree = nodes.get(name).komsu.size;
+      if (degree > best) {
+        best = degree;
+        center = name;
+      }
+    }
+    const ring = names.filter((name) => name !== center);
+    if (center) pos.set(center, [MAP_W / 2, MAP_H / 2]);
+    const rx = MAP_W / 2 - 80;
+    const ry = MAP_H / 2 - 56;
+    ring.forEach((name, index) => {
+      const angle = -Math.PI / 2 + (2 * Math.PI * index) / Math.max(1, ring.length);
+      pos.set(name, ring.length === 1 && !center ? [MAP_W / 2, MAP_H / 2] : [MAP_W / 2 + rx * Math.cos(angle), MAP_H / 2 + ry * Math.sin(angle)]);
+    });
+    return pos;
+  }
+
+  function drawEdge(parent, edge, from, to, shift) {
+    const dx = to[0] - from[0];
+    const dy = to[1] - from[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+    const nx = -uy * shift;
+    const ny = ux * shift;
+    const start = [from[0] + ux * (NODE_R + 3) + nx, from[1] + uy * (NODE_R + 3) + ny];
+    const end = [to[0] - ux * (NODE_R + 5) + nx, to[1] - uy * (NODE_R + 5) + ny];
+    const open = edge.acik ? " acik" : "";
+    const line = svg("line", { x1: start[0], y1: start[1], x2: end[0], y2: end[1], class: `telsiz-ok${open}` }, parent);
+    line.dataset.durum = edge.renk;
+    const points = [
+      [end[0], end[1]],
+      [end[0] - ux * 10 - uy * 5, end[1] - uy * 10 + ux * 5],
+      [end[0] - ux * 10 + uy * 5, end[1] - uy * 10 - ux * 5],
+    ];
+    const tip = svg("polygon", { points: points.map((point) => point.join(",")).join(" "), class: `telsiz-ok-uc${open}` }, parent);
+    tip.dataset.durum = edge.renk;
+    if (edge.sayi > 1) {
+      const label = svg("text", { x: (start[0] + end[0]) / 2 + nx * 1.6, y: (start[1] + end[1]) / 2 + ny * 1.6 - 3, class: "telsiz-ok-sayi", "text-anchor": "middle" }, parent);
+      label.textContent = String(edge.sayi);
+    }
+  }
+
+  function drawMap(data) {
+    const { nodes, edges } = graph(data);
+    const sig = JSON.stringify([
+      [...nodes.values()].map((item) => [item.ad, item.durum, item.insan, item.bekleyen, item.rol]),
+      [...edges.values()].map((item) => [item.a, item.b, item.sayi, item.acik, item.renk]),
+      state.filter,
+    ]);
+    if (sig === state.mapSig) return; // değişmediyse yeniden çizme (odak ve seçim bozulmasın)
+    state.mapSig = sig;
+    if (!nodes.size) {
+      ui.canvas.replaceChildren(node("p", "telsiz-bos", "Haritada gösterecek çağrı adı yok."));
+      return;
+    }
+    const pos = place(nodes);
+    const root = svg("svg", { viewBox: `0 0 ${MAP_W} ${MAP_H}`, class: "telsiz-svg", role: "group", "aria-label": "Telsiz haritası" });
+    const lines = svg("g", {}, root);
+    for (const edge of edges.values()) {
+      const from = pos.get(edge.a);
+      const to = pos.get(edge.b);
+      if (!from || !to || edge.a === edge.b) continue;
+      drawEdge(lines, edge, from, to, edges.has(`${edge.b}>${edge.a}`) ? 5 : 0);
+    }
+    for (const item of nodes.values()) {
+      const [x, y] = pos.get(item.ad);
+      const picked = state.filter === item.ad;
+      const group = svg("g", { class: `telsiz-dugum${item.insan ? " insan" : ""}${picked ? " sec" : ""}`, tabindex: 0, role: "button", "aria-label": item.ad, "aria-pressed": picked ? "true" : "false" }, root);
+      group.dataset.durum = item.durum;
+      const title = svg("title", {}, group);
+      title.textContent = item.rol ? `${item.ad}: ${item.rol}` : item.ad;
+      if (item.insan) svg("rect", { x: x - NODE_R, y: y - NODE_R, width: NODE_R * 2, height: NODE_R * 2, rx: 9, class: "telsiz-sekil" }, group);
+      else svg("circle", { cx: x, cy: y, r: NODE_R, class: "telsiz-sekil" }, group);
+      const name = svg("text", { x, y: y + NODE_R + 14, class: "telsiz-dugum-ad", "text-anchor": "middle" }, group);
+      name.textContent = item.ad.length > 16 ? `${item.ad.slice(0, 15)}…` : item.ad;
+      if (item.bekleyen) {
+        svg("circle", { cx: x + NODE_R - 3, cy: y - NODE_R + 3, r: 9, class: "telsiz-rozet" }, group);
+        const count = svg("text", { x: x + NODE_R - 3, y: y - NODE_R + 7, class: "telsiz-rozet-yazi", "text-anchor": "middle" }, group);
+        count.textContent = String(item.bekleyen);
+      }
+      const toggle = () => setFilter(state.filter === item.ad ? "" : item.ad);
+      group.addEventListener("click", toggle);
+      group.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          toggle();
+        }
+      });
+    }
+    ui.canvas.replaceChildren(root);
+  }
+
+  // ---- süzgeç ve görünüm ------------------------------------------------------------------------------
+  function setFilter(name) {
+    state.filter = name;
+    state.mapSig = "";
+    if (state.data) draw(state.data);
+  }
+
+  function renderView() {
+    const map = state.view === "harita";
+    ui.mapBox.hidden = !map;
+    ui.mapBtn.setAttribute("aria-pressed", String(map));
+    ui.listBtn.setAttribute("aria-pressed", String(!map));
+  }
+
+  function setView(view) {
+    state.view = view;
+    state.mapSig = "";
+    try {
+      window.localStorage.setItem(VIEW_KEY, view);
+    } catch {
+      // saklama kapalıysa yalnız bu oturumda geçerli
+    }
+    renderView();
+    if (state.data) draw(state.data);
+  }
+
   function draw(data) {
-    const count = data.sayac || { acik: 0, takili: 0, kapanan: 0 };
+    state.data = data;
+    const count = data.sayac || { acik: 0, takili: 0, kapanan: 0, senden: 0 };
     ui.summary.textContent = data.ozet || "";
     ui.open.textContent = String(count.acik);
     ui.stuck.textContent = String(count.takili);
     ui.stuckBox.classList.toggle("dikkat", count.takili > 0);
+    ui.mine.textContent = String(count.senden || 0);
+    ui.mineBox.classList.toggle("dikkat", (count.senden || 0) > 0);
     ui.closed.textContent = String(count.kapanan);
     ui.off.hidden = Boolean(data.acik);
-    const rows = Array.isArray(data.mesajlar) ? data.mesajlar : [];
+    const all = Array.isArray(data.mesajlar) ? data.mesajlar : [];
+    const rows = state.filter ? all.filter((row) => row.kimden === state.filter || row.kime === state.filter) : all;
+    ui.filterBar.hidden = !state.filter;
+    ui.filterName.textContent = state.filter ? `Süzgeç: ${state.filter}` : "";
     fill(ui.list, rows.filter((row) => row.durum === "acik"), messageRow, "Açık mesaj yok.");
     fill(ui.pulse, Array.isArray(data.nabiz) ? data.nabiz : [], pulseRow, "Henüz kimse iz bırakmadı.");
     fill(ui.done, rows.filter((row) => row.durum !== "acik").slice(0, 12), messageRow, "Henüz kapanan yok.");
+    if (state.view === "harita") drawMap(data);
   }
 
   async function load() {
@@ -125,8 +314,7 @@
     try {
       const response = await fetch("/api/telsiz");
       if (!response.ok) throw new Error(String(response.status));
-      const data = await response.json();
-      draw(data);
+      draw(await response.json());
     } catch {
       ui.summary.textContent = "Telsiz verisi okunamadı.";
     } finally {
@@ -144,6 +332,7 @@
 
   function openPanel() {
     state.open = true;
+    state.mapSig = "";
     ui.backdrop.hidden = false;
     ui.panel.classList.add("open");
     ui.panel.setAttribute("aria-hidden", "false");
@@ -162,6 +351,10 @@
     }, 180);
   }
 
+  ui.mapBtn.addEventListener("click", () => setView("harita"));
+  ui.listBtn.addEventListener("click", () => setView("liste"));
+  ui.filterClear.addEventListener("click", () => setFilter(""));
+  renderView();
   ui.button.addEventListener("click", openPanel);
   ui.close.addEventListener("click", closePanel);
   ui.backdrop.addEventListener("click", closePanel);
