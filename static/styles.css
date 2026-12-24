@@ -1467,3 +1467,34 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .arac-blok + .arac-blok { margin-top: 22px; }
 .arac-blok h3 { margin: 0 0 2px; }
 .arac-blok > small { display: block; margin-bottom: 2px; }
+
+/* Telsiz ekranı: yalnız bakmak için; durum rengi data-durum ile verilir (etiketin yazısı da durumu söyler). */
+.settings-panel.telsiz-panel { width: min(760px, 100%); }
+.telsiz-panel [hidden] { display: none; }
+.telsiz-ozet { margin: 0 0 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 14px; line-height: 1.45; }
+.telsiz-baslik { margin: 16px 0 6px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.telsiz-liste, .telsiz-nabiz { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.telsiz-satir { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px; background: var(--panel); }
+.telsiz-ust { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.telsiz-yol { font-size: 14px; }
+.telsiz-tur, .telsiz-sure { color: var(--muted); font-size: 12px; }
+.telsiz-sure { margin-left: auto; font-variant-numeric: tabular-nums; }
+.telsiz-acil { color: var(--danger); font-size: 12px; font-weight: 700; }
+.telsiz-konu { margin: 0; overflow-wrap: anywhere; font-size: 13px; }
+.telsiz-not { margin: 0; color: var(--muted); font-size: 12px; }
+.telsiz-bos { padding: 10px; color: var(--muted); font-size: 13px; text-align: center; }
+.telsiz-liste.kapanan .telsiz-satir { opacity: 0.7; }
+.telsiz-renkler { align-items: center; }
+.telsiz-etiket { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.telsiz-etiket[data-durum="bosta"], .telsiz-satir[data-durum="bosta"] { border-color: #8f9b92; }
+.telsiz-etiket[data-durum="bilgi"], .telsiz-satir[data-durum="bilgi"] { border-color: var(--gemini); }
+.telsiz-etiket[data-durum="ilgileniyor"], .telsiz-satir[data-durum="ilgileniyor"] { border-color: var(--gpt); }
+.telsiz-etiket[data-durum="bekliyor"], .telsiz-satir[data-durum="bekliyor"] { border-color: #e8b04a; }
+.telsiz-etiket[data-durum="yanit"], .telsiz-satir[data-durum="yanit"] { border-color: #5f8f73; }
+.telsiz-etiket[data-durum="tikandi"], .telsiz-satir[data-durum="tikandi"] { border-color: var(--danger); }
+.telsiz-etiket[data-durum="bosta"] { color: #b7c0b9; }
+.telsiz-etiket[data-durum="bilgi"] { color: var(--gemini); }
+.telsiz-etiket[data-durum="ilgileniyor"] { color: var(--gpt); }
+.telsiz-etiket[data-durum="bekliyor"] { color: #e8b04a; }
+.telsiz-etiket[data-durum="yanit"] { color: #8fc4a4; }
+.telsiz-etiket[data-durum="tikandi"] { color: var(--danger); }

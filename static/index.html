@@ -73,6 +73,10 @@
           <span aria-hidden="true">🏢</span>
           <span>Şirket</span>
         </button>
+        <button id="telsizButton" class="icon-button" type="button" aria-label="Telsiz ekranını aç">
+          <span aria-hidden="true">📻</span>
+          <span>Telsiz</span>
+        </button>
         <button id="mapButton" class="icon-button" type="button" aria-label="Haritayı aç">
           <span aria-hidden="true">🕸</span>
           <span>Harita</span>
@@ -1276,6 +1280,39 @@
       </div>
     </aside>
 
+    <div id="telsizBackdrop" class="backdrop" hidden></div>
+    <aside id="telsizPanel" class="settings-panel telsiz-panel" aria-label="Telsiz" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">TELSİZ · yalnız bakmak için</p>
+          <h2>Kim kime ne yazdı</h2>
+        </div>
+        <button id="closeTelsiz" class="close-button" type="button" aria-label="Telsiz ekranını kapat">×</button>
+      </div>
+      <p id="telsizOzet" class="telsiz-ozet" role="status" aria-live="polite"></p>
+      <div class="sirket-sayac">
+        <div class="sirket-sayi"><b>Açık mesajlar</b><strong id="telsizSayacAcik">0</strong></div>
+        <div class="sirket-sayi" id="telsizSayacTakiliKutu"><b>Takılı</b><strong id="telsizSayacTakili">0</strong></div>
+        <div class="sirket-sayi"><b>Cevaplanan</b><strong id="telsizSayacKapanan">0</strong></div>
+      </div>
+      <p id="telsizKapali" class="field-hint" hidden>Telsiz, köprü klasörünü kullanır. Köprü kurulu değil; sohbetin altındaki Bağla düğmesine basınca kurulur.</p>
+      <h3 class="telsiz-baslik">Açık mesajlar</h3>
+      <ul id="telsizListe" class="telsiz-liste"></ul>
+      <h3 class="telsiz-baslik">Kimin son izi ne zaman</h3>
+      <ul id="telsizNabiz" class="telsiz-nabiz"></ul>
+      <h3 class="telsiz-baslik">Son kapananlar</h3>
+      <ul id="telsizKapanan" class="telsiz-liste kapanan"></ul>
+      <p class="field-hint">Mesajlar köprü klasöründeki telsiz klasörüne yazılır; kuralları orada NASIL.md anlatır. Buraya bakmak çağrı harcamaz.</p>
+      <div class="map-legend telsiz-renkler">
+        <span class="telsiz-etiket" data-durum="bosta">Boşta</span>
+        <span class="telsiz-etiket" data-durum="bilgi">Bilgi geldi</span>
+        <span class="telsiz-etiket" data-durum="ilgileniyor">İlgileniyor</span>
+        <span class="telsiz-etiket" data-durum="bekliyor">Bekliyor</span>
+        <span class="telsiz-etiket" data-durum="yanit">Yanıt verdi</span>
+        <span class="telsiz-etiket" data-durum="tikandi">Tıkandı</span>
+      </div>
+    </aside>
+
     <div id="verimBackdrop" class="backdrop" hidden></div>
     <aside id="verimPanel" class="settings-panel verim-panel" aria-label="Verimlilik" aria-hidden="true">
       <div class="settings-head">
@@ -1542,6 +1579,7 @@
     <script src="/app.js" defer></script>
     <script src="/harita.js" defer></script>
     <script src="/sirket.js" defer></script>
+    <script src="/telsiz.js" defer></script>
     <script src="/senaryo.js" defer></script>
     <script src="/mekan.js" defer></script>
     <script src="/resolve.js" defer></script>
