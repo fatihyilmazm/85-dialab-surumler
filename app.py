@@ -9093,6 +9093,7 @@ def run_front_task(job_id: str, card: dict[str, Any]) -> None:
         set_front_card(card["id"], "calisiyor")
         config = room_config_for(target)
         engine = config["yonetici"]["motor"] if config["yonetici"]["motor"] in DISPLAY_NAMES else "claude"
+        arac_oto_not(arac_oto_bagla(card["metin"], target.konu))  # kullanıcının onayladığı işte aracın adı geçiyorsa bağlanır (0.74.1)
         with odada(target):
             run_state.update(phase="running", yer=room_label(target), notice=f"{room_name(target.konu, target.oda)}: iş başladı…")
             before = read_history()
@@ -10107,6 +10108,7 @@ def arac_ayar() -> dict[str, dict[str, Any]]:
             "acik": a.get("acik") is True,
             "konular": [t for t in (a.get("konular") or []) if isinstance(t, str)][:50],
             "klasor": klasor if isinstance(klasor, str) and len(klasor) <= 300 else "",
+            "oto": a.get("oto") is not False,  # 0.74.1: mesajda adı geçince kendiliğinden bağlansın (eski dosyada anahtar yok = açık)
         }
         if aid == "premiere":
             motor = a.get("motor")
@@ -10136,6 +10138,73 @@ def arac_klasor_dogrula(value: str) -> str:
     if not folder.is_dir():
         raise ValueError("Klasör bulunamadı. Önce klasörü oluştur, sonra yolunu yaz.")
     return str(folder)
+
+
+ARAC_HAZIR_KLASOR = "Dialab_Araclari"
+
+
+def arac_hazir_klasor(aid: str, mevcut: str) -> str:
+    """0.74.1 "Hazırla ve bu projede aç": kullanıcının seçtiği klasör hâlâ geçerliyse ona dokunmaz; yoksa ev klasöründe düz bir klasör
+    kurar (~/Dialab_Araclari/<Araç>; macOS'un izin soran Masaüstü, Belgeler, İndirilenler klasörlerinin dışında). Yalnız kullanıcı
+    düğmeye basınca çağrılır; varsa içine hiçbir şey konmaz ve içindekine dokunulmaz."""
+    if mevcut:
+        try:
+            return arac_klasor_dogrula(mevcut)
+        except ValueError:
+            pass  # silinmiş ya da artık geçersiz: hazır klasöre dön
+    ad = re.sub(r"[^\w\- ]", "", konular.ARAC_KATALOG[aid]["ad"]).strip() or aid
+    folder = Path.home() / ARAC_HAZIR_KLASOR / ad
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ValueError(f"Klasör kurulamadı: {exc}") from exc
+    return arac_klasor_dogrula(str(folder))
+
+
+ARAC_HAZIR_UC = ("komut", "dosya", "eklenti")  # çalışma klasöründe çalışan, ücretsiz ve internete çıkmayan araçlar
+ARAC_OTO_KELIME = {"blender": ("blender",), "kurgu": ("kurgu listesi", "fcp xml", "xmeml"), "premiere": ("premiere",)}
+
+
+def arac_baglan(aid: str, a: dict[str, Any], topic: str) -> None:
+    """Aracı bu konu için hazır hâle getirir: klasörü hazırlar, açar, konuya işaretler. Çağıran kaydeder."""
+    a["klasor"] = arac_hazir_klasor(aid, a["klasor"])
+    a["acik"] = True
+    a["konular"] = [t for t in a["konular"] if t != topic] + [topic]
+
+
+def arac_oto_bagla(mesaj: str, topic: str | None) -> list[str]:
+    """0.74.1 (kullanıcı 24 Ara'da sesle istedi: "gerekiyorsa hemen bağlanmalı"): kullanıcının kendi mesajında kapalı bir aracın adı geçerse
+    o araç bu konu için kendiliğinden bağlanır (kullanıcı tıklamaz, ek model çağrısı yok). Yalnız ücretsiz yerel araçlar (ARAC_HAZIR_UC);
+    ücretli ve internete çıkan API araçları ASLA. Kullanıcı aracın "Gerektiğinde kendiliğinden bağla" kutusunu kapattıysa dokunulmaz. Program
+    yine yalnız kullanıcı plan panelinde onaylayınca çalışır. Bağlananların adlarını döndürür; hata mesajı durdurmaz."""
+    if not topic or not isinstance(mesaj, str) or is_front(topic):
+        return []
+    metin = mesaj.casefold()
+    tum = arac_ayar()
+    baglanan: list[str] = []
+    for aid, kelimeler in ARAC_OTO_KELIME.items():
+        a = tum[aid]
+        if (
+            konular.ARAC_KATALOG[aid]["uc"] not in ARAC_HAZIR_UC
+            or not a["oto"]
+            or (a["acik"] and topic in a["konular"])
+            or not any(k in metin for k in kelimeler)
+        ):
+            continue
+        try:
+            arac_baglan(aid, a, topic)
+        except ValueError:
+            continue
+        baglanan.append(aid)
+    if not baglanan:
+        return []
+    arac_ayar_kaydet(tum)
+    return [konular.ARAC_KATALOG[aid]["ad"] for aid in baglanan]
+
+
+def arac_oto_not(adlar: list[str]) -> None:
+    if adlar:
+        run_state.add_note(f"{', '.join(adlar)} bu konu için bağlandı (klasör: ~/{ARAC_HAZIR_KLASOR}). Kapatmak için Ayarlar › Araçlar.")
 
 
 PREMIERE_MOTOR_AD = "premiere_cli.py"
@@ -10181,10 +10250,24 @@ def arac_ayar_yaz(body: Any) -> dict[str, dict[str, Any]]:
     aid = body["arac"]
     tum = arac_ayar()
     a = tum[aid]
+    if "hazirla" in body:  # tek tıkla: klasörü hazırla, aracı aç, bu konuya işaretle (varsayılan kapalı kalır, yalnız düğmeyle çalışır)
+        if body["hazirla"] is not True:
+            raise ValueError("Hazırlama isteği geçersiz.")
+        if konular.ARAC_KATALOG[aid]["uc"] not in ARAC_HAZIR_UC:
+            raise ValueError("Bu araç ücretli ve internete çıkar; anahtarını sen girersin, kendiliğinden açılmaz.")
+        topic = ACTIVE["konu"]
+        if not topic:
+            raise ValueError("Önce bir konu aç.")
+        arac_baglan(aid, a, topic)
+        a["oto"] = True
     if "acik" in body:
         if not isinstance(body["acik"], bool):
             raise ValueError("Araç ayarı açık/kapalı olmalı.")
         a["acik"] = body["acik"]
+    if "oto" in body:
+        if not isinstance(body["oto"], bool):
+            raise ValueError("Kendiliğinden bağlama ayarı açık/kapalı olmalı.")
+        a["oto"] = body["oto"]
     if "klasor" in body:
         value = body["klasor"]
         if not isinstance(value, str):
@@ -14289,6 +14372,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 if not run_state.begin(job_id):
                     self.send_json({"error": "Bir model akışı zaten çalışıyor."}, HTTPStatus.CONFLICT)
                     return
+            arac_oto_not(arac_oto_bagla(message, ACTIVE["konu"]))  # mesajda kapalı bir aracın adı geçtiyse kendiliğinden bağlanır (0.74.1)
             thread = threading.Thread(
                 target=run_job,
                 args=(job_id, message.strip(), config, room),

@@ -91,6 +91,19 @@
       kutu.append(durum);
     }
 
+    // 0.74.1: klasör yolu yazmadan, iki kutu işaretlemeden bağlanır; mesajda adı geçince de kendiliğinden bağlanır.
+    const klasorlu = arac.uc === "komut" || arac.uc === "dosya" || arac.uc === "eklenti";
+    let oto = null;
+    if (klasorlu) {
+      const hazirla = dugmeYap("Hazırla ve bu projede aç");
+      const hazirlaSag = document.createElement("span");
+      hazirlaSag.className = "version-actions";
+      hazirlaSag.append(hazirla);
+      kutu.append(satirYap("Kolay bağlantı", "Ev klasöründe düz bir çalışma klasörü kurar, aracı açar ve bu projeye işaretler. Başka bir şey yapman gerekmez.", hazirlaSag));
+      hazirla.addEventListener("click", () => ayarYaz({ arac: arac.id, hazirla: true }));
+      oto = onayKutusu(arac.ad, "Gerektiğinde kendiliğinden bağla");
+      kutu.append(satirYap("Kendiliğinden bağla", "Bir mesajda bu aracın adı geçince araç o proje için kendiliğinden bağlanır. Program yine yalnız senin onayınla çalışır.", oto.span, "label"));
+    }
     const acik = onayKutusu(arac.ad, "Açık");
     kutu.append(satirYap("Köprü", "Kapalıyken hiçbir odaya bu aracın tarifi girmez.", acik.span, "label"));
     const konu = onayKutusu(arac.ad, "Bu konuda");
@@ -139,11 +152,13 @@
       paket.addEventListener("click", () => paketHazirla(paket, paketNot));
     }
 
-    acik.input.addEventListener("change", () => ayarYaz({ arac: arac.id, acik: acik.input.checked }));
+    // Elle kapatan, aracın mesajda adı geçince yeniden açılmasını istemez.
+    acik.input.addEventListener("change", () => ayarYaz(acik.input.checked ? { arac: arac.id, acik: true } : { arac: arac.id, acik: false, oto: false }));
+    if (oto) oto.input.addEventListener("change", () => ayarYaz({ arac: arac.id, oto: oto.input.checked }));
     konu.input.addEventListener("change", () => ayarYaz({ arac: arac.id, bu_konu: konu.input.checked }));
     klasorKaydet.addEventListener("click", () => ayarYaz({ arac: arac.id, klasor: klasorGiris.value }));
     oku.addEventListener("click", () => durumOku(arac, oku, okuNot));
-    return { kutu, durum, kullanim, acik: acik.input, konu: konu.input, klasor: klasorGiris, arac, ...ek };
+    return { kutu, durum, kullanim, acik: acik.input, konu: konu.input, oto: oto && oto.input, klasor: klasorGiris, arac, ...ek };
   }
 
   function dugmeYap(yazi) {
@@ -227,6 +242,7 @@
       blok.acik.checked = Boolean(a.acik);
       blok.konu.checked = Boolean(a.bu_konu);
       blok.konu.disabled = !a.acik;
+      if (blok.oto) blok.oto.checked = a.oto !== false;
       if (document.activeElement !== blok.klasor) blok.klasor.value = a.klasor || "";
       const guncel = veri.katalog.find((k) => k.id === id) || blok.arac;
       if (blok.arac.api) {
