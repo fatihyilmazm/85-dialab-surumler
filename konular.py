@@ -7277,9 +7277,10 @@ _SK_GUVENLIK = (
 _SK_KREDI = (
     "Kredi denetçisisin. Bir skill'in kredi maliyetine bak: bilgi kartına dönünce her çağrıya kaç karakter ekler; ek "
     "çağrı ister mi (puanla-düzelt döngüsü, 'şu kadar kez tekrarla', alt ajan, zorunlu araştırma, uzun ön kontrol "
-    "listesi); her mesajda mı çalışır, yalnız o işte mi. Her aday için tek satır yaz: HAFİF (karta ~1200 karakter "
-    "altında, ek çağrı yok), ORTA ya da AĞIR: skill adı | neden | AĞIR ise önerin (kısa damıtılmış sürüm, yalnız şu "
-    "rolde ya da şu işte, ya da alma). Sayıyı bilmiyorsan 'ölçülmedi' yaz, tahmini kesinmiş gibi söyleme. Şu an "
+    "listesi); her mesajda mı çalışır, yalnız o işte mi. Her aday için tek satır yaz ve satırı seviye sözcüğüyle başlat: "
+    "HAFİF (karta ~1200 karakter altında, ek çağrı yok), ORTA ya da AĞIR: skill adı | neden | AĞIR ise önerin (kısa "
+    "damıtılmış sürüm, yalnız şu rolde ya da şu işte, ya da alma). Tek toplu değerlendirme yazma: her skill'in kendi "
+    "satırı ve kendi seviyesi olsun. Sayıyı bilmiyorsan 'ölçülmedi' yaz, tahmini kesinmiş gibi söyleme. Şu an "
     "geliştirme aşamasında kredi tek başına engel değildir; ama nedensiz şişme ve gizli ek çağrı yine rapora girer. En "
     "çok 8 satır yaz."
 )
@@ -7289,7 +7290,7 @@ _SK_DENEME = (
     "mesleklerden bir deneme görevi (kullanıcının gerçek işi, müşterisi ya da sohbeti deneme verisi olmaz), ölçütler "
     "(gerçek bilgi korundu mu, insan gibi mi, kısa mı, hata var mı), hangi odada nasıl, kaç çağrı. İki çıktı önüne "
     "gelirse hangisinin kartlı olduğuna bakmadan yargıla: karar 'daha iyi', 'aynı' ya da 'daha kötü' ve tek cümle "
-    "neden. Karşılaştırmada puan, yüzde ve sıralama yok: skill'leri karşılaştırırsın, kişileri değil. Deneme "
+    "neden; her karar tek satır olsun, madde işareti ve liste kullanma. Karşılaştırmada puan, yüzde ve sıralama yok: skill'leri karşılaştırırsın, kişileri değil. Deneme "
     "yapılmadıysa 'denenmedi' yaz; olmayan sonucu uydurma. En çok 8 satır yaz."
 )
 _SK_MUDUR = (
@@ -7311,6 +7312,10 @@ _SK_MUDUR = (
     "onaylanmayan hiçbir uzmana girmez. Bir uzmana en çok 3 skill kartı bağlı kalsın. Yeni bir şey yoksa kart yazma, "
     "'Bu hafta yeni bir şey yok.' de."
 )
+_SK_ELLE_KART = (
+    " Bu odada kartlar kendiliğinden kaydolmaz: raporun sonuna 'Kartları Ayarlar › Öğrenilenler'e yapıştırıp onayla' "
+    "satırını yaz ve kartları rapordan ayrı, tek blok olarak ver."
+)
 SKILL_ROLLER = (
     ("Skill Uzmanı", "gpt", _SK_UZMAN + _SK_KARTSIZ + _SK_SINIR,
      "Hangi skill hangi uzmana yarar, kaç tane yeter, nerede kullanılmaz.", True),
@@ -7320,7 +7325,7 @@ SKILL_ROLLER = (
      "Skill kaç karakter ve kaç ek çağrı ekler.", True),
     ("Deneme Sorumlusu", "claude", _SK_DENEME + _SK_KARTSIZ + _SK_SINIR,
      "Kartlı ve kartsız karşılaştırıp 'daha iyi, aynı, daha kötü' demek için.", True),
-    ("Skill Müdürü", "claude", _SK_MUDUR + _SK_SINIR,
+    ("Skill Müdürü", "claude", _SK_MUDUR + _SK_ELLE_KART + _SK_SINIR,
      "Raporu yazar, temiz skill'leri bilgi kartına çevirir; kartı kullanıcı onaylar.", True, True),
 )
 KADRO_SABLONLAR.append(
@@ -7331,8 +7336,9 @@ KADRO_SABLONLAR.append(
             "Uzmanlar için hazır skill'leri bulur ve kimin hangi skill'le çalışacağını belirler: Skill Uzmanı aday "
             "bulup uzmana bağlar (her uzmana en çok 3), Güvenlik Denetçisi komut, ağ, anahtar ve gizli talimata, "
             "Kredi Denetçisi şişme ve ek çağrıya bakar, Deneme Sorumlusu kartlı ve kartsız karşılaştırır, Skill Müdürü "
-            "rapor yazar ve temiz skill'leri bilgi kartına çevirir. Sıradışı üç kez söz alır. Bir mesaj 8 çağrıdır. "
-            "Skill hiçbir yerde çalıştırılmaz; kartları sen onaylarsın."
+            "rapor yazar ve temiz skill'leri bilgi kartına çevirir. Sıradışı üç kez söz alır. Bir mesaj en çok 8 çağrıdır: "
+            "Moderatör işe göre kimin konuşacağını seçer, çoğu zaman 4-5 kişi konuşur. Skill hiçbir yerde "
+            "çalıştırılmaz; kartları Ayarlar › Öğrenilenler'e yapıştırıp sen onaylarsın."
         ),
         "anahtar": ["skill", "beceri"],
         "adli": True,

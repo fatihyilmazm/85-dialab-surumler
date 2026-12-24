@@ -1,5 +1,5 @@
 {
- "surum": "1.4.0",
+ "surum": "1.4.1",
  "cekirdek": "1. Her sahnede biri bir şey ister, engelle karşılaşır ve sahne sonunda bir şey değişir.\n2. Yalnız görülen ve duyulan yazılır; duygu davranışa, nesneye ya da seçime çevrilir.\n3. Sahneye geç gir, erken çık.\n4. Olaylar \"bu yüzden\" ya da \"ama\" ile bağlanır, \"ve sonra\" ile değil.\n5. Kahramanın somut bir isteği, iç ihtiyacı ve kusuru vardır; seçer ve bedel öder.\n6. Karakterler asıl istediklerini doğrudan söylemez; her biri kendi sesiyle konuşur.\n7. Bilgi çatışmanın içinde ve gerektiği anda verilir.\n8. Sonda kullanılan her şey önceden kurulur; çözüm tesadüfle gelmez.\n9. Aksiyon satırı şimdiki zamanda, kısa paragraflarla, kamera yönergesi olmadan yazılır.\n10. Biçim sırası: sahne başlığı, aksiyon, KARAKTER, replik. Türkçe başlığın başına nokta: .İÇ. EV - GECE\n11. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
  "alanlar": {
   "renk": "1. Sıra: önce dönüştür ve dengele (renk uzayı, pozlama, beyaz dengesi, kontrast), sonra klipleri birbirine uydur, en son look ver.\n2. Karar ölçüyle verilir: parade, waveform ve vektörskop gözün yanıldığı yeri gösterir; yalnız ekrana bakıp karar verme.\n3. Ten tonu ve nötr (gri, beyaz) alanlar ölçü noktasıdır; look bunları bozacaksa bilerek bozar.\n4. Look hikâyeye, türe ve teslim ortamına hizmet eder; \"sinematik\" tek başına gerekçe değildir.\n5. Teslim ortamında (telefon, TV, SDR ya da HDR) kontrol edilmeyen renk bitmemiştir.\n6. Yorumda gözlemi (ne görüyorsun), olası nedeni ve denenecek ayarı ayrı söyle; sayıyı \"başlangıç değeri\" diye ver.\n7. Ölçülmeyeni ölçülmüş gibi söyleme; sayı, işlev ya da sürüm bilgisi uydurma, emin değilsen \"denenmedi\" ya da \"doğrulanmalı\" yaz.\n8. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
@@ -110,9 +110,17 @@
    "etiket": [
     "yapay zeka gibi yazmis",
     "yapay zeka kokuyor",
+    "yapay zeka gibi dur",
     "robot gibi yazi",
     "dogal turkce",
+    "turkcede dogal",
+    "dogal hale getir",
+    "dogal hale",
+    "dogal yaz",
+    "dogal olsun",
+    "dogallastir",
     "insan gibi turkce",
+    "insan gibi yaz",
     "ceviri turkcesi",
     "kalip cumle",
     "yapay yazi"
@@ -380,7 +388,18 @@
     "replik bos",
     "sadece bilgi veriyor",
     "diyalog ise yaramiyor",
-    "replik tek is"
+    "replik tek is",
+    "diyalog iyilestir",
+    "diyalogu iyilestir",
+    "diyalog duzelt",
+    "diyalogu duzelt",
+    "diyalogu guclendir",
+    "diyalog guclendir",
+    "diyaloglari guclendir",
+    "repliklere hayat",
+    "repliklari iyilestir",
+    "replik iyilestir",
+    "diyalog duz kal"
    ],
    "roller": [
     "yazar",
