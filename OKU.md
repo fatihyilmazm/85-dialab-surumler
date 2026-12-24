@@ -102,7 +102,7 @@ Zoom benzeri araçlar (0.18.0, hepsi ücretsiz; kredi yalnız konuşmalara ve ra
 
 ## Yanıt uzunluğu
 
-Yapay zekâlar artık kısa yazar: en çok 120 kelime ya da 6 madde, giriş ve tekrar yok. Tam bir metin istersen (sahne, senaryo, liste, prompt) yine yazarlar. **Ayarlar › Yanıt uzunluğu**'ndan **Orta** (250 kelime) ya da **Serbest** seçebilirsin.
+Yapay zekâlar kısa yazar: en çok 80 kelime ya da 5 madde, ilk cümle sonucun ya da önerin olur, giriş ve tekrar yok. Moderatör bir mesaja en çok üç kişiyi konuşturur (sen herkesi istersen hepsini). Uzun mesajlar katlanır, **Devamını göster** ile açılır. Tam bir metin istersen (sahne, senaryo, liste, prompt) yine yazarlar. **Ayarlar › Yanıt uzunluğu**'ndan **Orta** (250 kelime) ya da **Serbest** seçebilirsin.
 
 ## Proje yolu (yeni işe başlarken)
 

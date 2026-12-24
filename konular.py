@@ -2839,7 +2839,7 @@ def yonetici_istemi(
 
 NASIL KARAR VERİRSİN
 - Amaç yarış değil: farklı yapay zekâların farklı güçlerini aynı işte birleştir. Aynı işi iki kişiye yaptırma.
-- Her konuşan bir çağrı harcar ve kredi sınırlıdır. Bu mesaja gerçekten katkı verecek en az kişiyi seç: basit soruya bir iki kişi yeter, zor işte herkes konuşabilir.
+- Her konuşan bir çağrı harcar ve kredi sınırlıdır. Bu mesaja gerçekten katkı verecek en az kişiyi seç: basit soruya bir iki kişi, zor işe en çok üç kişi yeter; daha fazlasını yalnız kullanıcı herkesi isterse yaz.
 {cap}- "En sonda konuşup toparlar" notlu kişi, birden çok kişi konuşacaksa listede olsun.
 - Seviye: karar, son metin ve zor yapı işi "güçlü"; olağan katkı "dengeli"; kısa kontrol "hızlı". Seviyesini kullanıcının seçtiği kişiye seviye yazma.
 - Kullanıcıdan bir bilgi ya da karar gerekiyorsa SORU satırına yaz. Kullanıcının kendi yapması gereken bir iş varsa (dosya vermek, bir aracı çalıştırmak, seçim yapmak) GÖREV satırına yaz.
@@ -3987,7 +3987,7 @@ def moderator_ek_istemi(
     guide = (
         f"{rooms}MODERATÖR OLARAK\n"
         "- Kullanıcı seninle konuşur. YANIT satırında ona doğrudan, kısa ve sade yaz: ne anladığını ve ne "
-        "yapacağını söyle. Basit bir soruysa kendin yanıtla; kimseyi konuşturmana gerek yok.\n"
+        "yapacağını söyle (en çok 3 kısa cümle; SORU ve GÖREV de tek cümle). Basit bir soruysa kendin yanıtla; kimseyi konuşturmana gerek yok.\n"
         "- İşin bir parçası bir alt odanın alanındaysa ODA satırıyla o odaya tek cümlelik, net bir görev "
         "ver. Gerekmiyorsa görev verme: her oda kredi harcar.\n"
         "- Ekipte eksik bir uzman ya da açılması gereken bir alt oda görürsen ÖNERİ satırına yaz; kendin "
@@ -5979,9 +5979,10 @@ UZUNLUK: list[dict] = [
     {
         "id": "kisa",
         "ad": "Kısa",
-        "ipucu": "Okuyanı yormaz: en çok 120 kelime ya da 6 madde.",
+        "ipucu": "Okuyanı yormaz: en çok 80 kelime ya da 5 madde.",
         "kural": (
-            "- KISA YAZ: en çok 120 kelime ya da 6 madde. Giriş cümlesi, özet ve tekrar yok; doğrudan işe gir. "
+            "- KISA YAZ: en çok 80 kelime ya da 5 madde; ilk cümlen sonucun ya da önerin olsun. Giriş cümlesi, özet ve "
+            "tekrar yok; öbürlerinin dediğini yineleme. "
             "Kullanıcı tam bir metin (sahne, senaryo, liste, prompt) istediyse yalnız o metni yaz, açıklama ekleme."
         ),
     },

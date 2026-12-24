@@ -196,13 +196,29 @@ function messageSignature(messages) {
 
 let lastMessages = [];
 
-// Uzun cevap duvar gibi durmasın: ilk satırlar görünür, "Devamını göster" açar. Metin kısaltılmaz
-// (temiz metne al, sesle oku ve kopyalama hepsini alır). Kullanıcının kendi mesajı katlanmaz. Kredi harcamaz.
-const LONG_MESSAGE_CHARS = 1400;
+// Uzun mesaj duvar gibi durmasın: ilk satırlar (modelden ilk cümlesi sonuç olması istenir) görünür,
+// "Devamını göster" açar. Metin kısaltılmaz (temiz metne al, sesle oku ve kopyalama hepsini alır).
+// Yapay zekâ cevabı 600 karakteri ya da 8 satırı aşınca, uygulamanın kendi yazdığı mesaj (araç sonucu, "Görev:",
+// köprüden gelen görev, panel isteği) 280 karakteri aşınca katlanır. Kullanıcının kendi yazdığı katlanmaz. Kredi harcamaz.
+const LONG_MESSAGE_CHARS = 600;
+const LONG_SYSTEM_CHARS = 280;
+const LONG_MESSAGE_LINES = 8;
+const SYSTEM_POSTED = /^(?:@\S+\s+)?(?:Claude'dan görev:|\[Premiere paneli\])/;
 const unfoldedMessages = new Set(); // açılan cevaplar, mesajlar yenilenince de açık kalsın
 
+function shouldFold(message) {
+  const text = message.text || "";
+  let limit = LONG_MESSAGE_CHARS;
+  if (message.actor === "fatih") {
+    // etiketli (Araç sonucu, Görev: …) ya da köprü/panel metni uygulamadan gelir; öbürü kullanıcının kendi yazısı
+    if (!message.label && !SYSTEM_POSTED.test(text)) return false;
+    limit = LONG_SYSTEM_CHARS;
+  }
+  return text.length > limit || text.split("\n").length > LONG_MESSAGE_LINES;
+}
+
 function foldLongMessage(message, node) {
-  if (message.actor === "fatih" || message.text.length <= LONG_MESSAGE_CHARS) return;
+  if (!shouldFold(message)) return;
   const text = node.querySelector(".message-text");
   const key = `${message.actor}|${message.label || ""}|${message.text.length}|${message.text.slice(0, 40)}`;
   const toggle = document.createElement("button");

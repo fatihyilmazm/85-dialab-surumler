@@ -199,7 +199,7 @@ h2 { letter-spacing: -0.03em; }
 
 .message-meta span { color: var(--muted); font-size: 10px; }
 .message-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.58; font-size: 14.5px; }
-.message-text.katli { max-height: 17em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 76%, transparent); mask-image: linear-gradient(#000 76%, transparent); }
+.message-text.katli { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 76%, transparent); mask-image: linear-gradient(#000 76%, transparent); }
 .fold-toggle { margin-top: 6px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .fold-toggle:hover, .fold-toggle:focus-visible { color: var(--text); background: rgba(255, 255, 255, 0.06); }
 
