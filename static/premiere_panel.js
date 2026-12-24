@@ -9,7 +9,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.6.0";
+const EKLENTI_SURUM = "0.6.1";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -74,7 +74,7 @@ async function varMi(yol) {
 
 async function klasorHazirla() {
   const kok = klasorYolu();
-  for (const alt of ["", "/gelen", "/giden", "/sohbet_gelen", "/motor", "/motor/gelen", "/motor/giden"]) {
+  for (const alt of ["", "/gelen", "/giden", "/sohbet_gelen", "/motor", "/motor/gelen", "/motor/giden", "/motor/uyandir"]) {
     if (!(await varMi(kok + alt))) {
       try { await fs.mkdir(kok + alt, {recursive: true}); } catch (e) { /* üst klasör yoksa Dialab henüz kurulmamış */ }
     }
@@ -222,7 +222,7 @@ async function durumYaz() {
   }
   await jsonYaz(klasorYolu() + "/durum.json", durum);
   const aktifSira = (durum.siralar || []).find((s) => s && s.aktif);
-  const siraYazi = aktifSira ? " · Sıra: " + kisalt(aktifSira.ad, 40) + (Array.isArray(aktifSira.klipler) ? " (" + aktifSira.klipler.length + " klip)" : "") : "";
+  const siraYazi = aktifSira ? " · Sıra: " + kisalt(aktifSira.ad, 24) + (Array.isArray(aktifSira.klipler) ? " (" + aktifSira.klipler.length + " klip)" : "") : "";
   ekrana("durum", durum.hata ? "Hata: " + durum.hata : (durum.proje ? "Bağlı: " + durum.proje + siraYazi : "Bağlı. Açık proje yok."));
 }
 
@@ -863,6 +863,10 @@ async function renkOlustur(secim) {
     await motorRenkOlustur(secim);
     return;
   }
+  if (await motorKuruluMu()) {  // 0.6.1: bu Mac'te motor kurulu ama uyuyor ya da kapalı: uyandır; Dialab ekibine (kredi) DÜŞME
+    await motorRenkOlustur(secim, true);
+    return;
+  }
   let metin = "";
   let renk = null;
   try {
@@ -908,7 +912,9 @@ const HEMEN_ADIM = 12;
 const MOTOR_ESKI_MS = 8000;       // nabız bu kadar tazeyse motor çalışıyor sayılır
 const MOTOR_OLU_MS = 30000;       // yanıt beklerken nabız bu kadar durursa motor kapanmış sayılır
 const MOTOR_PLAN_OMUR_MS = 30 * 60 * 1000;
-const MOTOR = {canli: false, surum: "", akis: false, asama: "", hata: "", sonuc: [], bekleyen: null, bekle_ms: 90000, bekle_model_ms: 240000, yoklama_ms: 400};
+const MOTOR_UYANDIR_EN_COK = 5;         // motor/uyandir/ içinde en çok bu kadar dosya kalır
+const MOTOR = {canli: false, surum: "", akis: false, asama: "", hata: "", sonuc: [], bekleyen: null, bekle_ms: 90000, bekle_model_ms: 240000, yoklama_ms: 400,
+  uyanma_ms: 20000, uyandir_aralik_ms: 30000, kuruldu: false, son_uyandirma: 0, sifirlandi: false};  // uyandir_aralik_ms: ardışık uyandırma dosyaları arasında en az bu kadar
 
 function motorYol(alt) {
   return klasorYolu() + "/motor" + alt;
@@ -932,7 +938,50 @@ async function motorDurumTazele() {
   const nabiz = await motorNabzOku();
   MOTOR.canli = !!(nabiz && nabiz.yas < MOTOR_ESKI_MS);
   MOTOR.surum = MOTOR.canli ? nabiz.surum : "";
+  if (MOTOR.canli && !MOTOR.kuruldu) {  // motor bu Mac'te bir kez göründü: işaret bırak (yardımcı kapanınca durum.json silinebilir)
+    MOTOR.kuruldu = true;
+    try { await jsonYaz(motorYol("/kuruldu.json"), {surum: 1, zaman: Date.now()}); } catch (e) { /* işaret yazılamazsa bu açılışta yine bilinir */ }
+  }
   return MOTOR.canli;
+}
+
+// Bu Mac'te Color Lab motoru bir kez çalıştı mı (işaret dosyası ya da bayat nabız)? Evetse "kapalı" demek "kurulu ama uyuyor" demektir: panel Dialab ekibine düşmez.
+async function motorKuruluMu() {
+  if (MOTOR.kuruldu) return true;
+  if (await varMi(motorYol("/kuruldu.json")) || await varMi(motorYol("/durum.json"))) {
+    MOTOR.kuruldu = true;
+    return true;
+  }
+  return false;
+}
+
+// Uyandırma: motor/uyandir/ klasörüne küçük bir dosya bırakır. Mac'te bekleyen bir kayıt (launchd) bu klasörü izler ve motoru aynı sabit komutla başlatır;
+// dosyanın içeriği komuta girmez. Panel program başlatmaz, ağa çıkmaz. En çok 30 sn'de bir, klasörde en çok 5 dosya kalır.
+async function motorUyandir() {
+  const simdi = Date.now();
+  if (simdi - MOTOR.son_uyandirma < MOTOR.uyandir_aralik_ms) return false;
+  MOTOR.son_uyandirma = simdi;
+  const klasor = motorYol("/uyandir");
+  try { await fs.mkdir(klasor, {recursive: true}); } catch (e) { /* zaten varsa sorun değil */ }
+  try {
+    const adlar = (await fs.readdir(klasor)).filter((a) => typeof a === "string" && /^[0-9]{10,16}\.json$/.test(a)).sort();
+    for (const a of adlar.slice(0, Math.max(0, adlar.length - (MOTOR_UYANDIR_EN_COK - 1)))) {
+      try { await fs.unlink(klasor + "/" + a); } catch (e) { /* silinemezse sorun değil */ }
+    }
+  } catch (e) { /* klasör okunamazsa yine de dene */ }
+  try {
+    await jsonYaz(klasor + "/" + simdi + ".json", {surum: 1, zaman: simdi});
+    return true;
+  } catch (e) { return false; }
+}
+
+async function motorUyanmayiBekle(ms) {
+  const bitis = Date.now() + ms;
+  while (Date.now() < bitis) {
+    if (await motorDurumTazele()) return true;
+    await motorBekle(MOTOR.yoklama_ms);
+  }
+  return await motorDurumTazele();
 }
 
 // Rengi verilecek klip: aktif sırada oynatma çizgisinin altındaki video klibi (üst iz kazanır). Python'daki konular.premiere_hedef_klip ile AYNI.
@@ -1086,13 +1135,14 @@ function motorGoster() {
     kapat("onayla", false);
     kapat("vazgec", false);
   }
-  if (MOTOR.sonuc.length > 0 && !b) satirlarKutusu("is", MOTOR.sonuc);
+  if (b) satirlarKutusu("is", []);  // plan beklerken sonuç kutusu yer tutmaz (Renk sekmesi 340x700'de taşıyordu)
+  else if (MOTOR.sonuc.length > 0) satirlarKutusu("is", MOTOR.sonuc);
   if (MOTOR.asama) yazi("is-durum", MOTOR.asama);
   if (MOTOR.hata) yazi("hata", MOTOR.hata);
   if (MOTOR.akis) motorButonlar(true);
 }
 
-async function motorRenkOlustur(secim) {
+async function motorRenkOlustur(secim, uyandir) {
   if (MOTOR.akis) return;
   let g = null;
   try { g = renkGirdisi(); } catch (e) { MOTOR.hata = e && e.message ? e.message : String(e); motorGoster(); return; }
@@ -1106,12 +1156,18 @@ async function motorRenkOlustur(secim) {
   satirlarKutusu("is", []);
   gorunur("bekleyen", false);
   motorButonlar(true);
+  MOTOR.sifirlandi = false;
   let tamam = false;
   try {
+    if (uyandir) {
+      motorAsama("Color Lab motoru uyandırılıyor…");
+      await motorUyandir();
+      if (!(await motorUyanmayiBekle(MOTOR.uyanma_ms))) throw new Error("Color Lab motoru başlamadı. Mac'teki arka plan kaydını (motoru uyandıran kayıt) kontrol et. Renk için Dialab gerekmez, ekip sohbetine düşülmedi.");
+    }
     await motorAkisi(g, sadece);
     tamam = true;
   } catch (e) {
-    MOTOR.hata = kisalt(e && e.message ? e.message : String(e), 300);
+    MOTOR.hata = kisalt((e && e.message ? e.message : String(e)) + (MOTOR.sifirlandi ? " Klibin eski rengi sıfırlanmış olabilir; Cmd+Z geri alır." : ""), 300);
   } finally {
     MOTOR.akis = false;
     CALISIYOR = false;
@@ -1139,14 +1195,22 @@ async function motorAkisi(g, sadece) {
   const olcHata = planDogrula(olcPlan);
   if (olcHata) throw new Error("Ölçüm planı geçersiz: " + olcHata);
   motorAsama(sifirla ? "Klibin eski rengi sıfırlanıyor, kare ölçülüyor…" : "Kare ölçülüyor…");
+  if (sifirla) MOTOR.sifirlandi = true;
   const olcum = await planiUygula(olcPlan);
   if (!olcum.tamam) throw new Error(kisalt(motorPlanSatirlari(olcum).slice(-1)[0] || "Kare alınamadı.", 200));
   const kare = cikti + "/" + kareAd;
   if (!(await varMi(kare))) throw new Error("Ölçüm karesi bulunamadı.");
 
   motorAsama("Color Lab motoru çalışıyor…" + (MOTOR_MODEL ? " (model çağrılı, 1-2 dk sürebilir)" : ""));
-  await jsonYaz(motorYol("/gelen/" + kimlik + ".json"), {surum: 1, id: kimlik, kare: kare, kamera: g.kamera, yogunluk: g.guc, sadece: sadece.map((n) => n.split(" ")[0]), model: MOTOR_MODEL});
-  const motor = motorDogrula(await motorYanit(kimlik, MOTOR_MODEL ? MOTOR.bekle_model_ms : MOTOR.bekle_ms));
+  const istekYolu = motorYol("/gelen/" + kimlik + ".json");
+  await jsonYaz(istekYolu, {surum: 1, id: kimlik, kare: kare, kamera: g.kamera, yogunluk: g.guc, sadece: sadece.map((n) => n.split(" ")[0]), model: MOTOR_MODEL});
+  let motor = null;
+  try {
+    motor = motorDogrula(await motorYanit(kimlik, MOTOR_MODEL ? MOTOR.bekle_model_ms : MOTOR.bekle_ms));
+  } catch (e) {
+    try { await fs.unlink(istekYolu); } catch (e2) { /* motor zaten almışsa dosya yoktur */ }  // yanıtsız kalan istek sonradan çalışıp kredi harcamasın
+    throw e;
+  }
 
   let nodlar = {};
   for (const n of Object.keys(motor.nodlar)) nodlar[n] = Object.assign({}, motor.nodlar[n]);
@@ -1162,10 +1226,12 @@ async function motorAkisi(g, sadece) {
   const planHata = planDogrula(plan);
   if (planHata) throw new Error("Motor planı geçersiz: " + planHata);
 
-  const satirlar = ["Color Lab motoru: " + (motor.puan !== null ? "puan " + motor.puan + "/10. " : "") + (motor.yorum || "Değerler hazır.")];
-  satirlar.push("Klip: V" + klip.iz + " " + kisalt(motorMetin(klip.ad, 40), 40) + " @" + klip.bas + " sn. Node'lar: " + Object.keys(nodlar).join(", ") + ".");
-  satirlar.push("Model çağrısı: " + motor.model_cagri + " (motorun kendi Claude çağrısı, Dialab yok).");
-  if (sifirla) satirlar.push("Klibin eski rengi sıfırlandı (02, 03, 05, 06), motor ham kareyi ölçtü.");
+  // Kutu küçük (UXP paneli kaydırılmaz): en önemli üç bilgi ilk satırlarda, uzun yorum ve notlar sonra.
+  const satirlar = [(motor.puan !== null ? "Puan " + motor.puan + "/10 · " : "") + "Model çağrısı: " + motor.model_cagri + " · V" + klip.iz];
+  satirlar.push("Node'lar: " + Object.keys(nodlar).join(", ") + ".");
+  satirlar.push(kisalt(motor.yorum || "Değerler hazır.", 200));
+  satirlar.push("Klip: " + kisalt(motorMetin(klip.ad, 40), 40) + " @" + klip.bas + " sn (motorun kendi Claude çağrısı, Dialab yok).");
+  if (sifirla) satirlar.push("Klibin eski rengi sıfırlandı, motor ham kareyi ölçtü.");
   else if (klip.kopya_aktif) satirlar.push("Not: bu sıra renk kopyası; klipte eski renk varsa ölçüm onu da içerir (Hemen uygula açıkken önce sıfırlanır).");
   if (g.kamera && g.kamera.indexOf("Rec.709") !== 0) satirlar.push("Not: Premiere kareyi zaten görünen renkte verir; Program monitöründe klip düz (log) görünmüyorsa Kamera'yı Belirsiz bırak.");
   if (Object.keys(g.elle).length > 0) satirlar.push("Elle yazdığın değerler motorunkilerin yerine geçti.");
@@ -1179,7 +1245,7 @@ async function motorAkisi(g, sadece) {
     if (!sonuc.tamam) throw new Error(kisalt(motorPlanSatirlari(sonuc).slice(-1)[0] || "Renk uygulanamadı.", 200));
   } else {
     const ozet = planAdimlari.map((a) => "V" + a.iz + " @" + a.bas + " sn · node " + a.node + ": " + RENK_SIRA.filter((alan) => a[alan] !== undefined).map((alan) => alan + " " + degerMetni(a[alan])).join(", "));
-    MOTOR.bekleyen = {id: kimlik, ad: "Color Lab motoru", plan: plan, ozet: ozet, satirlar: satirlar, zaman: Date.now()};
+    MOTOR.bekleyen = {id: kimlik, ad: "Color Lab motoru (" + (neden ? kisalt(neden, 60) : "Hemen uygula kapalı") + ")", plan: plan, ozet: ozet, satirlar: satirlar, zaman: Date.now()};
     MOTOR.sonuc = satirlar.concat([neden ? "Onayını bekliyor: " + neden + "." : "Onayını bekliyor (Hemen uygula kapalı)."]);
   }
 }
@@ -1534,13 +1600,16 @@ async function basla() {
 if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
   // Deneme ortamı (Node): sahte modüllerle çağrılabilir.
   module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, renkNesnesi, oynatmaOku, kameraHazirla, sekmeSec, saatMetni, NODLAR,
-  renkOlustur, motorHedefKlip, motorDogrula, hemenUygun, motorDurumTazele, motorRenkOlustur, motorOnayla, motorVazgec, motorGoster, motorSifirAdimlari, HEMEN_SINIR, HEMEN_ADIM, MOTOR,
+  renkOlustur, motorHedefKlip, motorDogrula, hemenUygun, motorDurumTazele, motorKuruluMu, motorUyandir, motorRenkOlustur, motorOnayla, motorVazgec, motorGoster, motorSifirAdimlari, HEMEN_SINIR, HEMEN_ADIM, MOTOR,
   _ayarla: (m) => {
     ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null;
     if (typeof m.hemen === "boolean") HEMEN = m.hemen;
     if (typeof m.motor_model === "boolean") MOTOR_MODEL = m.motor_model;
     if (typeof m.bekle_ms === "number") { MOTOR.bekle_ms = m.bekle_ms; MOTOR.bekle_model_ms = m.bekle_ms; }
     if (typeof m.yoklama_ms === "number") MOTOR.yoklama_ms = m.yoklama_ms;
+    if (typeof m.uyanma_ms === "number") MOTOR.uyanma_ms = m.uyanma_ms;
+    if (typeof m.uyandir_aralik_ms === "number") MOTOR.uyandir_aralik_ms = m.uyandir_aralik_ms;
+    if (m.motor_sifirla === true) { MOTOR.kuruldu = false; MOTOR.son_uyandirma = 0; }
   }};
 } else {
   basla();
