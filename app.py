@@ -14172,7 +14172,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if not self.request_allowed(True):
             return
         path = urlparse(self.path).path
-        if path != "/api/destek":  # sayfa hatası satırı kullanıcı etkinliği sayılmaz
+        if path not in ("/api/destek", "/api/gelen"):  # sayfa hatası satırı ve kenar çubuğu yoklaması (aşağıda) kullanıcı etkinliği sayılmaz
             mark_activity()
         if path == "/api/document":
             self.handle_upload()
@@ -14188,6 +14188,8 @@ class AppHandler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError) as exc:
             self.send_json({"error": f"Geçersiz istek: {exc}"}, HTTPStatus.BAD_REQUEST)
             return
+        if path == "/api/gelen" and not (isinstance(body, dict) and body.get("islem") == "liste"):
+            mark_activity()  # yalnız sayfanın 30 sn'de bir attığı salt okunur "liste" etkinlik sayılmaz: yoksa açık sayfa oto-güncellemeyi sonsuza dek bekletir
 
         if path == "/api/settings":
             # kapsam "oda": yalnız seçili odaya yazılır. "genel" (varsayılan): genel
