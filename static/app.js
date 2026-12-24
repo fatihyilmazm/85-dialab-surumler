@@ -5864,6 +5864,7 @@ function showAppSection(sec) {
   if (appSettings.current === "resolve" && typeof window.resolveAyarYukle === "function") window.resolveAyarYukle();
   if (appSettings.current === "resolve" && typeof window.gorevAyarYukle === "function") window.gorevAyarYukle();
   if (appSettings.current === "araclar" && typeof window.aracAyarYukle === "function") window.aracAyarYukle();
+  if (appSettings.current === "yedek" && typeof window.yedekAyarYukle === "function") window.yedekAyarYukle();
   if (appSettings.current === "ses") renderVoiceSettings();
 }
 

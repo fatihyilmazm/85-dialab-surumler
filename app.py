@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+import errno
 import functools
 import glob
 import hashlib
@@ -20,6 +21,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -31,6 +33,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
 from collections import deque
 from fractions import Fraction
 from concurrent.futures import ThreadPoolExecutor
@@ -9028,6 +9031,19 @@ def _telsiz_devret(args, kaynak):
     return f"“{telsiz_konu(entry) or entry['no']}” mesajı {telsiz_ad_oku(entry['kime'])} yerine {telsiz_ad_oku(target)} adına verilsin", False, run
 
 
+def _yedek_simdi(args, kaynak):
+    def run():
+        if not yedek_baslat("elle"):
+            return "yedek zaten alınıyor"
+        return "yedek başladı; bitince Ayarlar › Yedek'te görünür"
+
+    return "şimdi yedek al", False, run
+
+
+def _yedek_durum(args, kaynak):
+    return "yedek durumu", False, lambda: yedek_ozet()
+
+
 # ad, değerler (Moderatör istemine girer: kısa tut), plan, risk, köprüde her zaman kart
 _yonet("uygulama.bildirim", "ac|kapat", _bildirim)
 _yonet("uygulama.uzunluk", "|".join(konular.UZUNLUK_IDS), _uzunluk)
@@ -9036,7 +9052,7 @@ _yonet("uygulama.dil", "tr|en", _dil)
 _yonet("uygulama.gorunum", "boyut|aralik|panel, değer", _arayuz("gorunum", "Görünüm"))
 _yonet("uygulama.ses", "kim|sure|hiz, değer", _arayuz("sesAyar", "Ses"))
 _yonet("uygulama.profil", "hitap|is|hakkimda|tercihler|gonder, değer", _profil, ayricalik=True)
-_yonet("uygulama.model", "claude|gpt|gemini, guclu|dengeli|hizli, model adı", _model_adi, ayricalik=True)
+_yonet("uygulama.model", "claude|gpt|gemini, guclu|dengeli|hizli, ad", _model_adi, ayricalik=True)
 _yonet("uygulama.sef", "claude|gpt|gemini", _sef_motoru, ayricalik=True)
 _yonet("uygulama.sef_baslat", "ac|kapat", _sef_baslat, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
@@ -9061,7 +9077,7 @@ _yonet("harita.sifirla", "proje, oda", _harita_sifirla, risk="o")
 _yonet("yol.gec", "proje", _yol_gec)
 _yonet("limit.kaldir", "claude|gpt|gemini", _limit_kaldir)
 _yonet("limit.kota", "claude|gpt|gemini, sayı", _limit_kota)
-_yonet("zamanli.ekle", "proje, SS:DD, gün, çağrı sınırı, mesaj", _zamanli_ekle, risk="o")
+_yonet("zamanli.ekle", "proje, SS:DD, gün, sınır, mesaj", _zamanli_ekle, risk="o")
 _yonet("zamanli.ac", "proje", _zamanli_islem("ac", True, "açılsın"), risk="o")
 _yonet("zamanli.kapat", "proje", _zamanli_islem("kapat", False, "kapatıldı"))
 _yonet("zamanli.simdi", "proje", _zamanli_islem("simdi", True, "şimdi çalışsın"), risk="o")
@@ -9093,6 +9109,8 @@ _yonet("telsiz.durum", "", _telsiz_durum)
 _yonet("telsiz.ayar", "bildirim|tekrar, ac|kapat", _telsiz_ayar, ayricalik=True)
 _yonet("telsiz.tekrar", "no ya da sonu: 2301-01", _telsiz_tekrar, risk="o")
 _yonet("telsiz.devret", "no, yeni ad", _telsiz_devret, risk="o")
+_yonet("yedek.simdi", "", _yedek_simdi, ayricalik=True)
+_yonet("yedek.durum", "", _yedek_durum, okuma=True)
 _yonet("gelistirici.ayar", "acik|motor|yayin, değer", _gel_ayar, ayricalik=True)
 _yonet("gelistirici.iptal", "", _gel_iptal)
 _yonet("gelistirici.yayinla", "", _gel_yayinla, risk="o")
@@ -9120,7 +9138,7 @@ def yonet_katalog() -> str:
         f"{ad}{'!' if entry['risk'] == 'o' else ''}" + (f"({entry['kullanim']})" if entry["kullanim"] else "")
         for ad, entry in YONETIM.items()
         if entry["risk"] != "y"
-    ) + " · kopru.uyandir yalnız kullanıcıya aittir"
+    ) + " · kopru.uyandir kullanıcıya ait"
 
 
 def yonet_ayar_ozeti() -> str:
@@ -10091,6 +10109,793 @@ def read_auto_marker() -> dict[str, Any] | None:
 
 def auto_marker_pending() -> bool:
     return (ROOT / guncelle.BACKUP_DIR / OTO_ISARET).is_file()
+
+
+# ---- Yedekleme (0.81.0) ------------------------------------------------------------------------------------
+# Kullanıcının verisi (sohbet, proje, belge, kişisel ayar) tarihli, sıkıştırılmış bir kopya olarak kullanıcının KENDİ seçtiği
+# iki klasöre yazılır (Mac'teki Google Drive ve Yandex Disk eşitleme klasörleri gibi). Ağ yok, hesap bağlama yok, anahtar yok:
+# yüklemeyi o programlar yapar. Ayar DATA_DIR/yedek.json (varsayılan kapalı, klasör seçilmeden hiçbir şey yazılmaz), durum
+# DATA_DIR/yedek_durum.json. Eşitlenen klasöre yalnız `Dialab_Yedek/dialab-yedek-YYYYMMDD-HHMMSS.zip` konur (ham dosya, çalışan
+# veri klasörü değil). Olmayan klasör (Drive kapalı) YARATILMAZ: yoksa yerelde sahte yedek olurdu. Biri erişilemezse öbürü yazılır.
+# Yedeğe yalnız YEDEK_DOSYALAR ve YEDEK_KLASORLER girer: parola, anahtar, jeton, köprü ve araç izinleri, hesap ve büyük dosyalar girmez.
+# Geri yükleme yalnız kullanıcının ekrandaki onayıyla olur, hiçbir izin açmaz, önce mevcut hâli yerelde saklar (YEDEK_ONCEKI).
+YEDEK_DOSYA = "yedek.json"
+YEDEK_DURUM_DOSYA = "yedek_durum.json"
+YEDEK_ALT = "Dialab_Yedek"
+YEDEK_ONCEKI = "yedek_onceki"  # geri yüklemeden önceki hâl (yerel, son 3)
+YEDEK_GECICI = ".yedek_gecici"
+YEDEK_AD_RE = re.compile(r"^dialab-yedek-(\d{8})-(\d{6})\.zip$")
+YEDEK_YERLER = ("a", "b")
+# Yeni kullanıcı verisi dosyası eklersen buraya da yaz. Yetki, makine ve gizli dosyalar (kopru*.json, arac*.json, bilgisayar.json,
+# resolve.json, sef.json, zamanli.json, gelistirici.json, telsiz.json, hesap.json, *anahtar*, kopru_uyandir.json) BİLEREK yok.
+YEDEK_DOSYALAR = ("sohbet.md", "notlar.md", "kullanici_adi.txt", "ayarlar.json", "profil.json", "senaryo_ogrenilen.json")
+YEDEK_KLASORLER = ("konular", "belgeler")
+YEDEK_ATLA_ADLAR = {"ekran.jpg"}
+YEDEK_ATLA_SONEKLER = (".tmp", ".parca")
+YEDEK_DOSYA_MAX = 50 * 1024 * 1024  # bundan büyük dosya yerelde kalır
+YEDEK_TOPLAM_MAX = 1024 * 1024 * 1024
+YEDEK_ARALIK = 24  # saat
+YEDEK_SAKLA = 14
+YEDEK_TEKRAR = 3 * 3600  # erişilemeyen yer için yeniden deneme aralığı (sn)
+YEDEK_TUR = 300
+YEDEK_ORTAK_ADLAR = {"shared drives", "ortak drive'lar", "ortak drive’lar", "bilgisayarlar", "computers"}
+YEDEK_KILIT = threading.Lock()  # tutuluyorsa bir yedek ya da geri yükleme sürüyor
+YEDEK_DURUM_KILIT = threading.RLock()
+
+
+def yedek_zaman() -> datetime.datetime:
+    return datetime.datetime.now().replace(microsecond=0)
+
+
+def yedek_ayar() -> dict[str, Any]:
+    try:
+        raw = json.loads((DATA_DIR / YEDEK_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    places = raw.get("yerler") if isinstance(raw.get("yerler"), dict) else {}
+
+    def number(key: str, default: int, low: int, high: int) -> int:
+        value = raw.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high else default
+
+    return {
+        "acik": raw.get("acik") is True,
+        "yerler": {y: places[y] if isinstance(places.get(y), str) else "" for y in YEDEK_YERLER},
+        "aralik": number("aralik", YEDEK_ARALIK, 1, 168),
+        "sakla": number("sakla", YEDEK_SAKLA, 3, 60),
+    }
+
+
+def yedek_yer_adi(path: str) -> str:
+    low = str(path).casefold()
+    for key, name in (("googledrive", "Google Drive"), ("google drive", "Google Drive"), ("yandex", "Yandex Disk"), ("dropbox", "Dropbox"), ("onedrive", "OneDrive")):
+        if key in low:
+            return name
+    return Path(str(path)).name or "Klasör"
+
+
+def yedek_klasor_denetle(raw: Any) -> Path:
+    """Kullanıcının seçtiği yedek yeri: var olan, yazılabilen sıradan bir klasör. Evin kendisi, sistem ve gizli klasörler, Dialab'ın
+    kendi dosyaları ve köprü klasörü olmaz. Mac'te Drive ve benzerleri Library/CloudStorage altındadır: yalnız orası kabul edilir."""
+    value = raw.strip() if isinstance(raw, str) else ""
+    if not value or len(value) > 300 or any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+        raise ValueError("Klasör yolu boş ya da geçersiz.")
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        raise ValueError("Klasörün tam yolunu yaz ya da önerilenlerden birine dokun.")
+    try:
+        path = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise ValueError("Klasör bulunamadı. Drive ya da Yandex uygulaması açık mı?") from None
+    if not path.is_dir():
+        raise ValueError("Bu bir klasör değil.")
+    home = Path.home().resolve()
+    if path == home:
+        raise ValueError("Evin tamamı olmaz; içinden bir klasör seç.")
+    if home in path.parents:
+        parts = path.relative_to(home).parts
+    elif len(path.parts) >= 3 and path.parts[1] == "Volumes":
+        parts = path.parts[3:]
+    else:
+        raise ValueError("Ev klasörünün içinde (ya da takılı bir diskte) bir klasör seç.")
+    if parts and parts[0].casefold() == "library" and (len(parts) < 3 or parts[1] != "CloudStorage"):
+        raise ValueError("Sistem klasörü olmaz. Drive ya da Yandex için eşitleme klasörünü seç.")
+    if any(part.startswith(".") for part in parts):
+        raise ValueError("Gizli klasör olmaz.")
+    bridge = kopru_ayar()["klasor"]
+    for own in (ROOT, DATA_DIR, Path(bridge).expanduser() if bridge else None):
+        if own is not None and own.exists() and (_icinde(path, own) or _icinde(own, path)):
+            raise ValueError("Dialab'ın kendi dosyalarını ya da köprü klasörünü içeren klasör olmaz.")
+    if not os.access(path, os.W_OK | os.X_OK):
+        raise ValueError("Bu klasöre yazılamıyor.")
+    return path
+
+
+def yedek_adaylar() -> list[dict[str, str]]:
+    """Mac'te bulunan Drive ve Yandex klasörleri (yalnız öneri; kullanıcı dokunana kadar hiçbir şey seçilmez ve yazılmaz)."""
+    home = Path.home()
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add(path: Path) -> None:
+        try:
+            resolved = str(path.resolve(strict=True))
+            yedek_klasor_denetle(resolved)
+        except (OSError, ValueError, RuntimeError):
+            return
+        if resolved not in seen:
+            seen.add(resolved)
+            found.append({"ad": yedek_yer_adi(resolved), "yol": resolved})
+
+    cloud = home / "Library" / "CloudStorage"
+    try:
+        entries = sorted(cloud.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        try:
+            if not entry.is_dir():
+                continue
+            if entry.name.startswith("GoogleDrive-"):
+                for child in sorted(entry.iterdir()):
+                    if child.is_dir() and not child.name.startswith(".") and child.name.casefold() not in YEDEK_ORTAK_ADLAR:
+                        add(child)
+            else:
+                add(entry)
+        except OSError:
+            continue
+    for name in ("Yandex.Disk", "Yandex.Disk.localized", "YandexDisk"):
+        add(home / name)
+    return found[:8]
+
+
+def yedek_ayar_yaz(body: Any) -> dict[str, Any]:
+    """Yalnız kullanıcının ekrandan seçimi (YONET eylemi yok). Klasör değişince o yerin durumu sıfırlanır."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    old = yedek_ayar()
+    new = {**old, "yerler": dict(old["yerler"])}
+    if "yerler" in body:
+        places = body["yerler"]
+        if not isinstance(places, dict):
+            raise ValueError("Yedek yerleri geçersiz.")
+        for key, value in places.items():
+            if key not in YEDEK_YERLER or not isinstance(value, str):
+                raise ValueError("Yedek yerleri geçersiz.")
+            value = value.strip()
+            new["yerler"][key] = str(yedek_klasor_denetle(value)) if value else ""
+    first, second = new["yerler"]["a"], new["yerler"]["b"]
+    if first and second and (_icinde(Path(first), Path(second)) or _icinde(Path(second), Path(first))):
+        raise ValueError("İki yedek yeri aynı klasör olamaz; biri ötekinin içinde de olamaz.")
+    for key, low, high in (("aralik", 1, 168), ("sakla", 3, 60)):
+        if key in body:
+            value = body[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise ValueError(f"{'Yedek aralığı (saat)' if key == 'aralik' else 'Saklanacak yedek sayısı'} {low} ile {high} arasında olmalı.")
+            new[key] = value
+    if "acik" in body:
+        if not isinstance(body["acik"], bool):
+            raise ValueError("Açık ya da kapalı olmalı.")
+        new["acik"] = body["acik"]
+    if new["acik"] and not (first or second):
+        if "acik" in body:
+            raise ValueError("Önce en az bir yedek yeri seç.")
+        new["acik"] = False  # son yer kaldırıldı
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / YEDEK_DOSYA, new)
+    for key in YEDEK_YERLER:
+        if new["yerler"][key] != old["yerler"][key]:
+            yedek_durum_yaz({"yerler": {key: {"son_basarili": 0.0, "son_deneme": 0.0, "durum": "yok", "mesaj": "", "dosya": "", "boyut": 0}}})
+    return new
+
+
+def yedek_durum_oku() -> dict[str, Any]:
+    try:
+        raw = json.loads((DATA_DIR / YEDEK_DURUM_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    places = raw.get("yerler") if isinstance(raw.get("yerler"), dict) else {}
+    result: dict[str, Any] = {"yerler": {}}
+    for key in YEDEK_YERLER:
+        item = places.get(key) if isinstance(places.get(key), dict) else {}
+
+        def num(name: str) -> float:
+            value = item.get(name)
+            return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+        result["yerler"][key] = {
+            "son_basarili": num("son_basarili"),
+            "son_deneme": num("son_deneme"),
+            "durum": item.get("durum") if item.get("durum") in ("yok", "tamam", "hata") else "yok",
+            "mesaj": str(item.get("mesaj") or "")[:240],
+            "dosya": str(item.get("dosya") or "")[:60],
+            "boyut": int(num("boyut")),
+        }
+    for key in ("son", "geri", "uyari"):
+        result[key] = raw.get(key) if isinstance(raw.get(key), dict) else None
+    return result
+
+
+def yedek_durum_yaz(degisen: dict[str, Any]) -> None:
+    with YEDEK_DURUM_KILIT:
+        current = yedek_durum_oku()
+        for key, value in (degisen.get("yerler") or {}).items():
+            if key in current["yerler"]:
+                current["yerler"][key].update(value)
+        for key in ("son", "geri", "uyari"):
+            if key in degisen:
+                current[key] = degisen[key]
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(DATA_DIR / YEDEK_DURUM_DOSYA, current)
+
+
+def yedek_dosyalari() -> tuple[list[tuple[str, Path, int]], list[dict[str, Any]]]:
+    """Yedeğe girecek dosyalar (göreli yol, yol, boyut) ve yerelde kalanlar. Bağ, gizli ve geçici dosya girmez."""
+    chosen: list[tuple[str, Path, int]] = []
+    skipped: list[dict[str, Any]] = []
+    total = 0
+
+    def add(rel: str, path: Path) -> None:
+        nonlocal total
+        try:
+            info = path.lstat()
+        except OSError:
+            return
+        if not stat.S_ISREG(info.st_mode):
+            return
+        if info.st_size > YEDEK_DOSYA_MAX:
+            skipped.append({"ad": rel, "neden": "büyük", "boyut": info.st_size})
+            return
+        if total + info.st_size > YEDEK_TOPLAM_MAX:
+            skipped.append({"ad": rel, "neden": "toplam sınır", "boyut": info.st_size})
+            return
+        total += info.st_size
+        chosen.append((rel, path, info.st_size))
+
+    for name in YEDEK_DOSYALAR:
+        add(name, DATA_DIR / name)
+    for folder in YEDEK_KLASORLER:
+        base = DATA_DIR / folder
+        if base.is_symlink() or not base.is_dir():
+            continue
+        for current, dirs, files in os.walk(base, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for name in sorted(files):
+                if name.startswith(".") or name in YEDEK_ATLA_ADLAR or name.endswith(YEDEK_ATLA_SONEKLER):
+                    continue
+                path = Path(current) / name
+                add(path.relative_to(DATA_DIR).as_posix(), path)
+    return chosen, skipped
+
+
+def yedek_tahmin() -> dict[str, Any]:
+    files, skipped = yedek_dosyalari()
+    return {
+        "dosya": len(files),
+        "boyut": sum(size for _, _, size in files),
+        "atlanan_sayi": len(skipped),
+        "atlanan": [{"ad": s["ad"][:80], "neden": s["neden"]} for s in skipped[:5]],
+    }
+
+
+def _sha256_dosya(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def yedek_zip_yaz(path: Path, files: list[tuple[str, Path, int]], skipped: list[dict[str, Any]], neden: str) -> dict[str, Any]:
+    listed: dict[str, dict[str, Any]] = {}
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for rel, source, _ in files:
+            try:
+                data = source.read_bytes()
+                mtime = time.localtime(source.stat().st_mtime)[:6]
+            except OSError:
+                skipped.append({"ad": rel, "neden": "okunamadı"})
+                continue
+            if len(data) > YEDEK_DOSYA_MAX:
+                skipped.append({"ad": rel, "neden": "büyük"})
+                continue
+            info = zipfile.ZipInfo(rel, date_time=mtime if mtime[0] >= 1980 else (1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o600 << 16
+            archive.writestr(info, data)
+            listed[rel] = {"boyut": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        manifest = {
+            "surum": 1,
+            "uygulama": "yazi-odasi",
+            "dialab": APP_VERSION,
+            "zaman": yedek_zaman().isoformat(),
+            "neden": neden,
+            "dosyalar": listed,
+            "atlanan": [{"ad": s["ad"][:120], "neden": s["neden"]} for s in skipped[:50]],
+        }
+        archive.writestr("YEDEK.json", json.dumps(manifest, ensure_ascii=False, indent=1))
+    return manifest
+
+
+def yedek_yeni_ad(folders: list[Path]) -> str:
+    moment = yedek_zaman()
+    for _ in range(600):
+        name = f"dialab-yedek-{moment:%Y%m%d-%H%M%S}.zip"
+        if not any((folder / name).exists() for folder in folders):
+            return name
+        moment += datetime.timedelta(seconds=1)  # aynı saniyedeki ikinci yedek ötekini ezmesin
+    raise ValueError("Yedek adı bulunamadı.")
+
+
+def yedek_buda(alt: Path, sakla: int) -> None:
+    """Yalnız kendi adlandırdığımız dosyalar: son `sakla` yedek kalır, eskileri silinir (ekranda yazar)."""
+    try:
+        names = sorted(f.name for f in alt.iterdir() if YEDEK_AD_RE.match(f.name) and f.is_file() and not f.is_symlink())
+        for name in names[:-sakla]:
+            try:
+                (alt / name).unlink()
+            except OSError:
+                pass
+        for partial in alt.glob("dialab-yedek-*.zip.parca"):
+            if time.time() - partial.stat().st_mtime > 86400:
+                partial.unlink()
+    except OSError:
+        pass
+
+
+def yedek_yere_yaz(folder: str, source: Path, name: str, size: int, digest: str, sakla: int) -> dict[str, Any]:
+    label = yedek_yer_adi(folder)
+    try:
+        root = yedek_klasor_denetle(folder)
+    except ValueError as exc:
+        return {"durum": "hata", "mesaj": f"{label}: {exc}"}
+    alt = root / YEDEK_ALT
+    partial = alt / (name + ".parca")
+    try:
+        if alt.is_symlink():
+            raise OSError(errno.EPERM, "Yedek klasörü bir bağ.")
+        alt.mkdir(exist_ok=True)
+        shutil.copyfile(source, partial)
+        with open(partial, "ab") as handle:
+            handle.flush()
+            os.fsync(handle.fileno())
+        if partial.stat().st_size != size or _sha256_dosya(partial) != digest:
+            raise OSError(errno.EIO, "Kopya doğrulanamadı.")
+        os.replace(partial, alt / name)
+    except OSError as exc:
+        try:
+            partial.unlink()
+        except OSError:
+            pass
+        if getattr(exc, "errno", None) == errno.ENOSPC:
+            return {"durum": "hata", "mesaj": f"{label}: yer kalmamış."}
+        return {"durum": "hata", "mesaj": f"{label}: yazılamadı ({exc.strerror or 'bilinmeyen hata'})."}
+    yedek_buda(alt, sakla)
+    return {"durum": "tamam", "mesaj": "", "dosya": name, "boyut": size}
+
+
+def yedek_vakti(key: str, ayar: dict[str, Any], durum: dict[str, Any], now: float) -> bool:
+    place = durum["yerler"][key]
+    if not ayar["yerler"][key]:
+        return False
+    if place["durum"] == "hata":
+        return now - place["son_deneme"] >= YEDEK_TEKRAR
+    return now - place["son_basarili"] >= ayar["aralik"] * 3600
+
+
+def yedek_saat(epoch: float) -> str:
+    return datetime.datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M") if epoch else ""
+
+
+def _yedek_yap(neden: str) -> dict[str, Any]:
+    ayar = yedek_ayar()
+    if not any(ayar["yerler"].values()):
+        raise ValueError("Önce yedek yerini seç.")
+    now = time.time()
+    state = yedek_durum_oku()
+    targets = [k for k in YEDEK_YERLER if ayar["yerler"][k] and (neden != "kendiliginden" or yedek_vakti(k, ayar, state, now))]
+    if not targets:
+        return {"yerler": {}}
+    yedek_durum_yaz({"yerler": {k: {"son_deneme": now} for k in targets}})
+    scratch = DATA_DIR / YEDEK_GECICI
+    scratch.mkdir(parents=True, exist_ok=True)
+    for old in scratch.glob("*.parca"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    files, skipped = yedek_dosyalari()
+    total = sum(size for _, _, size in files)
+    name = yedek_yeni_ad([Path(ayar["yerler"][k]) / YEDEK_ALT for k in targets])
+    archive = scratch / (name + ".parca")
+    results: dict[str, dict[str, Any]] = {}
+    size = 0
+    try:
+        if shutil.disk_usage(DATA_DIR).free < total + 50 * 1024 * 1024:
+            raise OSError(errno.ENOSPC, "Yer yok.")
+        manifest = yedek_zip_yaz(archive, files, skipped, neden)
+        size = archive.stat().st_size
+        digest = _sha256_dosya(archive)
+    except OSError as exc:
+        text = "Bu Mac'te yedek hazırlamaya yer kalmamış." if getattr(exc, "errno", None) == errno.ENOSPC else "Yedek hazırlanamadı."
+        results = {k: {"durum": "hata", "mesaj": text} for k in targets}
+        manifest = {"dosyalar": {}}
+    else:
+        for key in targets:
+            results[key] = yedek_yere_yaz(ayar["yerler"][key], archive, name, size, digest, ayar["sakla"])
+    finally:
+        try:
+            archive.unlink()
+        except OSError:
+            pass
+    end = time.time()
+    update: dict[str, Any] = {}
+    for key, result in results.items():
+        if result["durum"] == "tamam":
+            update[key] = {"durum": "tamam", "mesaj": "", "son_basarili": end, "dosya": name, "boyut": size}
+        else:
+            update[key] = {"durum": "hata", "mesaj": result["mesaj"]}
+    summary = {
+        "zaman": yedek_zaman().isoformat(),
+        "ad": name,
+        "boyut": size,
+        "dosya": len(manifest["dosyalar"]),
+        "atlanan": len(skipped),
+        "atlanan_ornek": [s["ad"][:80] for s in skipped[:5]],
+        "neden": neden,
+        "sure": round(end - now, 1),
+    }
+    yedek_durum_yaz({"yerler": update, "son": summary})
+    yedek_uyar(neden, ayar, results)
+    return {"yerler": results, "son": summary}
+
+
+def yedek_uyar(neden: str, ayar: dict[str, Any], results: dict[str, dict[str, Any]]) -> None:
+    """Kendiliğinden yedek tutmadıysa Şef'e günde en çok bir kısa not (model çağrısı yok; yol ve veri yazılmaz)."""
+    if neden != "kendiliginden":
+        return
+    broken = [r["mesaj"] for r in results.values() if r.get("durum") == "hata"]
+    if not broken:
+        return
+    today = yedek_zaman().date().isoformat()
+    state = yedek_durum_oku()
+    if (state.get("uyari") or {}).get("gun") == today:
+        return
+    yedek_durum_yaz({"uyari": {"gun": today}})
+    try:
+        front_post(f"Yedek alınamadı: {' '.join(broken)[:300]} Ayarlar › Yedek'ten durumuna bakabilir, \"Şimdi yedekle\" ile yeniden deneyebilirsin.")
+    except Exception:  # not düşmezse yedek akışı bozulmasın
+        pass
+
+
+def yedek_calistir(neden: str = "elle") -> dict[str, Any]:
+    if not YEDEK_KILIT.acquire(blocking=False):
+        raise ValueError("Yedek zaten alınıyor.")
+    try:
+        return _yedek_yap(neden)
+    finally:
+        YEDEK_KILIT.release()
+
+
+def yedek_baslat(neden: str = "elle") -> bool:
+    """Arka planda yedek başlatır. Yer seçilmemişse ValueError; zaten sürüyorsa False."""
+    if not any(yedek_ayar()["yerler"].values()):
+        raise ValueError("Önce yedek yerini seç.")
+    if not YEDEK_KILIT.acquire(blocking=False):
+        return False
+
+    def work() -> None:
+        try:
+            _yedek_yap(neden)
+        except Exception as exc:  # iş ölse de kilit açılsın, sebep Hata bildir'e girsin
+            hata_kaydet("yedek", exc)
+            yedek_durum_yaz({"yerler": {k: {"durum": "hata", "mesaj": "Yedek alınamadı."} for k in YEDEK_YERLER if yedek_ayar()["yerler"][k]}})
+        finally:
+            YEDEK_KILIT.release()
+
+    threading.Thread(target=work, daemon=True, name="yedek").start()
+    return True
+
+
+def yedek_adim(now: float | None = None) -> str:
+    """Döngünün bir adımı: "" (iş yok), "bekliyor" (model çalışıyor), "basladi"."""
+    ayar = yedek_ayar()
+    if not ayar["acik"] or YEDEK_KILIT.locked():
+        return ""
+    now = now or time.time()
+    state = yedek_durum_oku()
+    if not any(yedek_vakti(k, ayar, state, now) for k in YEDEK_YERLER):
+        return ""
+    if run_state.snapshot().get("running"):
+        return "bekliyor"
+    return "basladi" if yedek_baslat("kendiliginden") else ""
+
+
+def yedek_loop() -> None:
+    time.sleep(120)
+    while True:
+        try:
+            yedek_adim()
+        except Exception as exc:  # döngü hiç ölmesin
+            hata_kaydet("yedek", f"Yedek adımı: {exc}")
+        if RESTART.is_set():
+            return
+        time.sleep(YEDEK_TUR)
+
+
+def yedek_liste(yollu: bool = False) -> list[dict[str, Any]]:
+    """Ulaşılabilen yerlerdeki ve yerel (geri yüklemeden önceki) yedekler, en yeni önde."""
+    ayar = yedek_ayar()
+    sources = [(k, ayar["yerler"][k], Path(ayar["yerler"][k]) / YEDEK_ALT) for k in YEDEK_YERLER if ayar["yerler"][k]]
+    sources.append(("yerel", "", DATA_DIR / YEDEK_ONCEKI))
+    found: list[dict[str, Any]] = []
+    for key, folder, alt in sources:
+        try:
+            entries = list(alt.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            match = YEDEK_AD_RE.match(entry.name)
+            try:
+                if not match or entry.is_symlink() or not entry.is_file():
+                    continue
+                size = entry.stat().st_size
+            except OSError:
+                continue
+            day, hour = match.groups()
+            item = {
+                "yer": key,
+                "yer_adi": yedek_yer_adi(folder) if folder else "Geri yüklemeden önceki hâl",
+                "ad": entry.name,
+                "zaman": f"{day[:4]}-{day[4:6]}-{day[6:]}T{hour[:2]}:{hour[2:4]}:{hour[4:]}",
+                "boyut": size,
+            }
+            if yollu:
+                item["yol"] = entry
+            found.append(item)
+    found.sort(key=lambda k: (k["ad"], k["yer"]), reverse=True)
+    return found
+
+
+def yedek_yol_gecerli(rel: Any) -> bool:
+    if not isinstance(rel, str) or not rel or len(rel) > 300 or "\\" in rel or "\x00" in rel:
+        return False
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
+        return False
+    if len(parts) == 1:
+        return parts[0] in YEDEK_DOSYALAR
+    return parts[0] in YEDEK_KLASORLER
+
+
+def yedek_ac(archive_path: Path, target: Path) -> dict[str, Any]:
+    """Yedeği `target` altına açar ve her dosyayı doğrular (yol, boyut, özet, JSON). Bozuksa ValueError; dışarı hiçbir şey yazılmaz."""
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            members = {i.filename: i for i in archive.infolist()}
+            head = members.get("YEDEK.json")
+            if len(members) > 200_000 or head is None or head.file_size > 8 * 1024 * 1024:
+                raise ValueError("Yedek dosyası tanınmadı.")
+            manifest = json.loads(archive.read(head))
+            version = manifest.get("surum") if isinstance(manifest, dict) else None
+            if not isinstance(manifest, dict) or manifest.get("uygulama") != "yazi-odasi" or isinstance(version, bool) or version != 1:
+                raise ValueError("Bu yedek bu sürümle uyumlu değil.")
+            listed = manifest.get("dosyalar")
+            if not isinstance(listed, dict):
+                raise ValueError("Yedek dosyası tanınmadı.")
+            total = 0
+            for rel, meta in listed.items():
+                if not yedek_yol_gecerli(rel) or not isinstance(meta, dict):
+                    raise ValueError("Yedekte beklenmeyen bir dosya var; hiçbir şey geri yüklenmedi.")
+                declared = meta.get("boyut")
+                if isinstance(declared, bool) or not isinstance(declared, int) or declared < 0 or declared > YEDEK_DOSYA_MAX:
+                    raise ValueError("Yedek dosyası bozuk.")
+                total += declared
+            if total > YEDEK_TOPLAM_MAX:
+                raise ValueError("Yedek beklenenden büyük.")
+            if shutil.disk_usage(DATA_DIR).free < total * 2 + 100 * 1024 * 1024:
+                raise ValueError("Bu Mac'te geri yüklemeye yer yok.")
+            names: set[str] = set()
+            for rel, meta in listed.items():
+                info = members.get(rel)
+                if info is None or info.file_size != meta["boyut"]:
+                    raise ValueError("Yedek dosyası bozuk (eksik ya da boyutu uyuşmuyor).")
+                out = target / rel
+                out.parent.mkdir(parents=True, exist_ok=True)
+                digest = hashlib.sha256()
+                count = 0
+                with archive.open(info) as src, open(out, "wb") as dst:
+                    for chunk in iter(lambda: src.read(1 << 20), b""):
+                        count += len(chunk)
+                        if count > meta["boyut"]:
+                            raise ValueError("Yedek dosyası bozuk.")
+                        digest.update(chunk)
+                        dst.write(chunk)
+                if count != meta["boyut"] or digest.hexdigest() != meta.get("sha256"):
+                    raise ValueError("Yedek dosyası bozuk (özeti uyuşmuyor).")
+                if rel.endswith(".json") and "/" not in rel:
+                    try:
+                        json.loads(out.read_text(encoding="utf-8"))
+                    except ValueError:
+                        raise ValueError("Yedekteki bir ayar dosyası okunamıyor.") from None
+                names.add(rel.split("/")[0])
+            return {"dosya": len(listed), "boyut": total, "isimler": names, "zaman": str(manifest.get("zaman") or "")}
+    except ValueError:
+        shutil.rmtree(target, ignore_errors=True)
+        raise
+    except Exception:
+        shutil.rmtree(target, ignore_errors=True)
+        raise ValueError("Yedek dosyası okunamadı (bozuk ya da yarım inmiş olabilir).") from None
+
+
+def _yedek_geri(candidates: list[dict[str, Any]], chosen: bool) -> dict[str, Any]:
+    scratch = DATA_DIR / YEDEK_GECICI
+    scratch.mkdir(parents=True, exist_ok=True)
+    stamp = yedek_zaman().strftime("%Y%m%d-%H%M%S")
+    skipped: list[str] = []
+    picked: dict[str, Any] | None = None
+    info: dict[str, Any] = {}
+    staged = scratch / f"geri-{stamp}-0"
+    for index, candidate in enumerate(candidates):
+        staged = scratch / f"geri-{stamp}-{index}"
+        try:
+            info = yedek_ac(candidate["yol"], staged)
+        except ValueError as exc:
+            if chosen:
+                raise
+            skipped.append(f"{candidate['yer_adi']} · {candidate['ad']}: {exc}")
+            continue
+        picked = candidate
+        break
+    if picked is None:
+        raise ValueError("Geçerli bir yedek bulunamadı. " + (skipped[0] if skipped else "Yedek yerleri açık mı?"))
+    try:
+        files, skipped_now = yedek_dosyalari()
+        if files:  # geri yüklemeden önceki hâl yerelde kalsın: yanlış yedeği seçtiysen geri dönebil
+            folder = DATA_DIR / YEDEK_ONCEKI
+            folder.mkdir(parents=True, exist_ok=True)
+            name = yedek_yeni_ad([folder])
+            partial = folder / (name + ".parca")
+            try:
+                yedek_zip_yaz(partial, files, skipped_now, "geri-oncesi")
+                os.replace(partial, folder / name)
+            except OSError:
+                try:
+                    partial.unlink()
+                except OSError:
+                    pass
+                raise ValueError("Mevcut hâli saklayamadım; hiçbir şey değişmedi.") from None
+            yedek_buda(folder, 3)
+        aside = scratch / f"onceki-{stamp}"
+        aside.mkdir(parents=True, exist_ok=True)
+        moved: list[tuple[Path, Path]] = []
+        placed: list[Path] = []
+        try:
+            with file_lock:
+                for item in (*YEDEK_DOSYALAR, *YEDEK_KLASORLER):
+                    final, new = DATA_DIR / item, staged / item
+                    exists = final.exists() or final.is_symlink()
+                    if not exists and not new.exists():
+                        continue
+                    if exists:
+                        os.replace(final, aside / item)
+                        moved.append((aside / item, final))
+                    if new.exists():
+                        os.replace(new, final)
+                        placed.append(final)
+        except OSError:
+            for final in placed:
+                if final.is_dir() and not final.is_symlink():
+                    shutil.rmtree(final, ignore_errors=True)
+                else:
+                    final.unlink(missing_ok=True)
+            for source, final in reversed(moved):
+                try:
+                    os.replace(source, final)
+                except OSError:
+                    pass
+            raise ValueError("Geri yükleme yarıda kaldı; her şey eski hâline döndü.") from None
+        shutil.rmtree(aside, ignore_errors=True)
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+    note = {"zaman": yedek_zaman().isoformat(), "ad": picked["ad"], "yer": picked["yer_adi"], "atlanan": skipped}
+    yedek_durum_yaz({"geri": note})
+    return {"ad": picked["ad"], "yer": picked["yer"], "yer_adi": picked["yer_adi"], "dosya": info["dosya"], "atlanan": skipped, "yeniden": True}
+
+
+def yedek_geri_yukle(body: Any) -> dict[str, Any]:
+    """Ulaşılabilen en yeni GEÇERLİ yedeği (ya da kullanıcının seçtiğini) geri yükler. Yalnız `onay: true` ile; izin açmaz."""
+    if not isinstance(body, dict) or body.get("onay") is not True:
+        raise ValueError("Geri yüklemek için onay gerekli.")
+    choice = body.get("secim")
+    listing = yedek_liste(yollu=True)
+    if choice is None:
+        candidates = listing
+    else:
+        if not (isinstance(choice, dict) and choice.get("yer") in (*YEDEK_YERLER, "yerel") and isinstance(choice.get("ad"), str) and YEDEK_AD_RE.match(choice["ad"])):
+            raise ValueError("Seçilen yedek tanınmadı.")
+        candidates = [k for k in listing if (k["yer"], k["ad"]) == (choice["yer"], choice["ad"])]
+        if not candidates:
+            raise ValueError("Seçilen yedek bulunamadı. Yer açık mı?")
+    if not candidates:
+        raise ValueError("Geri yüklenecek yedek bulunamadı. Yedek yerleri seçili ve açık mı?")
+    if not YEDEK_KILIT.acquire(blocking=False):
+        raise ValueError("Yedek alınıyor; bitince yeniden dene.")
+    try:
+        if not run_state.begin("yedek-geri"):
+            raise ValueError("Bir iş sürerken geri yüklenemez; bitmesini bekle.")
+        try:
+            run_state.update(phase="update", notice="Yedek geri yükleniyor…")
+            return _yedek_geri(candidates, choice is not None)
+        finally:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+    finally:
+        YEDEK_KILIT.release()
+
+
+def yedek_payload() -> dict[str, Any]:
+    ayar = yedek_ayar()
+    state = yedek_durum_oku()
+    places: dict[str, Any] = {}
+    for key in YEDEK_YERLER:
+        folder = ayar["yerler"][key]
+        item = state["yerler"][key]
+        places[key] = {
+            "etiket": yedek_yer_adi(folder) if folder else "",
+            "klasor": folder,
+            "ulasilir": bool(folder) and os.path.isdir(folder),
+            "durum": item["durum"],
+            "mesaj": item["mesaj"],
+            "son_basarili": yedek_saat(item["son_basarili"]),
+            "dosya": item["dosya"],
+            "boyut": item["boyut"],
+        }
+    return {
+        "ayar": ayar,
+        "yerler": places,
+        "calisiyor": YEDEK_KILIT.locked(),
+        "son": state["son"],
+        "geri": state["geri"],
+        "tahmin": yedek_tahmin(),
+        "adaylar": yedek_adaylar(),
+    }
+
+
+def yedek_ozet() -> str:
+    """Şef için tek satır: yol ve içerik yok."""
+    ayar = yedek_ayar()
+    state = yedek_durum_oku()
+    parts = []
+    for key in YEDEK_YERLER:
+        folder = ayar["yerler"][key]
+        if not folder:
+            continue
+        item = state["yerler"][key]
+        text = f"{yedek_yer_adi(folder)}: " + (f"son yedek {yedek_saat(item['son_basarili'])}" if item["son_basarili"] else "henüz yedek yok")
+        if item["durum"] == "hata":
+            text += f" (sorun: {item['mesaj']})"
+        parts.append(text)
+    if not parts:
+        return "Yedek yeri seçilmemiş."
+    return ("Yedek açık. " if ayar["acik"] else "Yedek kapalı. ") + " · ".join(parts)
+
+
+def yedek_islem(body: Any) -> dict[str, Any]:
+    """/api/yedek: ayar | simdi | liste | geri. Hata: ValueError (Türkçe)."""
+    action = body.get("islem") if isinstance(body, dict) else None
+    if action == "ayar":
+        yedek_ayar_yaz(body)
+        return yedek_payload()
+    if action == "simdi":
+        yedek_baslat("elle")  # sürüyorsa aynı yanıt: ekran süren işi gösterir
+        return yedek_payload()
+    if action == "liste":
+        return {"liste": yedek_liste()}
+    if action == "geri":
+        return yedek_geri_yukle(body)
+    raise ValueError("Bilinmeyen yedek işlemi.")
 
 
 # Sayfa yalnız kendi dosyalarını (betik, stil, istek) kullanır; yabancı betik, çerçeve ya da
@@ -15331,6 +16136,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/zamanli":
             self.send_json(zamanli_durum())
             return
+        if path == "/api/yedek":
+            self.send_json(yedek_payload())
+            return
         if path == "/api/ogrenilen":
             self.send_json(ogrenilen_durumu())
             return
@@ -16095,6 +16903,17 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json(bilgisayar_islem(body))
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/yedek":
+            try:
+                result = yedek_islem(body)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(result)
+            if result.get("yeniden"):
+                request_restart()  # geri yüklenen veri yeniden açılışta okunur
             return
 
         if path == "/api/kopru":
@@ -17446,6 +18265,7 @@ def main() -> None:
         threading.Thread(target=auto_update_loop, daemon=True, name="oto-guncelleme").start()
     threading.Thread(target=zamanli_loop, daemon=True, name="zamanli-tur-dongusu").start()
     threading.Thread(target=gelen_loop, daemon=True, name="gelen-kutusu").start()
+    threading.Thread(target=yedek_loop, daemon=True, name="yedek-dongusu").start()
     threading.Thread(target=premiere_sohbet_loop, daemon=True, name="premiere-sohbeti").start()
     global YOL_GENISLET
     YOL_GENISLET = True

@@ -885,6 +885,7 @@
           <button type="button" class="as-tab" data-sec="ogrenilen"><span aria-hidden="true">✚</span> Öğrenilenler</button>
           <button type="button" class="as-tab" data-sec="resolve"><span aria-hidden="true">◐</span> Resolve köprüsü</button>
           <button type="button" class="as-tab" data-sec="araclar"><span aria-hidden="true">✦</span> Araçlar</button>
+          <button type="button" class="as-tab" data-sec="yedek"><span aria-hidden="true">⛁</span> Yedek</button>
           <button type="button" class="as-tab" data-sec="gizlilik"><span aria-hidden="true">⌂</span> Gizlilik ve veriler</button>
           <hr />
           <button type="button" class="as-tab" data-sec="guncelleme"><span aria-hidden="true">↻</span> Güncelleme ve sürüm</button>
@@ -1148,6 +1149,48 @@
             </div>
           </section>
 
+          <section class="as-sec" data-sec="yedek" data-title="Yedek" hidden>
+            <p class="field-hint">Sohbetlerinin, projelerinin, belgelerinin ve ayarlarının tarihli bir kopyası, senin seçtiğin iki klasöre yazılır (Google Drive ve Yandex Disk klasörleri gibi). Yüklemeyi o programlar yapar; Dialab internete çıkmaz ve hesabına bağlanmaz. Büyük dosyalar, parolalar, anahtarlar ve izinler yedeğe girmez, bu Mac'te kalır. Yedek çağrı harcamaz.</p>
+            <div class="as-row">
+              <div><b>Yedek yeri 1</b><small id="yedekDurum1" class="as-note" role="status"></small></div>
+              <span class="version-actions"><input id="yedekKlasor1" class="as-input" type="text" maxlength="300" autocomplete="off" aria-label="Yedek yeri 1" /> <button id="yedekKaydet1" type="button" class="ghost-button small">Kaydet</button></span>
+            </div>
+            <div class="as-row">
+              <div><b>Yedek yeri 2</b><small id="yedekDurum2" class="as-note" role="status"></small></div>
+              <span class="version-actions"><input id="yedekKlasor2" class="as-input" type="text" maxlength="300" autocomplete="off" aria-label="Yedek yeri 2" /> <button id="yedekKaydet2" type="button" class="ghost-button small">Kaydet</button></span>
+            </div>
+            <div id="yedekAdaylar" class="as-row as-col" hidden>
+              <small>Bu Mac'te bulunan klasörler. Dokununca yedek yeri olarak seçilir:</small>
+              <div id="yedekAdayListe" class="approval-actions"></div>
+            </div>
+            <label class="as-row">
+              <div><b>Kendiliğinden yedekle</b><small>Seçtiğin yerlere günde bir kez yazılır. Bir yere ulaşılamazsa öbürüne yazılır, Şef sana haber verir.</small></div>
+              <input id="yedekAcik" class="as-switch" type="checkbox" />
+            </label>
+            <div class="as-row">
+              <div><b>Kaç yedek saklansın</b><small>Her yerde son bu kadar yedek tutulur, daha eskileri silinir. Yalnız Dialab_Yedek klasöründeki kendi yedeklerin silinir.</small></div>
+              <span class="version-actions"><input id="yedekSakla" class="as-input" type="number" min="3" max="60" step="1" aria-label="Saklanacak yedek sayısı" /> <button id="yedekSaklaKaydet" type="button" class="ghost-button small">Kaydet</button></span>
+            </div>
+            <div class="as-row">
+              <div><b>Şimdi yedekle</b><small id="yedekSon" class="as-note" role="status"></small></div>
+              <button id="yedekSimdi" type="button" class="ghost-button small">Şimdi yedekle</button>
+            </div>
+            <p id="yedekTahmin" class="field-hint" role="status"></p>
+            <div class="as-row">
+              <div><b>Geri yükle</b><small>Yedek yerlerindeki en yeni geçerli yedeği bulur. Geri yüklemeden önce şimdiki hâlin bu Mac'te saklanır; hiçbir izin ve parola geri gelmez. Yeni Mac'te de aynı yerleri seçip buradan devam edebilirsin.</small></div>
+              <button id="yedekListeAc" type="button" class="ghost-button small">Yedekleri göster</button>
+            </div>
+            <div id="yedekListeKutu" class="as-row as-col" hidden>
+              <div id="yedekListeSatirlar" class="yedek-liste"></div>
+              <small id="yedekGeriNot" class="as-note" role="status"></small>
+              <div class="approval-actions">
+                <button id="yedekGeriBas" type="button" class="ghost-button small">En yenisini geri yükle</button>
+                <button id="yedekGeriEvet" type="button" class="update-now" hidden>Evet, geri yükle ve yeniden başlat</button>
+                <button id="yedekGeriVazgec" type="button" class="ghost-button small" hidden>Vazgeç</button>
+              </div>
+            </div>
+          </section>
+
           <section class="as-sec" data-sec="gizlilik" data-title="Gizlilik ve veriler" hidden>
             <ul class="as-list">
               <li><b>Sohbetlerin, belgelerin ve ayarların yalnız bu Mac'te durur.</b> <span id="asFolder"></span></li>
@@ -1156,6 +1199,7 @@
               <li>Kişiselleştirme notu yalnız "gönder" açıksa çağrılara eklenir.</li>
               <li>Haftalık takip kuruluysa GPT yalnız o turlarda canlı internet araması yapar (başka hiçbir işte yapmaz). O turlara kişiselleştirme notun, sohbetlerin ve belgelerin gitmez; yalnız meslek konularını tarayan istem gider.</li>
               <li>Hata bildir kayıtları GitHub'da herkese açıktır; sohbet ve belge girmez, gönderilmeden önce sana gösterilir.</li>
+              <li>Yedek açarsan verinin tarihli kopyası yalnız senin seçtiğin klasörlere yazılır (Drive, Yandex gibi); açmadıkça hiçbir yere gitmez.</li>
               <li>Uygulama parola, API anahtarı ya da oturum bilgisi saklamaz.</li>
             </ul>
             <div class="as-row">
@@ -1596,5 +1640,6 @@
     <script src="/resolve.js" defer></script>
     <script src="/arac.js" defer></script>
     <script src="/gorev.js" defer></script>
+    <script src="/yedek.js" defer></script>
   </body>
 </html>
