@@ -713,6 +713,15 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 /* ---- Şirket ekranı: Şef ortada; projeler, odalar ve kişiler çevresinde (yalnız bakmak için) ---- */
 .settings-panel.sirket-panel { width: min(1180px, 100%); }
 .sirket-panel [hidden] { display: none; }
+.sirket-sayac { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 0 10px; }
+.sirket-sayi { display: grid; gap: 2px; min-width: 136px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.sirket-sayi b { color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.sirket-sayi strong { font-size: 22px; line-height: 1.1; }
+.sirket-sayi small { min-height: 14px; color: var(--muted); font-size: 11.5px; }
+.sirket-sayi.dikkat { border-color: #e8b04a; }
+.sirket-sayi.calisiyor { border-color: rgba(115, 217, 160, 0.5); }
+.sirket-gorunum { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.sirket-gorunum .ghost-button[aria-pressed="true"] { border-color: var(--gpt); color: var(--text); }
 .sirket-live { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 13px; }
 .sirket-live.run { border-color: rgba(115, 217, 160, 0.5); color: var(--text); }
 .sirket-live.asks { border-color: #e8b04a; color: var(--text); }
@@ -725,6 +734,7 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .sirket-empty { margin: 0; padding: 26px; color: var(--muted); text-align: center; font-size: 13px; }
 .sirket-link { stroke: #3a443d; stroke-width: 1.4; }
 .sirket-link.kisa { stroke: #2e3731; stroke-width: 1; }
+.sirket-link.agac { fill: none; }
 .sirket-link.live { stroke: var(--gpt); stroke-width: 2.6; stroke-dasharray: 7 7; animation: sirket-flow 0.9s linear infinite; }
 .sirket-node { cursor: pointer; outline: none; }
 .sirket-node circle, .sirket-node rect { fill: #222b25; stroke: #55635a; stroke-width: 1.6; }

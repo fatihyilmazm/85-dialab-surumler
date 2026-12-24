@@ -1,23 +1,23 @@
 {
-  "surum": "0.72.0",
-  "notlar": "Premiere'de renk artık Mac'teki Color Lab motorundan geliyor (Dialab ekibi renk yazmıyor): oynatma çizgisindeki klibin karesi ölçülür, motorun değerleri kopya sıraya uygulanır; ayarlı değilse eski yol. Motorun kendi model çağrısı sohbette yazılır.",
+  "surum": "0.73.0",
+  "notlar": "Şirket ekranına Ağaç görünümü geldi (Şef tepede, altında projeler, odalar ve kişiler; Çember ile arasında geçersin) ve üste üç sayaç eklendi: bugünkü çağrı, bekleyen kart, çalışan oda. Yalnız bakmak içindir, çağrı harcamaz.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "ebc40353e00fce1e7bec3a7ad85db2585b9f83d55575c4cf30401ce117bccd67",
     "README.md": "0a0285db6165ed59675cf5b24083c99f27fcbdadb606f3c2e42ecfd12da1ac85",
-    "VERSION": "d56671526b75a2599b2541e0695b7208dcce3f70b6ee8097f9b7c27e85d44343",
-    "app.py": "bb625b713f35cdd48343dbf2b6dc7267de90096433bab2329d36c90fdded4e92",
+    "VERSION": "06cbf5d9f26b8c25dcbfef7504b545f579be8f29a3f7f22580e763c433f0eb57",
+    "app.py": "25b7e4b9425ea65bd0691ee103faeaf3bc8134d7d2af6f46af623334c01aef5b",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
     "konular.py": "0478fe7fd9a90811340e4490d482ca20e5f0572c613fdf97baa95a4ae257a2e5",
     "static/app.js": "48bcd90350a37c2ad4a7ee5b229023e5d2b38188c3ab780582d0348e64e6d3bf",
     "static/arac.js": "0b17b0a307be40c66a7620d116ae9b03e964c95dd51ab2ca628b7edb4a7c78a7",
-    "static/degisiklikler.js": "38a0ee3aa5528dd1a2b0fd722af6b24655e19b477742b1b2483908d6c1234445",
+    "static/degisiklikler.js": "ee7405aac99d1a459a76bd6cdb77fbaf153075891f608a3ab4b85adce780d5dc",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "9397c01974d8f2ba74982f54d414a0a9986ff7e69e0e9bc05a0545fb25fd2bf8",
+    "static/dil_en.js": "e82abb3031c2b6f2f2a53392e9614e3194ef5e7bc5b78b8f307ff6fdf165fff0",
     "static/gorev.js": "0655081dcdca51e5577e5d599be682b3975c6f08a9dca358ae0bd33898397ea0",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
-    "static/index.html": "3234dee3afb6eb119fb6afd9051eaef84f2f444bd49a7707666b0b5591d81199",
+    "static/index.html": "a023cf5b3742a32a47da99d0ff183cf485f7ec70b5fc56b45c60778dca6968b7",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "6a364ab665c11ae23aec96a4d343beff7c3ba7d8d0fa22bb90392b400e079e91",
     "static/premiere_panel.js": "7144ce1f0259897f98c7d473a3101dcbff3ee15053242173361e649ae50370f1",
@@ -25,7 +25,7 @@
     "static/senaryo.js": "57d16c86139baa6f055ccff2446318a1faced60f6e197dab112e5b148faf9ba9",
     "static/senaryo_bilgi.js": "cfe49d464871b667458c9a7fd9c85089c3151e70da253993c4bcf4c918c76a44",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
-    "static/sirket.js": "977f4547d6b31f2a135685dcfc3ec00cb80d8ba06742ce3d5a3be527586faba0",
-    "static/styles.css": "2cb87586fe87d54ea70ed14c372c68e29efef204aa20b1a8b33c485643c48642"
+    "static/sirket.js": "599e40f110db6325b3b9b42536b3cac65f71a5a6edda18dfe24dc9c8825547e6",
+    "static/styles.css": "ac3397bf9e2ec78544d25944c2b77e7a36aab14c4db9756545a33b059cfa6754"
   }
 }

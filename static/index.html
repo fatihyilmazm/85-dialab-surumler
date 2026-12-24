@@ -1230,7 +1230,16 @@
         </div>
         <button id="closeSirket" class="close-button" type="button" aria-label="Şirket ekranını kapat">×</button>
       </div>
-      <p class="field-hint">Şef ortada; projeler, odalar ve kişiler çevresinde. Parlayan çizgi şu an çalışan yolu gösterir. Bir daireye tıkla, ayrıntısı sağda açılır. Buraya bakmak çağrı harcamaz.</p>
+      <p class="field-hint">Şef ortada ya da tepede; projeler, odalar ve kişiler çevresinde ya da altında. Parlayan çizgi şu an çalışan yolu gösterir. Bir daireye tıkla, ayrıntısı sağda açılır. Buraya bakmak çağrı harcamaz.</p>
+      <div id="sirketSayac" class="sirket-sayac">
+        <div class="sirket-sayi"><b>Bugünkü çağrı</b><strong id="sirketSayacCagri">–</strong><small id="sirketSayacCagriNot"></small></div>
+        <div class="sirket-sayi"><b>Bekleyen kart</b><strong id="sirketSayacKart">0</strong><small id="sirketSayacKartNot"></small></div>
+        <div class="sirket-sayi"><b>Çalışan oda</b><strong id="sirketSayacOda">0</strong><small id="sirketSayacOdaNot"></small></div>
+        <div class="sirket-gorunum" role="group" aria-label="Görünüm">
+          <button id="sirketCember" class="ghost-button small" type="button" aria-pressed="true">Çember</button>
+          <button id="sirketAgac" class="ghost-button small" type="button" aria-pressed="false">Ağaç</button>
+        </div>
+      </div>
       <div id="sirketLive" class="sirket-live" role="status" aria-live="polite"></div>
       <div class="sirket-body">
         <div id="sirketCanvas" class="sirket-canvas"></div>

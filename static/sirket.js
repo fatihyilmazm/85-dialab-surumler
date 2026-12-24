@@ -1,4 +1,5 @@
-// 85 Dialab: Şirket ekranı. Şef ortada; projeler, odalar ve kişiler çevresinde; çizgi şu an çalışan yolu gösterir.
+// 85 Dialab: Şirket ekranı. Şef ortada (Çember) ya da tepede (Ağaç); projeler, odalar ve kişiler çevresinde ya da altında;
+// çizgi şu an çalışan yolu gösterir. Üstte üç sayaç: bugünkü çağrı, bekleyen kart, çalışan oda (yalnız sayı).
 // Yalnız bakmak içindir: GET /api/sirket okur, hiçbir şey yazmaz ve model çağırmaz. app.js'ten sonra yüklenir
 // (topicAction ve topicsState'i onun tanımlarından alır). Katı CSP: satır içi stil yok, SVG öğeleri createElementNS ile
 // kurulur, görünüm sınıflarla verilir; kişi ve oda adları yalnız metin olarak yazılır.
@@ -14,6 +15,14 @@
     canvas: document.querySelector("#sirketCanvas"),
     live: document.querySelector("#sirketLive"),
     side: document.querySelector("#sirketSide"),
+    callCount: document.querySelector("#sirketSayacCagri"),
+    callNote: document.querySelector("#sirketSayacCagriNot"),
+    cardCount: document.querySelector("#sirketSayacKart"),
+    cardNote: document.querySelector("#sirketSayacKartNot"),
+    roomCount: document.querySelector("#sirketSayacOda"),
+    roomNote: document.querySelector("#sirketSayacOdaNot"),
+    ringView: document.querySelector("#sirketCember"),
+    treeView: document.querySelector("#sirketAgac"),
   };
   if (!ui.button || !ui.panel) return;
 
@@ -22,6 +31,7 @@
   const MAX_PEOPLE = 12; // odanın çevresinde en çok bu kadar nokta
   const MIN_SCALE = 0.6; // çok büyük şirkette yazılar bundan küçülmez, tuval kayar
   const MAX_SCALE = 1.7; // küçük şirkette de bir yere kadar büyür
+  const TREE_MIN_SCALE = 0.85; // ağaç geniştir: yazılar okunur kalsın, tuval yana kayar
   const ENGINE = { gpt: "GPT", claude: "Claude", gemini: "Gemini" };
 
   const sk = {
@@ -36,7 +46,16 @@
     parent: new Map(), // anahtar -> üst anahtar (canlı yolu bulmak için)
     info: new Map(), // anahtar -> yan paneldeki ayrıntı
     live: null,
+    sayac: null, // son tam yanıttaki sayaçlar; kart ve çalışan oda hafif yanıtla da tazelenir
+    view: "cember",
+    recenter: true, // açılışta ve görünüm değişince Şef'in olduğu orta yere kaydırılır; yenilemede yer korunur
   };
+  const VIEW_KEY = "dialab.sirket.gorunum";
+  try {
+    if (window.localStorage.getItem(VIEW_KEY) === "agac") sk.view = "agac";
+  } catch {
+    // saklama kapalıysa Çember kalır
+  }
 
   function el(name, attrs = {}, parent = null) {
     const node = document.createElementNS(NS, name);
@@ -71,7 +90,7 @@
     return depth;
   }
 
-  function layout(data) {
+  function layoutRing(data) {
     const projects = data.projeler;
     const total = projects.reduce((sum, project) => sum + 1 + project.odalar.length, 0) || 1;
     const sectors = [];
@@ -148,6 +167,105 @@
     return { nodes, links };
   }
 
+  // Ağaç: Şef tepede, altında projeler, onların altında odalar (alt odalar bir kat aşağıda), odanın altında kişiler.
+  // Her alt ağaç kendi genişliği kadar yer alır; üst düğüm çocuklarının ortasında durur.
+  function layoutTree(data) {
+    const GAP = 18; // kardeş alt ağaçlar arası
+    const PROJECT_Y = 120;
+    const ROOM_Y = 250;
+    const ROOM_STEP = 150; // her alt oda katı
+    const PERSON_STEP = 15;
+    const PERSON_DY = 58;
+    const nodes = [{ key: "sef", tur: "sef", x: 0, y: 0, r: 38, ad: data.sef.ad }];
+    const links = [];
+    sk.parent.clear();
+    const roomWidth = (room) => Math.max(104, Math.min(room.kisiler.length, MAX_PEOPLE) * PERSON_STEP + 28);
+    let left = 0;
+    const centres = [];
+    for (const project of data.projeler) {
+      const depth = depthOf(project.odalar);
+      const kids = new Map();
+      const add = (parent, room) => {
+        if (!kids.has(parent)) kids.set(parent, []);
+        kids.get(parent).push(room);
+      };
+      for (const room of project.odalar) add(room.ust && depth.get(room.id) > 0 ? room.ust : "", room);
+      // Döngüye düşen odalar köke bağlanmaz: gezmeden kalanlar projenin altına konur, hiçbiri kaybolmaz.
+      const seen = new Set();
+      const visit = (id) => {
+        for (const room of kids.get(id) || []) {
+          if (seen.has(room.id)) continue;
+          seen.add(room.id);
+          visit(room.id);
+        }
+      };
+      visit("");
+      for (const room of project.odalar) if (!seen.has(room.id)) add("", room);
+      const widths = new Map();
+      const measure = (room, guard = new Set()) => {
+        if (widths.has(room.id)) return widths.get(room.id);
+        guard.add(room.id);
+        const sub = (kids.get(room.id) || []).filter((child) => !guard.has(child.id));
+        const need = sub.reduce((sum, child, i) => sum + measure(child, guard) + (i ? GAP : 0), 0);
+        const width = Math.max(roomWidth(room), need);
+        widths.set(room.id, width);
+        return width;
+      };
+      const roots = kids.get("") || [];
+      const rootsWidth = roots.reduce((sum, room, i) => sum + measure(room) + (i ? GAP : 0), 0);
+      const projectWidth = Math.max(140, rootsWidth);
+      const pKey = `p:${project.id}`;
+      const px = left + projectWidth / 2;
+      centres.push(px);
+      nodes.push({ key: pKey, tur: "proje", x: px, y: PROJECT_Y, r: 24, ad: project.ad, proje: project });
+      links.push({ a: "sef", b: pKey, agac: true, x1: 0, y1: 40, x2: px, y2: PROJECT_Y - 22 });
+      sk.parent.set(pKey, "sef");
+      const placed = new Set();
+      const place = (room, from, level, parentKey, parentX, parentY) => {
+        placed.add(room.id);
+        const width = widths.get(room.id) || roomWidth(room);
+        const x = from + width / 2;
+        const y = ROOM_Y + level * ROOM_STEP;
+        const rKey = `o:${project.id}/${room.id}`;
+        nodes.push({ key: rKey, tur: "oda", x, y, r: 15, ad: room.ad, oda: room, proje: project });
+        links.push({ a: parentKey, b: rKey, agac: true, x1: parentX, y1: parentY, x2: x, y2: y - 16 });
+        sk.parent.set(rKey, parentKey);
+        const people = room.kisiler.slice(0, MAX_PEOPLE);
+        people.forEach((person, i) => {
+          const kKey = `k:${project.id}/${room.id}/${i}`;
+          const kx = x + (i - (people.length - 1) / 2) * PERSON_STEP;
+          nodes.push({ key: kKey, tur: "kisi", x: kx, y: y + PERSON_DY, r: 5.5, ad: person.ad, kisi: person, oda: room, proje: project });
+          links.push({ a: rKey, b: kKey, kisa: true, agac: true, x1: x, y1: y + 36, x2: kx, y2: y + PERSON_DY - 6 });
+          sk.parent.set(kKey, rKey);
+        });
+        const sub = (kids.get(room.id) || []).filter((child) => !placed.has(child.id));
+        const need = sub.reduce((sum, child, i) => sum + (widths.get(child.id) || roomWidth(child)) + (i ? GAP : 0), 0);
+        let cursor = from + (width - need) / 2;
+        for (const child of sub) {
+          place(child, cursor, level + 1, rKey, x, y + (people.length ? PERSON_DY + 14 : 36));
+          cursor += (widths.get(child.id) || roomWidth(child)) + GAP;
+        }
+      };
+      let cursor = left + (projectWidth - rootsWidth) / 2;
+      for (const room of roots) {
+        place(room, cursor, 0, pKey, px, PROJECT_Y + 46);
+        cursor += widths.get(room.id) + GAP;
+      }
+      left += projectWidth + GAP * 2;
+    }
+    if (centres.length) {
+      const shift = (centres[0] + centres[centres.length - 1]) / 2; // Şef projelerin ortasında
+      for (const node of nodes) node.x -= node.key === "sef" ? 0 : shift;
+      for (const link of links) {
+        link.x2 -= shift;
+        link.x1 = link.a === "sef" ? 0 : link.x1 - shift;
+      }
+    }
+    return { nodes, links };
+  }
+
+  const layout = (data) => (sk.view === "agac" ? layoutTree(data) : layoutRing(data));
+
   // ---- çizim ---------------------------------------------------------------------------------
   function describe(node) {
     if (node.tur === "sef") return { tur: "sef" };
@@ -156,6 +274,7 @@
 
   function draw() {
     const data = sk.data;
+    const keep = { left: ui.canvas.scrollLeft, top: ui.canvas.scrollTop };
     ui.canvas.replaceChildren();
     sk.nodes.clear();
     sk.links.clear();
@@ -164,7 +283,15 @@
     const { nodes, links } = layout(data);
     const byKey = new Map(nodes.map((node) => [node.key, node]));
     // Çizimin gerçek sınırı (kişi halkası ve etiketler dahil); kaba bir kare değil, kaba bir daire de değil.
-    const pad = (node) => (node.tur === "oda" ? { x: 56, top: 40, bottom: 74 } : { x: 56, top: node.r + 14, bottom: node.r + 28 });
+    const tree = sk.view === "agac";
+    const pad = (node) => {
+      if (tree) {
+        if (node.tur === "kisi") return { x: 12, top: 12, bottom: 12 };
+        if (node.tur === "oda") return { x: 54, top: 24, bottom: 44 };
+        return { x: node.tur === "proje" ? 74 : 50, top: node.r + 12, bottom: node.r + 30 };
+      }
+      return node.tur === "oda" ? { x: 56, top: 40, bottom: 74 } : { x: 56, top: node.r + 14, bottom: node.r + 28 };
+    };
     const minX = Math.min(...nodes.map((node) => node.x - pad(node).x));
     const maxX = Math.max(...nodes.map((node) => node.x + pad(node).x));
     const minY = Math.min(...nodes.map((node) => node.y - pad(node).top));
@@ -173,21 +300,28 @@
     const height = Math.max(320, maxY - minY);
     const fitW = Math.max(320, (ui.canvas.clientWidth || 800) - 24);
     const fitH = Math.max(420, window.innerHeight * 0.64 - 24);
-    const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, fitW / width, fitH / height));
+    const scale = Math.max(tree ? TREE_MIN_SCALE : MIN_SCALE, Math.min(MAX_SCALE, fitW / width, fitH / height));
     const svg = el("svg", {
       class: "sirket-svg",
       viewBox: `${minX.toFixed(0)} ${minY.toFixed(0)} ${width.toFixed(0)} ${height.toFixed(0)}`,
       width: Math.round(width * scale),
       height: Math.round(height * scale),
       role: "img",
-      "aria-label": "Şirket haritası",
+      "aria-label": tree ? "Şirket ağacı" : "Şirket haritası",
     });
     const lineLayer = el("g", { class: "sirket-links" }, svg);
     const nodeLayer = el("g", { class: "sirket-nodes" }, svg);
     for (const link of links) {
       const a = byKey.get(link.a);
       const b = byKey.get(link.b);
-      const line = el("line", { x1: a.x.toFixed(1), y1: a.y.toFixed(1), x2: b.x.toFixed(1), y2: b.y.toFixed(1), class: `sirket-link${link.kisa ? " kisa" : ""}` }, lineLayer);
+      const classes = `sirket-link${link.kisa ? " kisa" : ""}${link.agac ? " agac" : ""}`;
+      let line;
+      if (link.agac) {
+        const mid = (link.y1 + link.y2) / 2;
+        line = el("path", { d: `M${link.x1.toFixed(1)} ${link.y1.toFixed(1)} C${link.x1.toFixed(1)} ${mid.toFixed(1)} ${link.x2.toFixed(1)} ${mid.toFixed(1)} ${link.x2.toFixed(1)} ${link.y2.toFixed(1)}`, class: classes }, lineLayer);
+      } else {
+        line = el("line", { x1: a.x.toFixed(1), y1: a.y.toFixed(1), x2: b.x.toFixed(1), y2: b.y.toFixed(1), class: classes }, lineLayer);
+      }
       sk.links.set(`${link.a}>${link.b}`, line);
     }
     for (const node of nodes) {
@@ -203,7 +337,7 @@
       if (node.tur === "kisi") tip.textContent = `${node.ad} · ${engineName(node.kisi.motor)}${node.kisi.acik ? "" : " (kapalı)"}`;
       else tip.textContent = node.tur === "oda" ? `${node.proje.ad} › ${node.ad}` : node.ad;
       if (node.tur !== "kisi") {
-        const below = node.tur === "oda" ? (node.oda.kisiler.length > 6 ? 62 : 48) : node.r + 14;
+        const below = node.tur === "oda" ? (tree ? 31 : node.oda.kisiler.length > 6 ? 62 : 48) : node.r + 14;
         const label = el("text", { y: node.tur === "sef" ? 5 : below, "text-anchor": "middle", class: "sirket-label" }, group);
         label.textContent = cut(node.tur === "sef" ? "Şef" : node.ad, node.tur === "proje" ? 18 : 15);
         if (node.tur === "proje" && node.proje.bekleyen) {
@@ -222,6 +356,14 @@
       sk.info.set(node.key, describe(node));
     }
     ui.canvas.append(svg);
+    if (sk.recenter) {
+      ui.canvas.scrollLeft = Math.max(0, (ui.canvas.scrollWidth - ui.canvas.clientWidth) / 2);
+      ui.canvas.scrollTop = 0;
+      sk.recenter = false;
+    } else {
+      ui.canvas.scrollLeft = keep.left;
+      ui.canvas.scrollTop = keep.top;
+    }
     if (!projectsExist(data)) {
       const empty = html("p", "sirket-empty", "Henüz proje yok. Şef'e ne yapmak istediğini söyle; projeyi ve ekibini kurar, burada görürsün.");
       ui.canvas.append(empty);
@@ -233,6 +375,40 @@
   }
 
   const projectsExist = (data) => data.projeler.length > 0;
+
+  // ---- üst sayaçlar: yalnız sayı (bugünkü çağrı, bekleyen kart, çalışan oda) -------------------------------
+  function renderCounters() {
+    const count = { cagri: 0, hafta: 0, kart: 0, calisan: 0, ...(sk.sayac || {}) };
+    if (sk.live && Number.isInteger(sk.live.kart)) count.kart = sk.live.kart; // hafif yanıt bunları 2,5 sn'de bir tazeler
+    if (sk.live && Number.isInteger(sk.live.calisan)) count.calisan = sk.live.calisan;
+    const known = !!sk.sayac;
+    ui.callCount.textContent = known ? String(count.cagri) : "–";
+    ui.callNote.textContent = known ? `Bu hafta: ${count.hafta}` : "";
+    ui.cardCount.textContent = String(count.kart);
+    ui.cardNote.textContent = count.kart ? "Senin dokunuşunu bekliyor." : "Bekleyen yok.";
+    ui.roomCount.textContent = String(count.calisan);
+    ui.roomNote.textContent = count.calisan ? "Şu an çalışıyor." : "Şu an boşta.";
+    ui.cardCount.parentElement.classList.toggle("dikkat", count.kart > 0);
+    ui.roomCount.parentElement.classList.toggle("calisiyor", count.calisan > 0);
+  }
+
+  function renderViewSwitch() {
+    ui.ringView.setAttribute("aria-pressed", String(sk.view === "cember"));
+    ui.treeView.setAttribute("aria-pressed", String(sk.view === "agac"));
+  }
+
+  function setView(view) {
+    if (sk.view === view) return;
+    sk.view = view;
+    sk.recenter = true;
+    try {
+      window.localStorage.setItem(VIEW_KEY, view);
+    } catch {
+      // saklama kapalıysa yalnız bu açılışta geçerli
+    }
+    renderViewSwitch();
+    if (sk.data) draw();
+  }
 
   // ---- canlı: çalışan yol parlar, konuşan nokta atar ----------------------------------------------
   function liveLine(live) {
@@ -404,8 +580,10 @@
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json();
       sk.live = data.canli;
+      if (full) sk.sayac = data.sayac || null;
+      renderCounters();
       if (full) {
-        const sig = JSON.stringify({ ...data, canli: null });
+        const sig = JSON.stringify({ ...data, canli: null, sayac: null }); // sayaçlar değişince çizim yenilenmez
         if (sig !== sk.sig || !sk.data) {
           sk.sig = sig;
           sk.data = data;
@@ -432,6 +610,7 @@
 
   function openSirket() {
     sk.open = true;
+    sk.recenter = true;
     ui.backdrop.hidden = false;
     ui.panel.classList.add("open");
     ui.panel.setAttribute("aria-hidden", "false");
@@ -458,6 +637,10 @@
     }, 200);
   });
 
+  ui.ringView.addEventListener("click", () => setView("cember"));
+  ui.treeView.addEventListener("click", () => setView("agac"));
+  renderViewSwitch();
+  renderCounters();
   ui.button.addEventListener("click", openSirket);
   ui.close.addEventListener("click", closeSirket);
   ui.backdrop.addEventListener("click", closeSirket);

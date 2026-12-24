@@ -5526,6 +5526,23 @@ def project_payload() -> dict[str, Any] | None:
 
 # ---- Şirket ekranı: bütün proje, oda ve kişiler Şef'in çevresinde (salt okunur, model çağrısı yok) -------------
 # Yalnız adlar, sayılar ve çalışma düzeni gider: sohbet metni, belge ve iş metni bu yola hiçbir zaman girmez.
+def sirket_bekleyen_kart() -> int:
+    """Senin dokunuşunu bekleyen Şef kartları (onay isteyenler); ekran ya da oda açan kısayollar sayılmaz."""
+    return sum(1 for c in front_cards() if c.get("durum") == "bekliyor" and c.get("tur") not in ("git", "ekran", "toplanti"))
+
+
+def sirket_sayac(live: dict[str, Any]) -> dict[str, int]:
+    """Üstteki sayaçlar: yalnız tam sayılar (bugünkü ve haftalık çağrı mevcut kullanım tablosundan; yeni kayıt yok)."""
+    with file_lock:
+        usage = konular.kullanim_ozet(KULLANIM_FILE, time.strftime("%Y-%m-%d"))
+    return {
+        "cagri": int(usage["bugun"]["cagri"]),
+        "hafta": int(usage["hafta"]),
+        "kart": int(live["kart"]),
+        "calisan": int(live["calisan"]),
+    }
+
+
 def sirket_canli() -> dict[str, Any]:
     """Şu an kim ne yapıyor: çalışan işin durumundan (ücretsiz, hafif)."""
     snap = run_state.snapshot()
@@ -5548,9 +5565,17 @@ def sirket_canli() -> dict[str, Any]:
         line = (f"{room_name_}: " if room_name_ else "") + f"{', '.join(names)} yazıyor" + (f" · {waiting} kişi sırada" if waiting > 0 else "")
     else:
         line = str(snap.get("notice") or "Bir iş sürüyor.")[:120]
+    if not running or asks:
+        working = 0  # onay bekleyen oda çalışmıyor, senin dokunuşunu bekliyor
+    elif rooms:
+        working = sum(1 for value in rooms.values() if value == "calisiyor")
+    else:
+        working = 1 if where else 0
     return {
         "calisiyor": running,
         "onay": bool(asks),
+        "kart": sirket_bekleyen_kart(),
+        "calisan": working,
         "faz": str(snap.get("phase") or "")[:20],
         "konu": topic,
         "oda": room,
@@ -5640,6 +5665,7 @@ def sirket_payload(yalniz_canli: bool = False) -> dict[str, Any]:
         "sef": {"ad": konular.KAPI_AD, "motor": chef_engine, "oto": sef_ayar()["baslatir"], "bekleyen": len(cards)},
         "projeler": projects,
         "canli": live,
+        "sayac": sirket_sayac(live),
         "taslar": [{"id": t["id"], "ad": t["ad"], "aciklama": t["aciklama"]} for t in konular.DUZEN_TASLARI],
         "ozet": {
             "proje": len(projects),

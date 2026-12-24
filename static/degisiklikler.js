@@ -2,6 +2,7 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
+  {"surum": "0.73.0", "tarih": "2026-12-24", "tur": "surum", "ozet": "Şirket ekranına Ağaç görünümü geldi (Şef tepede, altında projeler, odalar ve kişiler; Çember ile arasında geçersin) ve üste üç sayaç eklendi: bugünkü çağrı, bekleyen kart, çalışan oda. Yalnız bakmak içindir, çağrı harcamaz.", "katki": "Claude", "kayit": null},
   {"surum": "0.72.0", "tarih": "2026-12-24", "tur": "surum", "ozet": "Premiere'de Rengi oluştur artık Mac'teki Color Lab motorunu kullanabiliyor (Dialab ekibi renk yazmıyor): oynatma çizgisindeki klibin karesi ölçülür, değerler kopya sıraya uygulanır. Motor yolu onay kartıyla ayarlanmadıkça kapalı; motorun kendi model çağrısı sohbette yazılır, panelden kapatılır.", "katki": "Fatih", "kayit": null},
   {"surum": "0.71.0", "tarih": "2026-12-24", "tur": "surum", "ozet": "Şef ekip kurarken haritadaki hazır şekillerden birini kendisi seçebiliyor (ör. \"toparlamadan önce bana sor\" ya da \"en ucuzu\"); ücretsiz, çağrı artmıyor, istersen haritadan değiştirirsin.", "katki": "Claude", "kayit": null},
   {"surum": "0.70.1", "tarih": "2026-12-24", "tur": "duzeltme", "ozet": "Premiere panelinde gerçek denemede görülen kusurlar düzeltildi: boş kutular boşluk bırakmıyor, Gelişmiş sekmesinde son alanlar pencereye sığıyor, Sohbet en yeni mesajda açılıyor, saat 24 saatlik.", "katki": "Fatih", "kayit": null},
