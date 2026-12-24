@@ -1,23 +1,24 @@
 {
-  "surum": "0.73.3",
-  "notlar": "Sohbetler daha kısa ve okunur: yapay zekâlar en çok 80 kelime ya da 5 madde yazar ve ilk cümleleri sonuç olur, Moderatör bir mesaja en çok üç kişiyi konuşturur (sen herkesi istersen hepsini), uzun cevaplar, araç sonuçları ve köprüden gelen görevler \"Devamını göster\" ile katlanır; ek çağrı yok.",
+  "surum": "0.74.0",
+  "notlar": "Sohbet sadeleşti: Moderatör'lü sohbette önde yalnız sen ve Moderatör var, ekibin uzun yazdıkları tek \"Ekip arka odada çalıştı\" kutusunda duruyor (bir tıkla açılır); araç planı gibi kod blokları \"Teknik ayrıntı\" arkasında, Moderatör'ün seviye ve çalışma şekli notları görünmüyor. Üstteki \"Hepsini göster\" düğmesi eski görünümü getirir; ek model çağrısı yok.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "060e9f02b2c022122fc2c9fc4b8d62a738e8ed0eaf6999678c81b5c8a2dc89dc",
     "README.md": "0a0285db6165ed59675cf5b24083c99f27fcbdadb606f3c2e42ecfd12da1ac85",
-    "VERSION": "35551f6984222c19752f6c360a3185c7255740f8714956cc871455722a17acce",
+    "VERSION": "17da1ca5007d345062fad5b22e5571798a510a1ecc21bd54ae5bb1ad241e2238",
     "app.py": "b35f8ae71735d55c3a9a037abdbe6c2ee216f48c29d0700666dfd24dd704a768",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
     "konular.py": "e5bf02738cc08c0de99f83ced5e94e2810db3537da4f3d2feff0d65ff925e585",
-    "static/app.js": "2ffc9e1c4001619bd9cb938ddc10019a63acf53da2bda6fe37eb57735c62b8c2",
+    "static/app.js": "bf5241286e44f1cdfd3dc3279dfc88fbbfb22c8d19d1bed21e1e94cd789d1e40",
     "static/arac.js": "0b17b0a307be40c66a7620d116ae9b03e964c95dd51ab2ca628b7edb4a7c78a7",
-    "static/degisiklikler.js": "1de19c6fe6f2ac1046abbf2789c4343152f82fff3dc79fe3765ac50884bc7c15",
+    "static/arka_oda.js": "6c04d03f0b04e36f2593e3e1d5dc77955e8de640c8e030ce9509fb9394946e24",
+    "static/degisiklikler.js": "35c0e846868adb7ad0cd0db44cc5ef54fafff18d344dd1783aefce40cc611a4b",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "87dbbc15efd13a99dfdaa0ba77895afc45f8a01648e248816282c52451e3a8f3",
+    "static/dil_en.js": "19e70e8ae974f6046325f22f3f331a13d3ac221ee1ce019a4e240302b5b1a711",
     "static/gorev.js": "0655081dcdca51e5577e5d599be682b3975c6f08a9dca358ae0bd33898397ea0",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
-    "static/index.html": "b8bb283137ce8fdc317b2a9ec44899f95cc11abd5132be67fb59be4d8e478bd5",
+    "static/index.html": "30dc1cd0aae64b34bc2aa6205d3aa26edd0d733a41fd9f51d49051bd5376f6ab",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "41dab9b0ecdfc9b2e688ce12342b255116d44d4e4a83ffbb51b5cb23e44cbe9b",
     "static/premiere_panel.js": "158b875cf6dc16db49b15a45b97545c442cdc3c8c99af7cfcfc5187174d0e452",
@@ -26,6 +27,6 @@
     "static/senaryo_bilgi.js": "cfe49d464871b667458c9a7fd9c85089c3151e70da253993c4bcf4c918c76a44",
     "static/ses_sec.js": "195e40c66496617610210c328b548fd0f5beb0c78e3f2c36892571258b2660e1",
     "static/sirket.js": "599e40f110db6325b3b9b42536b3cac65f71a5a6edda18dfe24dc9c8825547e6",
-    "static/styles.css": "01d65aa0c98845da216809332f3a8dc185d2942e6012b5edffc96986b38bdc25"
+    "static/styles.css": "53cb8738bc0f743b91ddbebb5776c12a497399bf97c46b0297798af30741968b"
   }
 }

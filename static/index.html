@@ -207,6 +207,10 @@
               <button id="yolStartUse" type="button" class="ghost-button small">Mesaja koy</button>
             </div>
           </div>
+          <div id="sadeBar" class="sade-bar" hidden>
+            <span id="sadeNot" class="sade-not" data-dil="yok"></span>
+            <button id="sadeToggle" type="button" class="ghost-button small" title="Sade görünümde ekibin yazdıkları, kod blokları ve kip adları kapalı durur; hepsini bir tıkla görürsün. Kredi harcamaz.">Hepsini göster</button>
+          </div>
           <div id="messages" class="messages" aria-live="polite"></div>
           <div id="frontPanel" class="front-panel" hidden>
             <div id="frontCards" class="front-cards"></div>
@@ -1509,6 +1513,7 @@
     <script src="/dil_en.js"></script>
     <script src="/dil.js"></script>
     <script src="/ses_sec.js"></script>
+    <script src="/arka_oda.js"></script>
     <script src="/degisiklikler.js" defer></script>
     <script src="/app.js" defer></script>
     <script src="/harita.js" defer></script>

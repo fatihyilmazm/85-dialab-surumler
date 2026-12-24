@@ -569,6 +569,27 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .message.moderator .bubble { background: rgba(255, 255, 255, 0.025); border-style: dashed; }
 .message.moderator .message-text { color: #c9cfc9; font-size: 13.5px; }
 .message.moderator .avatar { opacity: 0.75; }
+/* Sade sohbet: önde tek muhatap (Moderatör) normal okunur, ekip tek "arka oda" kutusunda durur */
+.messages.sade .message.moderator .bubble { border-style: solid; background: rgba(29, 35, 30, 0.88); }
+.messages.sade .message.moderator .message-text { color: inherit; font-size: 14.5px; }
+.messages.sade .message.moderator .avatar { opacity: 1; }
+.sade-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+.sade-bar[hidden] { display: none; }
+.arka-oda { margin: 0 0 0 46px; padding: 9px 12px; border: 1px dashed var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.02); }
+.arka-baslik { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; width: 100%; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.arka-baslik:hover, .arka-baslik:focus-visible { color: var(--text); }
+.arka-ad { font-weight: 700; }
+.arka-kisi { overflow-wrap: anywhere; }
+.arka-eylem { margin-left: auto; text-decoration: underline; }
+.arka-son { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.arka-son[hidden] { display: none; }
+.arka-icerik { display: grid; gap: 16px; margin-top: 10px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.arka-icerik[hidden] { display: none; }
+.kod-gizli { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.kod-gizli summary { cursor: pointer; }
+.kod-gizli summary:hover, .kod-gizli summary:focus-visible { color: var(--text); }
+.kod-gizli pre { max-height: 16em; margin: 6px 0 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: rgba(0, 0, 0, 0.18); font: 11.5px "SF Mono", ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 650px) { .arka-oda { margin-left: 0; } }
 .kadro-pair .check-field { align-content: start; }
 .kadro-pair input[type="number"] { width: 90px; }
 .bring-box { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.025); }

@@ -2246,6 +2246,14 @@ window.DIL_EN = {
 "🔊 Oku": "🔊 Read aloud",
 "Devamını göster": "Show more",
 "Kısalt": "Show less",
+"Ekip arka odada çalıştı": "Team worked in the back room",
+"Arka odayı aç": "Open the back room",
+"Hepsini göster": "Show everything",
+"Sade göster": "Show simple view",
+"Teknik ayrıntı": "Technical details",
+"Sade görünümde ekibin yazdıkları, kod blokları ve kip adları kapalı durur; hepsini bir tıkla görürsün. Kredi harcamaz.": "In the simple view the team's messages, code blocks and mode names stay closed; show everything with one click. Uses no credits.",
+"1 mesaj": "1 message",
+"1 mesaj arka odada": "1 message in the back room",
 "🔊 Sesli dinle": "🔊 Listen aloud",
 "🔚 Toplantıyı bitir": "🔚 End meeting",
 "🖥 Ekran paylaş": "🖥 Share screen",
@@ -2577,6 +2585,8 @@ window.DIL_EN = {
 "Herkes öncekinin yalnız kararlarını görür, bütün metnini değil. Çağrı sayısı aynı, istemler kısa kalır.": "Everyone sees only the previous person's decisions, not their whole text. The number of calls is the same, the prompts stay short."
 },
 "k": {
+"{0} mesaj": "{0} messages",
+"{0} mesaj arka odada": "{0} messages in the back room",
 "Belge: {0}": "Document: {0}",
 "Bir işlem sürüyor ({0}). Bitince Güncelle açılır.": "A task is running ({0}). Update unlocks when it finishes.",
 "Bir iş sürüyor ({0}). Bitince Güncelle açılır; beklemek istemezsen Durdur'a bas.": "A job is running ({0}). Update unlocks when it finishes; press Stop if you don't want to wait.",

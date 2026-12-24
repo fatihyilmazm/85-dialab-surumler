@@ -127,6 +127,9 @@ const ui = {
   notifyOn: document.querySelector("#notifyOn"),
   modelNames: document.querySelector("#modelNames"),
   chatPanel: document.querySelector("#chatPanel"),
+  sadeBar: document.querySelector("#sadeBar"),
+  sadeNot: document.querySelector("#sadeNot"),
+  sadeToggle: document.querySelector("#sadeToggle"),
   tierLabel: document.querySelector("#tierLabel"),
   projectPanel: document.querySelector("#projectPanel"),
   flowList: document.querySelector("#flowList"),
@@ -239,46 +242,167 @@ function foldLongMessage(message, node) {
   text.after(toggle);
 }
 
+// ---- Sade sohbet: önde tek muhatap (Moderatör), ekibin yazdıkları arka odada ----
+// Yalnız görünümdür: mesajlar sohbet dosyasında aynen durur, ek model çağrısı yoktur. Düğme tarayıcıda hatırlanır.
+// Birine doğrudan sorduysan (Moderatör'süz tur) cevap önde kalır; rapor, görev ve araç sonuçları da önde kalır.
+// Kod blokları (araç ve Resolve planı) "Teknik ayrıntı" arkasına, Moderatör'ün kip adları (seviye, çalışma şekli) görünümden çıkar.
+const SADE_KEY = "dialab.sade";
+let sadeSohbet = true;
+try {
+  sadeSohbet = window.localStorage.getItem(SADE_KEY) !== "kapali";
+} catch {
+  /* tarayıcı saklamaya izin vermiyor: sade açık kalır */
+}
+const arkaAcik = new Set(); // açılan arka odalar, mesajlar yenilenince de açık kalsın
+const kodAcik = new Set(); // açılan "Teknik ayrıntı" kutuları
+
+// Moderatörlü projenin alt odaları zaten arka odadır (görev orada yürür): orada ekip yazdığı gibi görünür.
+function arkaOdaUygun() {
+  const topic = topicsState.konular.find((t) => t.id === topicsState.aktif.konu);
+  return !(topic && topic.yapi && topicsState.aktif.oda !== topic.ana_oda);
+}
+
+function arkaOdaGizlensin() {
+  return sadeSohbet && arkaOdaUygun();
+}
+
+const messageWho = (message) => message.label || actorNames[message.actor] || message.actor;
+
+function buildMessageNode(message) {
+  const node = ui.template.content.firstElementChild.cloneNode(true);
+  node.classList.add(message.actor);
+  if (message.label === MODERATOR_NAME || message.label === "Moderatör" || message.label === "Şef") node.classList.add("moderator");
+  if (message.label && message.label.endsWith(" raporu")) node.classList.add("rapor");
+  if (message.label && message.label.startsWith("Görev: ")) node.classList.add("gorev");
+  node.querySelector(".avatar").textContent = message.label
+    ? message.label.charAt(0).toLocaleUpperCase(DIL.kisa())
+    : actorInitials[message.actor] || "?";
+  node.querySelector("strong").textContent = message.label
+    ? `${message.label} · ${actorNames[message.actor] || message.actor}`
+    : actorNames[message.actor] || message.actor;
+  node.querySelector(".message-meta span").textContent = "ortak geçmiş";
+  if (message.actor !== "fatih") {
+    const take = document.createElement("button");
+    take.type = "button";
+    take.className = "take-clean";
+    take.textContent = "↳ Temiz metne al";
+    take.addEventListener("click", () => takeIntoClean(message.text));
+    const read = document.createElement("button");
+    read.type = "button";
+    read.className = "take-clean read-aloud";
+    read.textContent = "🔊 Oku";
+    read.addEventListener("click", () => toggleReadAloud(message.text, read));
+    if (!window.speechSynthesis) read.hidden = true;
+    node.querySelector(".message-meta").append(read, take);
+    if (typeof messageExtraActions === "function") messageExtraActions(message, node.querySelector(".message-meta"));
+  }
+  // Sade görünümde kod blokları ve kip adları ayrılır; özgün metin (message.text) değişmez, kopyalama ve okuma onu alır.
+  const shown = sadeSohbet ? ArkaOda.gorunen(message, { kod: !devTopicActive() }) : { metin: message.text, kodlar: [] };
+  node.querySelector(".message-text").textContent = shown.metin;
+  foldLongMessage({ ...message, text: shown.metin }, node);
+  if (shown.kodlar.length) node.querySelector(".bubble").append(buildTechnical(message, shown.kodlar));
+  return node;
+}
+
+function buildTechnical(message, blocks) {
+  const key = `${message.actor}|${message.label || ""}|${String(message.text).length}|${String(message.text).slice(0, 40)}`;
+  const details = document.createElement("details");
+  details.className = "kod-gizli";
+  details.open = kodAcik.has(key);
+  const summary = document.createElement("summary");
+  summary.textContent = "Teknik ayrıntı";
+  const code = document.createElement("pre");
+  code.setAttribute("data-dil", "yok");
+  code.textContent = blocks.map((block) => block.icerik).join("\n\n");
+  details.addEventListener("toggle", () => {
+    if (details.open) kodAcik.add(key);
+    else kodAcik.delete(key);
+  });
+  details.append(summary, code);
+  return details;
+}
+
+// Bir turdaki ekip mesajları tek kutuda: kim konuştu, kaç mesaj, son söz; "Arka odayı aç" hepsini gösterir.
+function buildArkaOda(group) {
+  const key = group.anahtar;
+  const box = document.createElement("section");
+  box.className = "arka-oda";
+  const head = document.createElement("button");
+  head.type = "button";
+  head.className = "arka-baslik";
+  const title = document.createElement("span");
+  title.className = "arka-ad";
+  title.textContent = "Ekip arka odada çalıştı";
+  const who = document.createElement("span");
+  who.className = "arka-kisi";
+  who.setAttribute("data-dil", "yok");
+  who.textContent = group.adlar.join(", ");
+  const count = document.createElement("span");
+  count.className = "arka-sayi";
+  count.textContent = group.mesajlar.length === 1 ? "1 mesaj" : `${group.mesajlar.length} mesaj`;
+  const action = document.createElement("span");
+  action.className = "arka-eylem";
+  head.append(title, who, count, action);
+  const last = group.mesajlar[group.mesajlar.length - 1].mesaj;
+  const preview = document.createElement("p");
+  preview.className = "arka-son";
+  preview.setAttribute("data-dil", "yok");
+  const lastText = shortText(ArkaOda.gorunen(last, { kod: !devTopicActive() }).metin, 220); // kod ve kip adları önizlemede de görünmez
+  preview.textContent = lastText ? `${messageWho(last)}: ${lastText}` : messageWho(last);
+  const body = document.createElement("div");
+  body.className = "arka-icerik";
+  for (const entry of group.mesajlar) body.append(buildMessageNode(entry.mesaj));
+  const show = () => {
+    const open = arkaAcik.has(key);
+    body.hidden = !open;
+    preview.hidden = open;
+    action.textContent = open ? "Kapat" : "Arka odayı aç";
+    head.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  head.addEventListener("click", () => {
+    if (arkaAcik.has(key)) arkaAcik.delete(key);
+    else arkaAcik.add(key);
+    show();
+  });
+  show();
+  box.append(head, preview, body);
+  return box;
+}
+
+function renderSadeBar(messages) {
+  const team = arkaOdaUygun();
+  const can = ArkaOda.farkVar(messages, { ekip: team, kod: !devTopicActive() });
+  ui.sadeBar.hidden = !can;
+  if (!can) return;
+  const hidden = team ? ArkaOda.gizlenen(messages) : 0;
+  ui.sadeNot.textContent = sadeSohbet && hidden ? (hidden === 1 ? "1 mesaj arka odada" : `${hidden} mesaj arka odada`) : "";
+  ui.sadeToggle.textContent = sadeSohbet ? "Hepsini göster" : "Sade göster";
+}
+
+ui.sadeToggle.addEventListener("click", () => {
+  sadeSohbet = !sadeSohbet;
+  try {
+    window.localStorage.setItem(SADE_KEY, sadeSohbet ? "acik" : "kapali");
+  } catch {
+    /* tarayıcı saklamaya izin vermiyor: bu açılışta geçerli kalır */
+  }
+  renderMessages(lastMessages);
+});
+
 function renderMessages(messages) {
   lastMessages = messages;
   currentMessages = messages;
-  const signature = messageSignature(messages) + (devTopicActive() ? "|gelistirme" : "");
+  const hide = arkaOdaGizlensin();
+  const signature = messageSignature(messages) + (devTopicActive() ? "|gelistirme" : "") + (hide ? "|arka" : "") + (sadeSohbet ? "|sade" : "");
   if (signature === lastMessagesSignature) return;
   lastMessagesSignature = signature;
   ui.messages.replaceChildren();
   ui.emptyState.hidden = messages.length > 0;
+  ui.messages.classList.toggle("sade", hide);
+  renderSadeBar(messages);
 
-  for (const message of messages) {
-    const node = ui.template.content.firstElementChild.cloneNode(true);
-    node.classList.add(message.actor);
-    if (message.label === MODERATOR_NAME || message.label === "Moderatör" || message.label === "Şef") node.classList.add("moderator");
-    if (message.label && message.label.endsWith(" raporu")) node.classList.add("rapor");
-    if (message.label && message.label.startsWith("Görev: ")) node.classList.add("gorev");
-    node.querySelector(".avatar").textContent = message.label
-      ? message.label.charAt(0).toLocaleUpperCase(DIL.kisa())
-      : actorInitials[message.actor] || "?";
-    node.querySelector("strong").textContent = message.label
-      ? `${message.label} · ${actorNames[message.actor] || message.actor}`
-      : actorNames[message.actor] || message.actor;
-    node.querySelector(".message-meta span").textContent = "ortak geçmiş";
-    if (message.actor !== "fatih") {
-      const take = document.createElement("button");
-      take.type = "button";
-      take.className = "take-clean";
-      take.textContent = "↳ Temiz metne al";
-      take.addEventListener("click", () => takeIntoClean(message.text));
-      const read = document.createElement("button");
-      read.type = "button";
-      read.className = "take-clean read-aloud";
-      read.textContent = "🔊 Oku";
-      read.addEventListener("click", () => toggleReadAloud(message.text, read));
-      if (!window.speechSynthesis) read.hidden = true;
-      node.querySelector(".message-meta").append(read, take);
-      if (typeof messageExtraActions === "function") messageExtraActions(message, node.querySelector(".message-meta"));
-    }
-    node.querySelector(".message-text").textContent = message.text;
-    foldLongMessage(message, node);
-    ui.messages.append(node);
+  for (const item of ArkaOda.grupla(messages, { gizle: hide, ad: messageWho })) {
+    ui.messages.append(item.tur === "arka" ? buildArkaOda(item) : buildMessageNode(item.mesaj));
   }
   renderMeet();
   requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }));
