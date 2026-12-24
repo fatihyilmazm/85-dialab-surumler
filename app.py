@@ -973,6 +973,7 @@ class RunState:
         self.approval_answered = False  # her onay yalnız bir kez cevaplanır (yenile + tıkla ilkini ezmez)
         self.otomatik = False  # zamanlı tur: başında kimse yok, onay beklenmez
         self.internet = False  # zamanlı takip turu: GPT bu işte canlı internet araması yapabilir (başka hiçbir işte değil)
+        self.arastirma = False  # kartla onaylanan araştırma (0.84.0): yalnız o TEK çağrıda Claude'a WebSearch+WebFetch, GPT'ye --search
         self.data: dict[str, Any] = {
             "running": False,
             "job_id": None,
@@ -1005,6 +1006,7 @@ class RunState:
             self.cancel_event.clear()
             self.otomatik = False
             self.internet = False
+            self.arastirma = False
             self.data = {
                 "running": True,
                 "job_id": job_id,
@@ -2095,11 +2097,28 @@ def with_search(command: list[str]) -> list[str]:
     return [command[0], "--search", *command[1:]]
 
 
+def with_web(model: str, command: list[str]) -> list[str]:
+    """Kartla onaylanan araştırma çağrısının komutu (0.84.0). Yalnız run_state.arastirma açıkken (tek çağrı) çağrılır.
+    Claude: `--tools ""` yerine YALNIZ WebSearch ve WebFetch (dosya, komut, MCP, skill yok; araç izni yalnız bu ikisine).
+    ChatGPT: Codex `--search` (kum havuzu salt okunur kalır). Gemini'ye dokunulmaz. Komutu elle değiştiren (AI_CHAT_*_CMD) kendisi bilir."""
+    if os.environ.get(f"AI_CHAT_{model.upper()}_CMD"):
+        return command
+    if model == "gpt":
+        return with_search(command)
+    if model == "claude" and "--tools" in command:
+        at = command.index("--tools") + 1
+        if at < len(command):
+            return command[:at] + ["WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"] + command[at + 1:]
+    return command
+
+
 def command_for(model: str, model_name: str = "") -> list[str]:
     """Araç komutu; model adı verildiyse "--model AD" eklenir (claude, codex, agy ve gemini aynı bayrağı tanır)."""
     command = model_command(model)
     if model == "gpt" and run_state.internet:
         command = with_search(command)
+    if run_state.arastirma:
+        command = with_web(model, command)
     if not model_name or not MODEL_FLAGS[model] or not konular.MODEL_AD_RE.match(model_name):
         return command
     flag = ["--model", model_name]
@@ -6484,7 +6503,7 @@ def destek_payload(with_checks: bool = True) -> dict[str, Any]:
 FRONT: dict[str, str | None] = {"konu": None, "oda": None}
 KAPI_KART_DOSYA = "kapi.json"
 KAPI_KART_MAX = 40
-KAPI_KART_TURLERI = ("gorev", "gelistirme", "rapor", "oneri", "git", "ekran", "toplanti", "kadro", "yonet", "arayuz", "belge")
+KAPI_KART_TURLERI = ("gorev", "gelistirme", "rapor", "oneri", "git", "ekran", "toplanti", "kadro", "yonet", "arayuz", "belge", "arastirma")
 KAPI_HATA_TEKRAR = 6 * 3600  # aynı hata bu süre içinde yeniden bildirilmez
 KAPI_HATA_GORULEN: dict[str, float] = {}
 SON_IS_KONU: dict[str, str | None] = {"konu": None}  # moderatör dışında en son çalışılan konu
@@ -6582,6 +6601,7 @@ def add_front_card(kind: str, title: str, **fields: Any) -> dict[str, Any]:
 # Onay isteyen kartların olmazsa olmaz alanları: biri silinmiş ya da bozulmuşsa onay kilitlenir (iş başlamaz).
 KAPI_KART_ZORUNLU = {
     "gorev": ("konu", "oda", "metin"),
+    "arastirma": ("konu", "oda", "metin"),
     "gelistirme": ("konu", "oda", "metin"),
     "kadro": ("konu", "oda", "degisiklik"),
     "yonet": ("degisiklik",),
@@ -6798,9 +6818,9 @@ def _proje_yolu(topic: str) -> str:
 def _proje_kartlari(topic: str) -> list[str]:
     names = {"bekliyor": "onay bekliyor", "sirada": "sırada", "calisiyor": "çalışıyor"}
     return [
-        f"{names[c['durum']]}: {' '.join(str(c.get('metin', '')).split())[:80]}"
+        ("araştırma " if c.get("tur") == "arastirma" else "") + f"{names[c['durum']]}: {' '.join(str(c.get('metin', '')).split())[:80]}"
         for c in front_cards()
-        if c.get("konu") == topic and c.get("tur") == "gorev" and c.get("durum") in names
+        if c.get("konu") == topic and c.get("tur") in ("gorev", "arastirma") and c.get("durum") in names
     ]
 
 
@@ -9215,6 +9235,42 @@ def _gorev_odasi(topic: dict[str, Any], room: str, task: str) -> tuple[str, str]
     return (named, rest.strip()) if named else (room, task)
 
 
+def arastirma_motoru() -> str | None:
+    """Kartlı araştırmayı yapacak yapay zekâ: Claude (WebSearch + WebFetch), o yoksa ChatGPT (Codex --search); ikisi de
+    kurulu ve girişli değilse None. Gemini araştırma yapmaz."""
+    available = command_availability()
+    return next(
+        (m for m in ("claude", "gpt") if available.get(m, {}).get("available") and available.get(m, {}).get("giris") != "girissiz"),
+        None,
+    )
+
+
+def front_arastirma_karti(topic: dict[str, Any], room: str, action: dict[str, Any]) -> str:
+    """"ARASTIR" satırı (0.84.0): onay bekleyen araştırma kartı. Hiçbir şey başlamaz, odaya hiçbir şey yazılmaz; kartı
+    yalnız kullanıcının dokunuşu başlatır (sözlü "başlat" ve Şef'in kendiliğinden başlatması bu kartı çalıştırmaz)."""
+    what = action["ne"].strip()
+    if len(what) < 5:
+        return "• Ne araştırılacağı belli değil; araştırma kartı açmadım."
+    engine = arastirma_motoru()
+    if engine is None:
+        return "• Araştırma için Claude ya da ChatGPT bağlı olmalı: Ayarlar › Yapay zekâ bağlantıları'ndan bağla, sonra yeniden iste."
+    then = action.get("sonra", "").strip()
+    cost = _room_cost(topic["id"], room) if then else 0
+    add_front_card(
+        "arastirma",
+        f"{topic['name']} › {room_name(topic['id'], room)}",
+        metin=what,
+        sonra=then,
+        konu=topic["id"],
+        oda=room,
+        cagri=cost,
+        motor=engine,
+    )
+    remember_work_topic(topic["id"])
+    count = "1 araştırma çağrısı" + (f" + ekip için en çok {cost}" if cost else "")
+    return f"• Araştırma için onayını bekliyorum ({count}). Kartta Araştır'a bas: internete yalnız bu işte, tek çağrıyla çıkılır."
+
+
 def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, tanitim: bool = False) -> list[str]:
     """Moderatörün eylemlerini doğrulayıp yapar. Dönen: sohbete yazılacak kısa sonuç satırları.
 
@@ -9234,7 +9290,7 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
             if tanitim and not (kind in ("konu", "ekip") or (kind == "yonet" and action["anahtar"] == "uygulama.profil")):
                 skipped = True
                 continue
-            if sohbet_okundu and kind in ("konu", "toplanti", "oda", "ekip", "hata", "oneri"):
+            if sohbet_okundu and kind in ("konu", "toplanti", "oda", "ekip", "hata", "oneri", "arastirma"):
                 held = True
                 continue
             if kind == "ekip":
@@ -9251,7 +9307,7 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
                 lines.append(front_meeting(action, made))
             elif kind == "yonet":
                 lines.append(yonet_calistir(action, sorulsun=sohbet_okundu))
-            elif kind in ("gorev", "git", "oda", "cozuldu", "uye", "ayar"):
+            elif kind in ("gorev", "arastirma", "git", "oda", "cozuldu", "uye", "ayar"):
                 topic = _find_topic(action["konu"], made)
                 if topic is None:
                     lines.append(f"• \"{action['konu']}\" adında bir proje bulamadım.")
@@ -9280,6 +9336,8 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
                     with file_lock:
                         konular.resolve_room(KONULAR_DIR, topic["id"], room, True)
                     lines.append(f"✓ {room_name(topic['id'], room)} odasını çözüldü saydım.")
+                elif kind == "arastirma":
+                    lines.append(front_arastirma_karti(topic, room, action))
                 else:
                     first, bar, rest = action["gorev"].partition("|")
                     if (bar and rest.strip() and konular._ad_anahtar(first) == SEF_EKIBI and sef_ayar()["baslatir"]
@@ -9472,8 +9530,73 @@ def front_sozlu_onay(message: str) -> dict[str, Any] | None:
     return result
 
 
+def run_front_research(job_id: str, card: dict[str, Any]) -> None:
+    """Kullanıcının onayladığı araştırma kartı (0.84.0): TEK çağrıyla internetten bakar, notu hedef odaya VERİ olarak yazar.
+    Kartta "sonra" varsa ekip aynı kartın işi olarak sırayla çalışır (run_front_task). İnternet yalnız bu tek çağrıda açıktır;
+    bayrak çağrı bitince (hata olsa da) kapanır. Başarısız araştırma kartı yeniden onaylanabilir bırakır, odaya hiçbir şey yazmaz."""
+    delegated = False
+    try:
+        where = _kart_yeri(card)
+        target = room_ctx(card["konu"], card["oda"])
+        engine = arastirma_motoru()
+        if engine is None:
+            set_front_card(card["id"], "bekliyor")
+            front_post("Araştırma için Claude ya da ChatGPT bağlı olmalı; kart bekliyor.")
+            run_state.update(phase="failed", model=None, notice="Araştırma yapılamadı: bağlı yapay zekâ yok.")
+            return
+        set_front_card(card["id"], "calisiyor")
+        run_state.update(
+            phase="running", model=engine, yer=room_label(target),
+            notice=f"{room_name(target.konu, target.oda)}: internetten araştırılıyor…",
+        )
+        prompt = konular.arastirma_istemi(card["metin"])  # yalnız iş tarifi: profil, not, sohbet ve belge girmez
+        with CALL_LOCK:
+            CALLS["toplam"] += 1
+        run_state.arastirma = True
+        try:
+            result = call_model(engine, prompt)
+        finally:
+            run_state.arastirma = False
+        record_usage("Araştırma", engine, result, prompt)
+        if result.note:
+            run_state.add_note(result.note)
+        if run_state.cancel_event.is_set():
+            set_front_card(card["id"], "durdu")
+            front_post(f"{where}: araştırma durduruldu (1 çağrı).")
+            return
+        note = konular.arastirma_notu(result.text) if result.ok else ""
+        if not note:
+            set_front_card(card["id"], "bekliyor")
+            reason = result.sade or result.error or "yanıt boş geldi"
+            front_post(f"Araştırma yapılamadı ({where}): {reason} Kart bekliyor; istersen yeniden onayla.")
+            run_state.update(phase="failed", model=None, notice="Araştırma yapılamadı; kart bekliyor.")
+            return
+        with odada(target):
+            append_message(result.yapan or engine, note, label="Araştırma notu", olay={"tur": "arastirma", "hedef": target.oda})
+        then = (card.get("sonra") or "").strip()
+        if not then:
+            set_front_card(card["id"], "yapildi")
+            front_post(f"✓ Araştırma notu {where} odasına girdi (1 çağrı).\n\n{konular.rapor_metni(note, konular.KAPI_YANIT_MAX)}", engine)
+            add_front_card("git", f"Ayrıntı: {where}", konu=target.konu, oda=target.oda, durum="bilgi")
+            run_state.update(phase="complete", model=None, notice="Bitti: 1 çağrı. Not odada.")
+            return
+        front_post(f"Araştırma notu {where} odasına girdi (1 çağrı). Ekip şimdi çalışıyor.", engine)
+        delegated = True  # run_front_task kendi işini bitirir (finish_job)
+        run_front_task(job_id, {**card, "tur": "gorev", "metin": then})
+    except Exception as exc:  # sunucu ayakta kalsın
+        set_front_card(card["id"], "bekliyor")
+        run_state.add_error(f"Akış hatası: {exc}")
+        run_state.update(phase="failed", model=None, notice="Araştırma bir hatayla durdu; söz sende.")
+    finally:
+        if not delegated:
+            finish_job(job_id)
+
+
 def run_front_task(job_id: str, card: dict[str, Any]) -> None:
     """Onaylanan kart: işi hedef odanın ekibine verir; sonuç moderatör sohbetine tek ses olarak döner."""
+    if card.get("tur") == "arastirma":  # kartlı araştırma önce tek çağrıyla bakar, sonra ekip çalışır (aşağıdaki akış)
+        run_front_research(job_id, card)
+        return
     base = calls_so_far()
     try:
         target = room_ctx(card["konu"], card["oda"])
@@ -9527,6 +9650,7 @@ def siradaki_kart(iptal: bool) -> dict[str, Any] | None:
         set_front_card(card["id"], "calisiyor")
         run_state.otomatik = False  # kartı kullanıcı onayladı; önceki zamanlı turun yetkisi kalmaz
         run_state.internet = False
+        run_state.arastirma = False
         run_state.update(errors=[], notlar=[], onay=None)
         return {**card, "durum": "calisiyor"}
     return None
@@ -17378,7 +17502,7 @@ class AppHandler(BaseHTTPRequestHandler):
             line = front_yonet_uygula(claimed)
             self.send_json({**front_payload(), "not": line})
             return
-        if card["tur"] not in ("gorev", "gelistirme") or card.get("durum") != "bekliyor":
+        if card["tur"] not in ("gorev", "gelistirme", "arastirma") or card.get("durum") != "bekliyor":
             self.send_json({"error": "Bu kart onay beklemiyor."}, HTTPStatus.BAD_REQUEST)
             return
         if not _room_exists(card.get("konu", ""), card.get("oda", "")):

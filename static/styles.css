@@ -1199,7 +1199,7 @@ body.front-active .composer-wrap { background: var(--bg); } /* tanıtım kutusu 
 .front-card strong { font-size: 13px; }
 .front-card p { margin: 0; color: #c6cdc7; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .front-card .approval-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.front-card.kart-gorev.durum-bekliyor, .front-card.kart-gelistirme.durum-bekliyor { border-left-color: #e8b04a; }
+.front-card.kart-gorev.durum-bekliyor, .front-card.kart-gelistirme.durum-bekliyor, .front-card.kart-arastirma.durum-bekliyor { border-left-color: #e8b04a; }
 .front-card.kart-rapor { border-left-color: var(--danger); }
 .front-card.kart-git, .front-card.kart-toplanti { border-left-color: var(--gpt); grid-template-columns: 1fr auto; align-items: center; }
 .front-card.kart-git .approval-actions, .front-card.kart-toplanti .approval-actions { justify-content: flex-end; }

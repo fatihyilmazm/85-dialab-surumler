@@ -6839,7 +6839,28 @@ function renderFrontCard(card) {
   actions.className = "approval-actions";
   const waiting = card.durum === "bekliyor";
   let lockNote = null; // zorunlu alanı eksik kartın açıklaması
-  if (card.tur === "gorev" || card.tur === "gelistirme") {
+  const extras = []; // metnin altındaki sabit açıklama satırları (çevrilebilir)
+  const addNote = (line) => {
+    const note = document.createElement("p");
+    note.textContent = line;
+    extras.push(note);
+  };
+  if (card.tur === "arastirma") {
+    // Kartlı internet araştırması: tek çağrı, yalnız bu işte internet; kullanıcının dokunuşuyla başlar.
+    title.textContent = waiting ? "Araştırma: onayını bekliyor" : `Araştırma: ${card.baslik}`;
+    text.textContent = waiting ? `${card.baslik}: ${card.metin || ""}` : card.metin || "";
+    if (waiting) {
+      if (card.sonra) addNote(`Sonra ekip: ${card.sonra}`);
+      addNote("İnternete yalnız bu işte, tek çağrıyla çıkılır; yalnız herkese açık sayfalar okunur.");
+      const start = cardButton(card.cagri ? `Araştır · 1 + en çok ${card.cagri} çağrı` : "Araştır · 1 çağrı", () => frontCardAction(card, "onayla"), true);
+      if (card.eksik && card.eksik.length) lockNote = lockCard(start, card.eksik);
+      actions.append(start, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
+    } else {
+      const state = { sirada: "Sırada: şimdiki iş bitince başlar.", calisiyor: "Araştırılıyor…", yapildi: "Bitti; not odada.", vazgecildi: "Vazgeçildi.", durdu: "Durduruldu." };
+      text.textContent += ` (${state[card.durum] || card.durum})`;
+      if (card.durum === "sirada") actions.append(cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
+    }
+  } else if (card.tur === "gorev" || card.tur === "gelistirme") {
     title.textContent = card.tur === "gorev" ? `İş: ${card.baslik}` : card.baslik;
     text.textContent = card.metin || "";
     if (waiting) {
@@ -6916,6 +6937,7 @@ function renderFrontCard(card) {
   }
   box.append(title);
   if (text.textContent) box.append(text);
+  for (const note of extras) box.append(note);
   if (lockNote) box.append(lockNote);
   if (actions.childElementCount) box.append(actions);
   return box;
