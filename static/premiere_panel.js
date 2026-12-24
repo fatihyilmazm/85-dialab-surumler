@@ -7,7 +7,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.5.2";
+const EKLENTI_SURUM = "0.5.3";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -844,6 +844,13 @@ async function secilenleriEkle() {
   await renkOlustur(secim);
 }
 
+// Gerçek Premiere'de (0.5.2) Kamera listesi ilk açılışta boş görünüyordu: ilk seçenek ("Belirsiz") açıkça seçilir.
+function kameraHazirla() {
+  const o = oge("kamera");
+  if (!o) return;
+  try { o.selectedIndex = 0; } catch (e) { /* liste seçimi desteklenmiyorsa varsayılan görünüm kalır */ }
+}
+
 function gucYaz() {
   const o = oge("guc");
   yazi("guc-deger", o ? String(o.value) : "");
@@ -1085,6 +1092,7 @@ function sohbetBagla() {
     gucKutu.addEventListener("change", gucYaz);
   }
   gucYaz();
+  kameraHazirla();
   tikla("hemen", async () => { HEMEN = !HEMEN; hemenYaz(); });
   hemenYaz();
   tikla("motor-model", async () => { MOTOR_MODEL = !MOTOR_MODEL; motorModelYaz(); });
@@ -1147,7 +1155,7 @@ async function basla() {
 
 if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
   // Deneme ortamı (Node): sahte modüllerle çağrılabilir.
-  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, renkNesnesi, oynatmaOku, sekmeSec, saatMetni, NODLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
+  module.exports = {planDogrula, adimDogrula, guvenliYol, planiUygula, durumOku, planlariIsle, basla, RENK_ALANLAR, sohbetOku, sohbetIstegi, sohbetCiz, sohbetTazele, sohbetBagla, nodCiz, nodSec, nodYenile, renkMesaji, renkNesnesi, oynatmaOku, kameraHazirla, sekmeSec, saatMetni, NODLAR, _ayarla: (m) => { ppro = m.ppro; fs = m.fs; os = m.os; KLASOR = m.klasor || null; }};
 } else {
   basla();
 }

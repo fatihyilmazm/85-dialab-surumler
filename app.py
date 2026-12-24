@@ -12040,12 +12040,12 @@ def premiere_motor_asama(metin: str) -> None:
     run_state.update(phase="running", notice=metin)
 
 
-def premiere_motor_kare(sonuc: dict[str, Any], a: dict[str, Any]) -> Path:
-    """Ölçüm planının yazdığı kare_1.png (yalnız araç klasörünün Dialab_Cikti/premiere_* alt klasöründen, bağ değil, boyut sınırlı)."""
+def premiere_motor_kare(sonuc: dict[str, Any], a: dict[str, Any], kare_ad: str = "kare_1.png") -> Path:
+    """Ölçüm planının yazdığı kare (kare_<n>.png, ölçen adımın sırası; yalnız araç klasörünün Dialab_Cikti/premiere_* alt klasöründen, bağ değil, boyut sınırlı)."""
     ad = Path(str(sonuc.get("cikti") or "")).name
-    if not re.match(r"^premiere_[A-Za-z0-9._-]{1,60}$", ad):
+    if not re.match(r"^premiere_[A-Za-z0-9._-]{1,60}$", ad) or not PREMIERE_KARE_AD.match(kare_ad) or kare_ad.endswith("_once.png"):
         raise ValueError("Ölçüm karesi bulunamadı.")
-    yol = Path(a["klasor"]).resolve() / ARAC_CIKTI_KLASOR / ad / "kare_1.png"
+    yol = Path(a["klasor"]).resolve() / ARAC_CIKTI_KLASOR / ad / kare_ad
     try:
         if yol.is_symlink() or not yol.is_file() or yol.stat().st_size > PREMIERE_KARE_MAX:
             raise ValueError("Ölçüm karesi bulunamadı.")
@@ -12071,15 +12071,19 @@ def premiere_motor_akisi(hedef: dict[str, str], istek: dict[str, Any], hemen: bo
         premiere_motor_asama("Klip bulunuyor…")
         klip = konular.premiere_hedef_klip(premiere_durum_oku(), istek["oynatma"])
         a = arac_ayar()["premiere"]
-        olc_plan = konular.arac_plan_dogrula({"arac": "premiere", "ad": "Color Lab ölçümü", "adimlar": [{"islem": "renk", "sira": "aktif", "iz": klip["iz"], "bas": klip["bas"], "olc": True}]})
+        # Aktif sıra Dialab'ın renk kopyasıysa karede klibin eski rengi de vardır; "Hemen uygula" açıkken önce motorun dört node'u tarafsıza
+        # döner (kopyada, Cmd+Z geri alır), sonra ham kare ölçülür. Onay beklenecekse (Hemen kapalı) onaydan önce hiçbir şey yazılmaz.
+        sifirla = bool(klip.get("kopya_aktif")) and hemen
+        adimlar = konular.premiere_motor_sifir_adimlari(klip) if sifirla else [{"islem": "renk", "sira": "aktif", "iz": klip["iz"], "bas": klip["bas"], "olc": True}]
+        olc_plan = konular.arac_plan_dogrula({"arac": "premiere", "ad": "Color Lab ölçümü", "adimlar": adimlar})
         if not a["acik"]:
             raise ValueError("Premiere köprüsü kapalı. Panelde Başla'ya bas.")
         arac_plan_denetle(olc_plan, a)
-        premiere_motor_asama("Kare ölçülüyor…")
-        olcum = arac_premiere_calistir(olc_plan, a, {})  # yalnız ölçer: hiçbir şeyi değiştirmez
+        premiere_motor_asama("Klibin eski rengi sıfırlanıyor, kare ölçülüyor…" if sifirla else "Kare ölçülüyor…")
+        olcum = arac_premiere_calistir(olc_plan, a, {})  # tek klipte yalnız ölçer; sıfırlama yalnız kopyada ve yukarıdaki şartlarda
         if not olcum.get("tamam"):
             raise ValueError(str(olcum.get("hata") or (olcum.get("satirlar") or ["Kare alınamadı."])[0])[:200])
-        kare = premiere_motor_kare(olcum, a)
+        kare = premiere_motor_kare(olcum, a, f"kare_{len(adimlar)}.png")
         premiere_motor_asama("Color Lab motoru çalışıyor…" + (" (model çağrılı, 1-2 dk sürebilir)" if istek["model"] else ""))
         motor = premiere_motor_calistir(kare, istek["kamera"], istek["yogunluk"], istek["sadece"], istek["model"], run_state.cancel_event)
         nodlar = {n: dict(v) for n, v in motor["nodlar"].items()}
@@ -12097,6 +12101,12 @@ def premiere_motor_akisi(hedef: dict[str, str], istek: dict[str, Any], hemen: bo
         satirlar[0] += motor["yorum"] or "Değerler hazır."
         satirlar.append(f"Klip: V{klip['iz']} {klip_ad} @{premiere_sn(klip['bas'])} sn. Node'lar: {', '.join(nodlar)}.")
         satirlar.append(f"Model çağrısı: {motor['model_cagri']} (motorun kendi Claude çağrısı, Dialab ekibi yazmadı).")
+        if sifirla:
+            satirlar.append("Klibin eski rengi sıfırlandı (02, 03, 05, 06), motor ham kareyi ölçtü.")
+        elif klip.get("kopya_aktif"):
+            satirlar.append("Not: bu sıra renk kopyası; klipte eski renk varsa ölçüm onu da içerir (Hemen uygula açıkken önce sıfırlanır).")
+        if istek["kamera"] and not istek["kamera"].startswith("Rec.709"):
+            satirlar.append("Not: Premiere kareyi zaten görünen renkte verir; Program monitöründe klip düz (log) görünmüyorsa Kamera'yı Belirsiz bırak.")
         if istek["elle"]:
             satirlar.append("Elle yazdığın değerler motorunkilerin yerine geçti.")
         satirlar.extend(f"Uyarı: {u}" for u in motor["uyarilar"][:3])

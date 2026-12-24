@@ -8200,7 +8200,8 @@ def premiere_motor_dogrula(ham: Any) -> dict:
 
 def premiere_hedef_klip(durum: Any, oynatma: Any) -> dict:
     """Color Lab'in rengi vereceği klip: aktif sırada oynatma çizgisinin altındaki video klibi (üst iz kazanır); ValueError: nedeni.
-    `sira`: aktif sıranın kendisi renk kopyasıysa ya da onun kopyası yoksa "aktif" (plan kopya yapar), kopyası varsa onun adı (yeni kopya açılmaz)."""
+    `sira`: aktif sıranın kendisi renk kopyasıysa ya da onun kopyası yoksa "aktif" (plan kopya yapar), kopyası varsa onun adı (yeni kopya açılmaz).
+    `kopya_aktif`: aktif sıranın kendisi renk kopyası (karede klibin eski rengi olabilir)."""
     if not isinstance(durum, dict) or not durum.get("proje"):
         raise ValueError("Premiere'de açık proje yok.")
     siralar = [s for s in (durum.get("siralar") or []) if isinstance(s, dict)]
@@ -8228,7 +8229,27 @@ def premiere_hedef_klip(durum: Any, oynatma: Any) -> dict:
         kopyalar = [s for s in siralar if s.get("kopya") and not s.get("aktif") and isinstance(s.get("ad"), str) and s["ad"].startswith(ad)]
         if kopyalar:
             sira = kopyalar[-1]["ad"]
-    return {**hedef, "sira": sira}
+    return {**hedef, "sira": sira, "kopya_aktif": bool(aktif.get("kopya"))}
+
+
+# Aktif sıra Dialab'ın renk kopyasıysa karede klibin o anki rengi de vardır: motor "ham" kareyi ölçsün diye ölçümden önce motorun yazdığı
+# dört node tarafsız değere döner (yalnız o klip, yalnız bu node'lar, kopyada; Cmd+Z geri alır). Yalnız "Hemen uygula" açıkken kullanılır.
+PREMIERE_MOTOR_SIFIR = {
+    "02 DENGE": {"pozlama": 0, "sicaklik": 0, "tint": 0},
+    "03 ELLE": {"soluk": 0},
+    "05 KONTRAST": {"kontrast": 0, "parlak": 0, "golge": 0, "beyazlar": 0, "siyahlar": 0},
+    "06 DOYGUNLUK": {"doygunluk": 100, "canlilik": 0},
+}
+
+
+def premiere_motor_sifir_adimlari(klip: dict) -> list[dict]:
+    """Aktif sıradaki klibin motor node'larını tarafsıza çeviren dört renk adımı ve sonda yalnız ölçen adım (karesi kare_<adım sayısı>.png)."""
+    adimlar = [
+        {"islem": "renk", "sira": "aktif", "iz": klip["iz"], "bas": klip["bas"], "node": node, **alanlar}
+        for node, alanlar in PREMIERE_MOTOR_SIFIR.items()
+    ]
+    adimlar.append({"islem": "renk", "sira": "aktif", "iz": klip["iz"], "bas": klip["bas"], "olc": True})
+    return adimlar
 
 
 def premiere_motor_plan_metni(klip: dict, nodlar: dict, ad: str = "Color Lab motoru") -> str:
@@ -8905,7 +8926,7 @@ def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
 # Eklenti dosyaları static/ altında düz durur (güncelleyici yalnız orayı bilir); .ccx paketi çalışma anında kurulur.
 
 PREMIERE_EKLENTI_ID = "com.dialab.premiere"
-PREMIERE_EKLENTI_SURUM = "0.5.2"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
+PREMIERE_EKLENTI_SURUM = "0.5.3"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
 PREMIERE_EKLENTI_DOSYALAR = {"index.html": "premiere_panel.html", "index.js": "premiere_panel.js"}
 
 
