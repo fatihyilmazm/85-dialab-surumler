@@ -6503,7 +6503,7 @@ ARASTIRMA_ODA_KURALI = (
     "tek cümleyle söyle; eksik parçayı ve nasıl getirileceğini yaz: kullanıcı Şef'e 'şu bağlantıyı araştır' derse "
     "Şef bir araştırma kartı çıkarır, kullanıcı onaylayınca not bu odaya gelir; ya da sayfanın metni ya da ekran "
     "görüntüsü sohbete yapıştırılır, belge olarak yüklenir. Elinde işe yarar bilgi varsa onunla sürdür, yoksa dur. "
-    "Bilmediğini uydurma, 'bilmiyorum' diye işaretle."
+    "Bilmediğini uydurma, 'bilmiyorum' diye işaretle. İşi terminale ya da başka programa taşıma: kullanıcı Şef'e yazsın."
 )
 
 # Video (0.85.0): bir video istenince oda ve Şef neyi izleyemeyeceğini, neyin yapılabileceğini tek cümleyle söyler.
@@ -6588,6 +6588,9 @@ KAPI_ODA_ISTEM = (
     "\nKULLANICI ŞU ODADAN YAZIYOR: {oda}. \"Bu oda\", \"burası\", \"burada\" ve proje adı söylenmeyen işler bu odadır. "
     "Yanıtın bu odanın sohbetine yazılır: kısa tut. Bir sorun söylerse önce nedenini tek cümleyle yaz; düzeltebileceğini "
     "(UYE, AYAR, YONET, HATA) kendin yap, kullanıcının yapacağı bir adım varsa açıkça söyle; \"yapamıyorum\" deme. "
+    "Sayfa ya da güncel bilgi gerekiyorsa ARASTIR kartını, Mac'te dosya ya da komut işiyse bilgisayar.is kartını, ekran ya da "
+    "etkileşim gerekiyorsa bilgisayar.claude kartını, uygulamanın değişmesi gerekiyorsa gelistirici.baslat kartını hazırla; "
+    "\"terminale taşı\" deme. "
     "Odanın ekibi bu mesajda çalışmadı. Onay kartları senin odanda bekler: kart açtıysan yanıtta tek cümleyle söyle.\n"
 )
 
@@ -6595,6 +6598,9 @@ KAPI_ODA_ISTEM = (
 SEF_YOLLAR = (
     "Şef'in eldeki yolları (yalnız bunlardan öner): Araştırma kartı (kullanıcı Şef'e \"şu sayfayı araştır\" yazar, karta dokunur; "
     "herkese açık sayfanın yazısını okur, video izlemez), 🎞 Video düğmesi (video DOSYASI verilir; kareleri ve konuşması okunur), "
+    "Bilgisayar işi (bilgisayar.is: Mac'te kullanıcının seçtiği klasörde Claude Code dosya okur, yazar, komut çalıştırır; klasör "
+    "Ayarlar'dan seçilmiş olmalı, kartta tam metin, tek dokunuş), Claude penceresi (bilgisayar.claude: Mac'te Terminal'de görünür "
+    "Claude Code açar; ekran, internet ve izinleri o sorar), Geliştirme odası (uygulamanın kendisini değiştirmek), "
     "Ayarlar › Araçlar (araç köprüsü), Bağla (Claude ya da ChatGPT bağlamak)."
 )
 
@@ -6639,18 +6645,24 @@ _TAKILMA = (
     ("internet", re.compile(rf"(?<!\w)(?:internet\w*|sayfa\w*|site\w*|bağlantı\w*|link\w*|url\w*|web\w*)\W+(?:\w+\W+){{0,4}}?{_TAKILMA_FIIL}")),
     ("dosya", re.compile(rf"(?<!\w)(?:dosya\w*|belge\w*|video\w*|resim\w*|görsel\w*|fotoğraf\w*|ekran\w*|pdf\w*)\W+(?:\w+\W+){{0,3}}?{_TAKILMA_FIIL}")),
     ("arac", re.compile(r"(?<!\w)(?:araç\w*|aracım|araclar\w*)\W+(?:\w+\W+)?(?:yok|kullanamıyor\w*)|(?<!\w)(?:yetkim|iznim|erişimim)\s+yok")),
+    # "Yapamam, terminale taşı" (0.87.0): işi başka programa yıkmak da takılmadır; Geliştirme odasında terminal konuşmak normaldir
+    ("tasi", re.compile(r"(?<!\w)(?:terminal\w*|claude code\w*|codex\w*|komut satırı\w*)\W+(?:\w+\W+){0,5}?(?:taşı|yaptır|çalıştır)\w*")),
 )
 SEF_TAKILMA_CUMLE = {
     "internet": "internete ya da bir sayfaya erişemediğini söyledi",
     "dosya": "bir dosyayı, videoyu ya da görseli göremediğini söyledi",
     "arac": "bu iş için aracı ya da yetkisi olmadığını söyledi",
+    "tasi": "işi terminale ya da başka bir programa taşımayı önerdiğini söyledi",
 }
 
 
-def sef_takilma_isareti(text: Any) -> str | None:
-    """Bir üyenin yanıtında erişim ya da araç eksikliği sözü varsa etiketi ("internet", "dosya", "arac"), yoksa None. Model çağırmaz."""
+def sef_takilma_isareti(text: Any, tasi: bool = True) -> str | None:
+    """Bir üyenin yanıtında erişim ya da araç eksikliği sözü varsa etiketi ("internet", "dosya", "arac", "tasi"), yoksa None.
+    `tasi=False`: "terminale taşı" işareti aranmaz (Geliştirme odası). Model çağırmaz."""
     low = str(text or "").replace("İ", "i").replace("I", "ı").lower()
     for label, pattern in _TAKILMA:
+        if label == "tasi" and not tasi:
+            continue
         if pattern.search(low):
             return label
     return None

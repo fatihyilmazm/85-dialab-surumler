@@ -4283,17 +4283,22 @@ def run_job(
     room: Oda | None = None,
     appended: bool = False,
     sef: bool = False,
+    kullanici: bool = False,
 ) -> None:
     """Bir mesajın akışı. Akış başladığı odada kalır (kullanıcı bu sırada başka odaya geçebilir).
     Bitince, akış sürerken yazılıp sıraya giren mesajlar aynı iş içinde sırayla çalışır.
-    `sef` (0.85.0): kullanıcı bu odada kendi mesajında @Şef yazdı (yalnız /api/send koyar): ilk mesajı Şef yanıtlar."""
+    `sef` (0.85.0): kullanıcı bu odada kendi mesajında @Şef yazdı (yalnız /api/send koyar): ilk mesajı Şef yanıtlar.
+    `kullanici` (0.87.0): ilk mesaj kullanıcının kendi yazdığıdır (yalnız /api/send koyar; köprü, telsiz ve sıradaki mesajlar değil):
+    bir üye "internete erişemiyorum" derse Şef araştırma kartını bu sözle hazırlar."""
     item: tuple[Oda, str, dict[str, Any], bool] = (room or active_ctx(), user_message, config, appended)
     sef_ilk = sef
+    kullanici_ilk = kullanici
     skip_tur = getattr(_YEREL, "tur_atla", False)  # Claude'dan gelen görev kendi -yanit.md kaydını yazar; ikinci kayıt yok
     _YEREL.tur_atla = False
     while True:
         room_now, message, room_config, was_appended = item
         sef_bu, sef_ilk = sef_ilk and not is_front(room_now.konu), False  # Şef'in çağrısı odanın video ve ekran karesini yemez
+        kullanici_soz, kullanici_ilk = (message if kullanici_ilk and not sef_bu else None), False
         video_giden = bool(  # bu mesajla giden video varsa iş bitince silinir; sonradan verilen sıradaki mesaja kalır
             room_now.konu and room_now.oda and not is_front(room_now.konu) and not sef_bu
             and konular.video_bilgi(KONULAR_DIR, room_now.konu, room_now.oda)
@@ -4329,7 +4334,7 @@ def run_job(
                         hata_kaydet("köprü", f"Tur kaydı yazılamadı: {exc}")
                 if takilma_basla is not None:
                     try:
-                        sef_takilma_bak(room_now, takilma_basla)
+                        sef_takilma_bak(room_now, takilma_basla, kullanici_soz)
                     except Exception as exc:  # fark etme akışı hiçbir zaman bozmaz
                         hata_kaydet("moderatör", f"Takılma bakışı çalışmadı: {exc}")
                 try:  # paylaşılan ekran karesi bu mesajın konuşmacılarına gitti; bir daha gitmez
@@ -10057,9 +10062,10 @@ def sef_takilma_basla(oda: Oda) -> int | None:
         return 0
 
 
-def sef_takilma_bak(oda: Oda, basla: int) -> str | None:
+def sef_takilma_bak(oda: Oda, basla: int, soz: str | None = None) -> str | None:
     """Tur bitti: üyelerin bu turdaki yanıtlarında erişim/araç eksikliği sözü varsa Şef çağrısız not yazar (nöbet açıksa 1 çağrı).
-    Kullanıcının kendi sözü ve Şef'in yazdıkları taranmaz. Yalnız sabit bir etiket kullanılır, üyenin cümlesi hiçbir yere gitmez."""
+    Kullanıcının kendi sözü ve Şef'in yazdıkları taranmaz. Yalnız sabit bir etiket kullanılır, üyenin cümlesi hiçbir yere gitmez.
+    `soz`: kullanıcının bu turdaki KENDİ mesajı (yalnız /api/send'den); internete erişilemediyse araştırma kartı bununla hazırlanır."""
     if run_state.otomatik:
         return None
     try:
@@ -10068,32 +10074,76 @@ def sef_takilma_bak(oda: Oda, basla: int) -> str | None:
             fresh = handle.read().decode("utf-8", "replace")
     except OSError:
         return None
+    terminal_sayilir = oda.konu != konular.gelistirme_konusu(KONULAR_DIR)  # Geliştirme odasında terminal konuşmak normal
     for head, body in sohbet_bloklari(fresh):
         if head == DISPLAY_NAMES["fatih"] or head.startswith(konular.KAPI_AD):
             continue
-        label = konular.sef_takilma_isareti(body)
+        label = konular.sef_takilma_isareti(body, terminal_sayilir)
         if label:
-            sef_takilma_notu(oda, label)
+            sef_takilma_notu(oda, label, soz)
             return label
     return None
 
 
-def sef_takilma_notu(oda: Oda, label: str) -> None:
-    """Bir üye takıldı: odaya çağrısız kısa not; aynı etiket aynı odaya `SEF_ODA_NOT_TEKRAR` içinde ikinci kez yazılmaz."""
+SEF_TAKILMA_KART_MAX = 3  # aynı anda bekleyen, takılmadan doğan araştırma kartı sınırı
+
+
+def sef_takilma_karti(oda: Oda, soz: str | None) -> str:
+    """Bir üye internete erişemedi: kullanıcının O TURDAKİ KENDİ mesajıyla araştırma kartı hazırlar ("yeni"), aynısı zaten bekliyorsa
+    "var", yapılamadıysa "". Kartı yalnız kullanıcının dokunuşu başlatır; sohbetin gerisi ve üyenin sözü karta girmez. Model çağırmaz."""
+    text = re.sub(r"^(?:@\S+\s+)+", "", re.sub(r"\s+", " ", str(soz or "")).strip())[: konular.KAPI_METIN_MAX]  # baştaki @ad çağrısı işin parçası değil
+    topic = topic_entry(oda.konu) if oda.konu else None
+    if len(text) < 5 or not topic or not oda.oda or arastirma_motoru() is None:
+        return ""
+    waiting = [c for c in front_cards() if c.get("tur") == "arastirma" and c.get("durum") == "bekliyor"]
+    if any(c.get("konu") == oda.konu and c.get("oda") == oda.oda and c.get("metin") == text for c in waiting):
+        return "var"
+    if len(waiting) >= SEF_TAKILMA_KART_MAX:
+        return ""
+    front_arastirma_karti(topic, oda.oda, {"ne": text, "sonra": ""})
+    now_waiting = [c for c in front_cards() if c.get("tur") == "arastirma" and c.get("durum") == "bekliyor"]
+    if len(now_waiting) <= len(waiting):
+        return ""
+    try:
+        front_post(f"{topic['name']} › {room_name(oda.konu, oda.oda)} odasında bir üye internete erişemedi; senin sözünle bir araştırma kartı hazırladım (kartlarda bekliyor).")
+    except (OSError, ValueError, RuntimeError, konular.TopicError) as exc:
+        hata_kaydet("moderatör", f"Şef odasına not yazılamadı: {exc}")
+    return "yeni"
+
+
+SEF_TAKILMA_YOL = {
+    "dosya": "Dosyayı sohbet kutusundaki 🎞 Video ya da Belgeler'den ekleyebilirsin; başka yol için @Şef yaz (1 çağrı).",
+    "tasi": "Bunu burada çözebilirim: @Şef yaz; Mac'te iş, Claude penceresi ya da Geliştirme odası için kartını hazırlarım (1 çağrı); odanın ekibi o mesajda çalışmaz.",
+}
+
+
+def sef_takilma_notu(oda: Oda, label: str, soz: str | None = None) -> None:
+    """Bir üye takıldı: odaya çağrısız kısa not; aynı etiket aynı odaya `SEF_ODA_NOT_TEKRAR` içinde ikinci kez yazılmaz.
+    İnternet takılmasında ve kullanıcının kendi sözü varsa araştırma kartı da hazırlanır (yeni kart her seferinde not yazdırır)."""
+    card = sef_takilma_karti(oda, soz) if label == "internet" else ""
     key = (oda.konu or "", oda.oda or "", "takilma:" + label)
     now = time.time()
-    if now - SEF_ODA_NOT_GORULEN.get(key, 0) < SEF_ODA_NOT_TEKRAR:
+    if card != "yeni" and now - SEF_ODA_NOT_GORULEN.get(key, 0) < SEF_ODA_NOT_TEKRAR:
         return
     SEF_ODA_NOT_GORULEN[key] = now
     phrase = konular.SEF_TAKILMA_CUMLE[label]
-    text = f"Burada bir üye {phrase}.\nBu odadan bana @Şef yazarsan yolunu bulurum (araştırma kartı, video, ayar; 1 çağrı); odanın ekibi o mesajda çalışmaz."
+    if card:
+        text = (
+            f"Burada bir üye {phrase}.\nSenin sözünle bir araştırma kartı hazırladım: Şef'te bekliyor. Araştır'a basarsan 1 çağrıyla "
+            "internete bakılır, not bu odaya gelir. Başka yol için @Şef yaz."
+        )
+    else:
+        text = f"Burada bir üye {phrase}.\n" + SEF_TAKILMA_YOL.get(
+            label, "Bu odadan bana @Şef yazarsan yolunu bulurum (araştırma kartı, video, ayar; 1 çağrı); odanın ekibi o mesajda çalışmaz."
+        )
     try:
         with odada(oda):
             append_message("claude", text, label=konular.KAPI_AD, olay={"tur": "moderator"})
     except (OSError, ValueError, konular.TopicError) as exc:
         hata_kaydet("moderatör", f"Oda notu yazılamadı: {exc}")
         return
-    sef_oda_nobet(oda, f"Bir üye {phrase}.", [], "takilma")
+    if not card:  # kart hazırsa yol belli: nöbet çağrısı harcanmaz
+        sef_oda_nobet(oda, f"Bir üye {phrase}.", [], "takilma")
 
 
 # Oda nöbeti (0.85.0, kullanıcı 24 Ara'da kartta "Sorun çıkınca Şef de düşünsün" dedi): bir odada iş hatayla bitince, nöbet açıksa
@@ -18252,7 +18302,7 @@ class AppHandler(BaseHTTPRequestHandler):
             thread = threading.Thread(
                 target=run_job,
                 args=(job_id, message.strip(), config, room),
-                kwargs={"sef": True} if sef else {},
+                kwargs={"sef": True, "kullanici": True} if sef else {"kullanici": True},
                 daemon=True,
                 name=f"model-run-{job_id[:8]}",
             )
