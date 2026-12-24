@@ -1191,6 +1191,7 @@ window.DIL_EN = {
 "Moderatöre yaz: ne yapmak istiyorsun? (@ad ile birine doğrudan sorabilirsin)": "Write to the moderator: what do you want to do? (You can ask someone directly with @name)",
 "Moderatörle konuştuğun oda": "The room where you talk with the Moderator",
 "Moderatörün planı okunamadı; ekip sırayla konuşuyor.": "The moderator's plan couldn't be read; the team speaks in turn.",
+"Moderatör planı beklenen düzende yazmadığı için ekip sırayla konuşuyor.": "The moderator didn't write the plan in the expected format, so the team speaks in turn.",
 "Moderatörün seçenekleri okunamadı; hazır şekiller gösteriliyor.": "Couldn't read the Moderator's options; showing ready-made shapes.",
 "Moderatörün önerisi okunamadı; hazır başlangıç gösteriliyor.": "The moderator's suggestion couldn't be read; the ready-made starter is shown.",
 "Moderatörün önerisi okunamadı; hazır genel ekip gösteriliyor.": "The moderator's suggestion couldn't be read; the ready-made general team is shown.",

@@ -2917,13 +2917,24 @@ def yonetici_coz(text: str, adlar: list[str]) -> dict:
     raw_people = found.get("konusacaklar", "")
     nobody = bilgi_fold(raw_people).strip(" .") in _YONETICI_BOS - {""} or bilgi_fold(raw_people).startswith("yok")
     if not nobody:
-        for part in re.split(r"[,;\n]|\sve\s", raw_people):
-            part = re.sub(r"\(.*?\)", "", part).strip(" .*-")
-            name = by_key.get(_ad_anahtar(part))
-            if name is None and part.isdigit() and 1 <= int(part) <= len(adlar):
-                name = adlar[int(part) - 1]
-            if name and name not in chosen:
-                chosen.append(name)
+        for piece in re.split(r"[,;\n]", raw_people):
+            # "Kanca ve Ritim Uzmanı" gibi adında " ve " geçen üye bölünüp düşmesin (0.84.1): önce en uzun tam ad aranır,
+            # tutmayan parça eskisi gibi tek başına denenir ("A ve B" hâlâ iki kişidir).
+            words = re.split(r"\sve\s", piece)
+            start = 0
+            while start < len(words):
+                name, end = None, start + 1
+                for stop in range(len(words), start, -1):
+                    part = re.sub(r"\(.*?\)", "", " ve ".join(words[start:stop])).strip(" .*-")
+                    name = by_key.get(_ad_anahtar(part))
+                    if name is None and part.isdigit() and 1 <= int(part) <= len(adlar):
+                        name = adlar[int(part) - 1]
+                    if name:
+                        end = stop
+                        break
+                if name and name not in chosen:
+                    chosen.append(name)
+                start = end
     levels: dict[str, str] = {}
     for part in re.split(r"[,;\n]", found.get("seviye", "")):
         pieces = re.split(r"[=:→>]|\s-\s", part, maxsplit=1)
@@ -3648,6 +3659,12 @@ def yol_ekip(asama_id: str, ne: str) -> list[dict]:
     return _sablon_uyeleri({"adli": True, "uyeler": team}, asama_id)
 
 
+def yol_ekip_claude_ile(team: list[dict]) -> list[dict]:
+    """ChatGPT bağlı olmayan kullanıcıda (0.84.1) aşama ekibinin GPT'li üyeleri aynı ad ve rolle Claude ile çalışır: ilk
+    kullanıcı sessiz üyeler görmesin. Üye sayısı ve sırası değişmez, yani mesaj başına çağrı sayısı da değişmez."""
+    return [{**member, "motor": "claude"} if member["motor"] == "gpt" else member for member in team]
+
+
 def yol_varsayilan(ne: str, elde: list[str]) -> list[str]:
     """Cevaplara göre önerilen aşamalar (kullanıcı ekranda açıp kapatabilir)."""
     have = set(elde)
@@ -4167,6 +4184,19 @@ def moderator_mesaji(plan: dict, ek: dict, seviyeler: dict[str, str] | None = No
     if ek.get("oneri"):
         lines.append(f"Öneri: {ek['oneri']}")
     return "\n".join(lines) or "Not aldım."
+
+
+BICIMSIZ_MODERATOR_NOTU = "Moderatör planı beklenen düzende yazmadığı için ekip sırayla konuşuyor."
+_BICIM_SATIR = re.compile(r"^\W*(konusacaklar|seviye|neden|soru|gorev|calisma|oda|oneri|yanit|cevap)\s*[:：]")
+
+
+def moderator_bicimsiz_mesaji(ham: str) -> str:
+    """Moderatörün yanıtı beklenen düzende değilse (0.84.1) sohbete yazılacak sade metin: yanıtın okunur kısmı (biçim
+    satırları ve ``` blokları atılır, model metni araç planı olmasın) ve ne olduğunu söyleyen bir cümle. Model çağırmaz."""
+    text = re.sub(r"```.*?```", "", str(ham or ""), flags=re.S).replace("```", "")
+    lines = [line.rstrip() for line in text.splitlines() if not _BICIM_SATIR.match(bilgi_fold(line.strip()))]
+    body = _kirp("\n".join(lines).strip(), YANIT_MAX)
+    return f"{body}\n\n{BICIMSIZ_MODERATOR_NOTU}" if body else BICIMSIZ_MODERATOR_NOTU
 
 
 KARAR_KURALI = (

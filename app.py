@@ -3064,6 +3064,21 @@ def yol_room_block() -> str:
     return konular.yol_blok(state, index, texts)
 
 
+def yol_gpt_yerine_claude() -> bool:
+    """ChatGPT bağlı değil (kurulu değil ya da girişsiz) ama Claude bağlıysa True (0.84.1). Önbellekteki duruma bakar,
+    model çağırmaz, giriş denemesi başlatmaz; durum bilinmiyorsa (henüz bakılmadı) kadro olduğu gibi kalır."""
+    try:
+        durum = command_availability()
+    except Exception:  # kadro kurulumu bu yüzden hiçbir zaman düşmesin
+        return False
+
+    def bagli(model: str) -> bool:
+        info = durum.get(model) or {}
+        return bool(info.get("available")) and info.get("giris") != "girissiz"
+
+    return not bagli("gpt") and bagli("claude")
+
+
 def yol_build(body: dict[str, Any], topic: str | None = None, activate: bool = True) -> dict[str, Any]:
     """Seçili (ya da verilen) konuda aşama odalarını hazır ekipleriyle kurar ve ilk aşamaya geçer
     (file_lock içinde). activate=False: kullanıcının bulunduğu oda değişmez (moderatör kurarken)."""
@@ -3089,6 +3104,7 @@ def yol_build(body: dict[str, Any], topic: str | None = None, activate: bool = T
     general = load_config()
     base = {**general, "calisma": "otomatik"}
     genre = konular.yol_tur(answers["ne"], answers["nerede"])
+    claude_ile = yol_gpt_yerine_claude()
     stages = []
     for number, stage_id in enumerate(chosen, start=1):
         name = konular.yol_oda_adi(number, stage_id)
@@ -3097,7 +3113,8 @@ def yol_build(body: dict[str, Any], topic: str | None = None, activate: bool = T
             konular.rename_room(KONULAR_DIR, topic, room, name)
         else:
             room = konular.create_room(KONULAR_DIR, topic, name, main_room)
-        config, titles = cast_to_config(konular.yol_ekip(stage_id, answers["ne"]), base)
+        team = konular.yol_ekip(stage_id, answers["ne"])
+        config, titles = cast_to_config(konular.yol_ekip_claude_ile(team) if claude_ile else team, base)
         if main_room:
             config = validate_config({**config, "yonetici": {**config["yonetici"], "acik": True, "seviye": "dengeli"}})
         chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
@@ -4417,6 +4434,7 @@ def ask_room_moderator(
             plan = {**plan, "gecerli": True, "kimse": True, "kisiler": []}
         else:
             run_state.add_error("Moderatörün planı okunamadı; ekip sırayla konuşuyor.")
+            extra["bicimsiz"] = result.text  # sohbette görünür olsun (0.84.1); ek çağrı yok
             return None, extra
     return konular.yonetici_herkes(plan, [p["ad"] for p in present], message), extra  # "herkes konuşsun" denince hepsi
 
@@ -4503,6 +4521,13 @@ def meeting(
                 append_message(
                     engine,
                     konular.moderator_mesaji(decision, extra, shown, shown_mode),
+                    label=konular.MODERATOR_AD,
+                    olay={"tur": "moderator", "sure": extra.get("sure", 0)},
+                )
+            elif "bicimsiz" in extra:  # yanıt okunamadı: kullanıcı boş sohbet görmesin, ne olduğu yazılsın
+                append_message(
+                    engine,
+                    konular.moderator_bicimsiz_mesaji(extra["bicimsiz"]),
                     label=konular.MODERATOR_AD,
                     olay={"tur": "moderator", "sure": extra.get("sure", 0)},
                 )
