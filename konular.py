@@ -8440,10 +8440,27 @@ def premiere_hedef_klip(durum: Any, oynatma: Any) -> dict:
     sira = "aktif"
     ad = aktif.get("ad") if isinstance(aktif.get("ad"), str) else ""
     if not aktif.get("kopya") and ad:
-        kopyalar = [s for s in siralar if s.get("kopya") and not s.get("aktif") and isinstance(s.get("ad"), str) and s["ad"].startswith(ad)]
+        kopyalar = [s for s in siralar if s.get("kopya") and not s.get("aktif") and isinstance(s.get("ad"), str) and premiere_kopya_sahibi(s["ad"], siralar) == ad]
         if kopyalar:
             sira = kopyalar[-1]["ad"]
     return {**hedef, "sira": sira, "kopya_aktif": bool(aktif.get("kopya"))}
+
+
+def premiere_kopya_sahibi(kopya_ad: str, siralar: list) -> str:
+    """Bir renk kopyasının asıl sırası: adı kopya adının başında duran, ardından harf ya da rakam gelmeyen EN UZUN asıl (kopya olmayan) sıra adı;
+    yoksa "". Salt ad önekine bakmak "Reel" aktifken "Reel Final Copy"yi (başka sıranın kopyası) bu sıranın sayardı.
+    static/premiere_panel.js'teki kopyaSahibi ile AYNI (test denetler)."""
+    sahip = ""
+    for s in siralar:
+        ad = s.get("ad")
+        if s.get("kopya") or not isinstance(ad, str) or not ad or not kopya_ad.startswith(ad):
+            continue
+        sonraki = kopya_ad[len(ad):len(ad) + 1]
+        if sonraki and (sonraki.lower() != sonraki.upper() or sonraki in "0123456789"):  # harf ya da rakam: ad devam ediyor, başka sıra
+            continue
+        if len(ad) > len(sahip):
+            sahip = ad
+    return sahip
 
 
 # Aktif sıra Dialab'ın renk kopyasıysa karede klibin o anki rengi de vardır: motor "ham" kareyi ölçsün diye ölçümden önce motorun yazdığı
@@ -9140,7 +9157,7 @@ def kurgu_xml(plan: dict, bilgiler: dict, yollar: dict) -> str:
 # Eklenti dosyaları static/ altında düz durur (güncelleyici yalnız orayı bilir); .ccx paketi çalışma anında kurulur.
 
 PREMIERE_EKLENTI_ID = "com.dialab.premiere"
-PREMIERE_EKLENTI_SURUM = "0.6.2"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
+PREMIERE_EKLENTI_SURUM = "0.6.3"  # static/premiere_panel.js içindeki EKLENTI_SURUM ile aynı (test denetler)
 PREMIERE_EKLENTI_DOSYALAR = {"index.html": "premiere_panel.html", "index.js": "premiere_panel.js"}
 
 

@@ -9,7 +9,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.6.2";
+const EKLENTI_SURUM = "0.6.3";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -984,6 +984,19 @@ async function motorUyanmayiBekle(ms) {
   return await motorDurumTazele();
 }
 
+// Bir renk kopyasının asıl sırası: adı kopya adının başında duran, ardından harf ya da rakam gelmeyen EN UZUN asıl (kopya olmayan) sıra adı; yoksa "".
+// Salt ad önekine bakmak "Reel" aktifken "Reel Final Copy"yi (başka sıranın kopyası) bu sıranın sayardı. Python'daki konular.premiere_kopya_sahibi ile AYNI.
+function kopyaSahibi(kopyaAd, siralar) {
+  let sahip = "";
+  for (const s of siralar) {
+    if (s.kopya || typeof s.ad !== "string" || !s.ad || !kopyaAd.startsWith(s.ad)) continue;
+    const sonraki = kopyaAd.slice(s.ad.length, s.ad.length + 1);  // regex özelliği kullanılmaz: UXP'de desteklenmezse bütün panel açılmaz
+    if (sonraki && (sonraki.toLowerCase() !== sonraki.toUpperCase() || (sonraki >= "0" && sonraki <= "9"))) continue;  // harf ya da rakam: ad devam ediyor, başka sıra
+    if (s.ad.length > sahip.length) sahip = s.ad;
+  }
+  return sahip;
+}
+
 // Rengi verilecek klip: aktif sırada oynatma çizgisinin altındaki video klibi (üst iz kazanır). Python'daki konular.premiere_hedef_klip ile AYNI.
 function motorHedefKlip(durum, oynatma) {
   if (!durum || typeof durum !== "object" || !durum.proje) throw new Error("Premiere'de açık proje yok.");
@@ -1003,7 +1016,7 @@ function motorHedefKlip(durum, oynatma) {
   let sira = "aktif";
   const ad = typeof aktif.ad === "string" ? aktif.ad : "";
   if (!aktif.kopya && ad) {
-    const kopyalar = siralar.filter((x) => x.kopya && !x.aktif && typeof x.ad === "string" && x.ad.startsWith(ad));
+    const kopyalar = siralar.filter((x) => x.kopya && !x.aktif && typeof x.ad === "string" && kopyaSahibi(x.ad, siralar) === ad);
     if (kopyalar.length > 0) sira = kopyalar[kopyalar.length - 1].ad;
   }
   return Object.assign({}, hedef, {sira: sira, kopya_aktif: !!aktif.kopya});
