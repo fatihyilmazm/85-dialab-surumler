@@ -267,6 +267,8 @@
           <div id="docBar" class="doc-bar">
             <input id="docInput" type="file" accept=".pdf,.txt,.md,.markdown,.fountain" hidden />
             <button id="docAttach" class="attach-button" type="button">📎 Belge ekle</button>
+            <input id="videoInput" type="file" accept="video/*" hidden />
+            <button id="videoAttach" class="attach-button" type="button" title="Bir video dosyası ver: kareleri ve konuşması bir sonraki mesajla Claude ve ChatGPT'ye gider. Video bu bilgisayardan çıkmaz, model çağırmaz. Bağlantıdaki (Instagram, YouTube) video izlenemez; önce indirip dosya olarak ver." hidden>🎞 Video</button>
             <button id="bringButton" class="attach-button" type="button" title="Başka bir yapay zekâdaki bilgilerini ve brief'ini getirmek için hazır prompt'u kopyalar. Model çağırmaz.">📋 Bilgilerimi getir</button>
             <button id="baglaButton" class="attach-button" type="button" aria-controls="baglaBox" aria-expanded="false" title="Projelerini kendi Claude'una ya da Codex'ine bağlar ve onlara yapıştıracağın kısa talimatı kopyalar. Model çağırmaz.">🔗 Bağla</button>
             <span id="baglaDurum" class="bagla-isik" role="img" hidden></span>
@@ -276,8 +278,14 @@
               <span id="docMeta" class="doc-meta"></span>
               <button id="docRemove" class="doc-remove" type="button" aria-label="Eki kaldır" title="Eki kaldır">×</button>
             </span>
+            <span id="videoChip" class="doc-chip" hidden>
+              <span id="videoName" class="doc-name"></span>
+              <span id="videoMeta" class="doc-meta"></span>
+              <button id="videoRemove" class="doc-remove" type="button" aria-label="Videoyu kaldır" title="Videoyu kaldır">×</button>
+            </span>
             <span id="docHint" class="doc-hint"></span>
           </div>
+          <p id="videoNot" class="doc-warn" role="status" hidden></p>
           <p id="docWarn" class="doc-warn" role="status" hidden></p>
           <div id="bringBox" class="bring-box" hidden>
             <p id="bringHint"></p>
@@ -1663,6 +1671,7 @@
     <script src="/baslangic.js"></script>
     <script src="/degisiklikler.js" defer></script>
     <script src="/app.js" defer></script>
+    <script src="/video.js" defer></script>
     <script src="/harita.js" defer></script>
     <script src="/sirket.js" defer></script>
     <script src="/telsiz.js" defer></script>

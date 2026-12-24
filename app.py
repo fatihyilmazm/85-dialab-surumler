@@ -2127,27 +2127,24 @@ def command_for(model: str, model_name: str = "") -> list[str]:
     return command + flag
 
 
-def with_image(model: str, command: list[str], prompt: str, image: Path) -> tuple[list[str], str, str]:
-    """Komuta bir görüntü ekler. (komut, stdin, kip); kip "" ise bu araç görüntü almaz (komut değişmez).
-    Codex: `--image DOSYA` (istem yine stdin'den). Claude: stream-json girdisi, istemle birlikte base64 görüntü."""
-    if os.environ.get(f"AI_CHAT_{model.upper()}_CMD"):
+def with_image(model: str, command: list[str], prompt: str, image: Path | list[Path]) -> tuple[list[str], str, str]:
+    """Komuta bir ya da birkaç görüntü ekler (paylaşılan ekran karesi; 0.85.0'dan beri videonun kareleri de).
+    (komut, stdin, kip); kip "" ise bu araç görüntü almaz (komut değişmez).
+    Codex: her görüntü için `--image DOSYA` (istem yine stdin'den). Claude: stream-json girdisi, istemle birlikte base64 görüntüler."""
+    images = list(image) if isinstance(image, (list, tuple)) else [image]
+    if os.environ.get(f"AI_CHAT_{model.upper()}_CMD") or not images:
         return command, prompt, ""  # komutu elle değiştiren kendisi bilir
     tool = Path(command[0]).name
     if tool == "codex" and "exec" in command:
         at = command.index("exec") + 1
-        return command[:at] + ["--image", str(image)] + command[at:], prompt, "codex"
+        flags = [part for one in images for part in ("--image", str(one))]
+        return command[:at] + flags + command[at:], prompt, "codex"
     if tool == "claude":
-        data = base64.b64encode(image.read_bytes()).decode("ascii")
-        line = {
-            "type": "user",
-            "message": {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": prompt},
-                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
-                ],
-            },
-        }
+        blocks = [{"type": "text", "text": prompt}]
+        for one in images:
+            data = base64.b64encode(one.read_bytes()).decode("ascii")
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}})
+        line = {"type": "user", "message": {"role": "user", "content": blocks}}
         extra = ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
         return command + extra, json.dumps(line, ensure_ascii=False) + "\n", "claude"
     return command, prompt, ""
@@ -2181,6 +2178,33 @@ def pending_image() -> Path | None:
     return konular.ekran_bekleyen(KONULAR_DIR, room.konu, room.oda)
 
 
+def video_durum() -> dict[str, Any]:
+    """Ekrandaki odada bir sonraki mesajla gidecek video var mı (kare ve döküm metni yok; yalnız özet)."""
+    topic, room = ACTIVE["konu"], ACTIVE["oda"]
+    uygun = bool(topic and room and not is_front(topic))
+    meta = konular.video_bilgi(KONULAR_DIR, topic, room) if uygun else None
+    return {
+        "uygun": uygun, "var": meta is not None, "gorecek": [DISPLAY_NAMES[m] for m in ("claude", "gpt")],
+        **(konular.video_ozet(meta) if meta else {}),
+    }
+
+
+def pending_video_frames() -> list[Path]:
+    """Bu odada konuşmacılara gidecek video kareleri (kullanıcı bir video verdiyse; Şef sohbetinde hiçbir zaman)."""
+    room = ctx()
+    if is_front(room.konu):
+        return []
+    return konular.video_kareleri(KONULAR_DIR, room.konu, room.oda)
+
+
+def video_room_block() -> str:
+    """Kullanıcı bu odaya bir video verdiyse (kareler ve konuşma dökümü) herkesin istemine giren not; yoksa boş."""
+    room = ctx()
+    if is_front(room.konu):
+        return ""
+    return konular.video_blok(konular.video_bilgi(KONULAR_DIR, room.konu, room.oda))
+
+
 def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResult:
     """Modeli boş, geçici bir klasörde çalıştırır.
 
@@ -2196,18 +2220,22 @@ def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResu
         command = command_for(model, model_name)
         flagged = command != command_for(model)
         image = pending_image()
+        frames = pending_video_frames()
+        if frames:  # video kareleri (varsa paylaşılan ekran karesiyle birlikte) tek çağrıda görüntü olarak gider
+            image = ([image] if image is not None else []) + frames
+        what = "videonun karelerini" if frames else "paylaşılan ekranı"
         if image is not None:
             result = _call_model_in(model, prompt, scratch, command, image=image)
             if result.kind == "noimage":  # bu araç görüntü almıyor: metinle devam, kullanıcıya söylenir
                 result = _call_model_in(model, prompt, scratch, command)
-                result.note = f"{DISPLAY_NAMES[model]} görüntü almıyor; paylaşılan ekranı görmeden yanıtladı."
+                result.note = f"{DISPLAY_NAMES[model]} görüntü almıyor; {what} görmeden yanıtladı."
             elif not result.ok and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set() \
                     and not konular.baglanti_kesik_mi(result.error):
                 with CALL_LOCK:
                     CALLS["toplam"] += 1  # görüntüsüz ikinci deneme de bir çağrıdır
                 result = _call_model_in(model, prompt, scratch, command)
                 result.tries = 2
-                result.note = f"{DISPLAY_NAMES[model]} paylaşılan ekranı alamadı; yalnız metinle yanıtladı."
+                result.note = f"{DISPLAY_NAMES[model]} {what} alamadı; yalnız metinle yanıtladı."
         else:
             result = _call_model_in(model, prompt, scratch, command)
         result.model = model_name if flagged else ""
@@ -2229,7 +2257,7 @@ def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResu
 
 
 def _call_model_in(
-    model: str, prompt: str, cwd: str, command: list[str] | None = None, image: Path | None = None
+    model: str, prompt: str, cwd: str, command: list[str] | None = None, image: Path | list[Path] | None = None
 ) -> ModelResult:
     command = command or model_command(model)
     image_mode = ""
@@ -3945,7 +3973,7 @@ def run_speakers(
     total_rounds = info["rounds"]
     room_block = room_block + resolve_room_block()  # Resolve köprüsü açıksa tarif + güncel durum (ek çağrı yok)
     room_block = room_block + arac_room_block()  # Araç köprüsü (Blender vb.) açıksa tarif + güncel durum (ek çağrı yok)
-    room_block = room_block + arastirma_room_block(user_message)  # bağlantı ya da güncel bilgi istenmişse: "yapamıyorum" yerine eldeki yol (ek çağrı yok)
+    room_block = room_block + video_room_block() + arastirma_room_block(user_message)  # bağlantı ya da güncel bilgi istenmişse: "yapamıyorum" yerine eldeki yol (ek çağrı yok)
     # Belge varsa modellere tamamı değil, içindekiler + mesajla ilgili bölümler gider.
     try:
         document = belge.context_for(ctx().docs, user_message)
@@ -4152,6 +4180,10 @@ def run_job(
     _YEREL.tur_atla = False
     while True:
         room_now, message, room_config, was_appended = item
+        video_giden = bool(  # bu mesajla giden video varsa iş bitince silinir; sonradan verilen sıradaki mesaja kalır
+            room_now.konu and room_now.oda and not is_front(room_now.konu)
+            and konular.video_bilgi(KONULAR_DIR, room_now.konu, room_now.oda)
+        )
         tur = None if skip_tur else kopru_tur_basla(room_now)
         skip_tur = False
         with odada(room_now):
@@ -4177,6 +4209,11 @@ def run_job(
                 try:  # paylaşılan ekran karesi bu mesajın konuşmacılarına gitti; bir daha gitmez
                     if room_now.konu and room_now.oda and konular.ekran_bekleyen(KONULAR_DIR, room_now.konu, room_now.oda):
                         konular.ekran_gonderildi(KONULAR_DIR, room_now.konu, room_now.oda)
+                except (OSError, konular.TopicError):
+                    pass
+                try:  # kullanıcının verdiği video kareleri de bir mesaj içindir: gitti, silinir (yeniden vermek için Video'ya yeniden bas)
+                    if room_now.konu and room_now.oda and not is_front(room_now.konu) and video_giden:
+                        konular.video_gonderildi(KONULAR_DIR, room_now.konu, room_now.oda)
                 except (OSError, konular.TopicError):
                     pass
         try:
@@ -4334,7 +4371,7 @@ def ask_room_moderator(
         ),
         sesli=config.get("sesli_duzen", ""),
     )
-    prompt = profile_block(moderator=True) + yol_room_block() + resolve_moderator_block() + arac_moderator_block() + arastirma_room_block(message) + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
+    prompt = profile_block(moderator=True) + yol_room_block() + resolve_moderator_block() + arac_moderator_block() + video_room_block() + arastirma_room_block(message) + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
     with CALL_LOCK:
         CALLS["toplam"] += 1
     engine = moderator["motor"]
@@ -10498,7 +10535,7 @@ def yedek_dosyalari() -> tuple[list[tuple[str, Path, int]], list[dict[str, Any]]
         if base.is_symlink() or not base.is_dir():
             continue
         for current, dirs, files in os.walk(base, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != konular.VIDEO_KLASOR)  # video kareleri geçicidir
             for name in sorted(files):
                 if name.startswith(".") or name in YEDEK_ATLA_ADLAR or name.endswith(YEDEK_ATLA_SONEKLER):
                     continue
@@ -11641,7 +11678,7 @@ def yedek_islem(body: Any) -> dict[str, Any]:
 # tarayıcı çalıştırmaz.
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; "
         "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; "
         "frame-ancestors 'none'; object-src 'none'"
     ),
@@ -12358,7 +12395,8 @@ def arac_room_block() -> str:
 def arastirma_room_block(mesaj: str) -> str:
     """Mesaj bir bağlantı ya da güncel bilgi istiyorsa odadaki kişilere kısa kural; aksi halde boş (0.81.1).
     Modeller yine internete bakamaz: kural yalnız "yapamıyorum" demeden eldeki yolu söylemelerini ister."""
-    return konular.arastirma_blok(mesaj)
+    video = "" if konular.video_bilgi(KONULAR_DIR, ctx().konu, ctx().oda) else konular.video_istek_blok(mesaj)  # video verilmişse kendi notu var
+    return konular.arastirma_blok(mesaj) + video
 
 
 def arac_moderator_block() -> str:
@@ -17264,6 +17302,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/ses":
             self.send_json(SES.status())
             return
+        if path == "/api/video":
+            self.send_json(video_durum())
+            return
         if path == "/api/ses/olay":
             try:
                 since = int(parse_qs(urlparse(self.path).query).get("son", ["0"])[0])
@@ -17579,6 +17620,46 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         self.send_json({"ok": True, "kisi": [DISPLAY_NAMES[m] for m in ("claude", "gpt")]})
 
+    def handle_video(self) -> None:
+        """Kullanıcının verdiği videonun kareleri ve konuşma dökümü (JSON). Video dosyasının kendisi sunucuya gelmez."""
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self.send_json({"error": "Content-Length eksik."}, HTTPStatus.BAD_REQUEST)
+            return
+        if length <= 0 or length > konular.VIDEO_ISTEK_MAX:
+            self.send_json({"error": "Video kareleri boş ya da çok büyük."}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
+        raw = self.rfile.read(length)
+        try:
+            if len(raw) != length:
+                raise ValueError("yarım kaldı")
+            body = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            self.send_json({"error": f"Geçersiz istek: {exc}"}, HTTPStatus.BAD_REQUEST)
+            return
+        islem = body.get("islem") if isinstance(body, dict) else None
+        topic, room = ACTIVE["konu"], ACTIVE["oda"]
+        if not topic or not room or is_front(topic):
+            self.send_json({"error": "Video bir odaya verilir: önce bir odayı aç (Şef sohbetinde video yok)."}, HTTPStatus.BAD_REQUEST)
+            return
+        if islem == "sil":
+            konular.video_sil(KONULAR_DIR, topic, room)
+            self.send_json({"ok": True, **video_durum()})
+            return
+        if islem != "ekle":
+            self.send_json({"error": "Bilinmeyen video işlemi."}, HTTPStatus.BAD_REQUEST)
+            return
+        if run_state.snapshot().get("running"):
+            self.send_json({"error": "Bir model akışı çalışıyor; bitince videoyu ekle."}, HTTPStatus.CONFLICT)
+            return
+        try:
+            konular.video_kaydet(KONULAR_DIR, topic, room, body)
+        except (konular.TopicError, OSError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        self.send_json({"ok": True, **video_durum()})
+
     def handle_voice_audio(self) -> None:
         """Yerel ses tanıma: tarayıcının yolladığı ses parçası (16 kHz, tek kanal, 16 bit; ham gövde)."""
         try:
@@ -17623,6 +17704,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/toplanti/ekran":
             self.handle_screen_upload()
+            return
+        if path == "/api/video":
+            self.handle_video()
             return
         if path == "/api/ses/veri":
             self.handle_voice_audio()
