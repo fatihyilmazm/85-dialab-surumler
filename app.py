@@ -3925,6 +3925,7 @@ def run_speakers(
     total_rounds = info["rounds"]
     room_block = room_block + resolve_room_block()  # Resolve köprüsü açıksa tarif + güncel durum (ek çağrı yok)
     room_block = room_block + arac_room_block()  # Araç köprüsü (Blender vb.) açıksa tarif + güncel durum (ek çağrı yok)
+    room_block = room_block + arastirma_room_block(user_message)  # bağlantı ya da güncel bilgi istenmişse: "yapamıyorum" yerine eldeki yol (ek çağrı yok)
     # Belge varsa modellere tamamı değil, içindekiler + mesajla ilgili bölümler gider.
     try:
         document = belge.context_for(ctx().docs, user_message)
@@ -4313,7 +4314,7 @@ def ask_room_moderator(
         ),
         sesli=config.get("sesli_duzen", ""),
     )
-    prompt = profile_block(moderator=True) + yol_room_block() + resolve_moderator_block() + arac_moderator_block() + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
+    prompt = profile_block(moderator=True) + yol_room_block() + resolve_moderator_block() + arac_moderator_block() + arastirma_room_block(message) + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
     with CALL_LOCK:
         CALLS["toplam"] += 1
     engine = moderator["motor"]
@@ -11622,6 +11623,12 @@ def arac_room_block() -> str:
     if not acik:
         return ""
     return konular.arac_dil(acik) + "\n\n" + "\n\n".join(konular.arac_durum_metni(aid, arac_durum(aid)) for aid in acik) + "\n\n"
+
+
+def arastirma_room_block(mesaj: str) -> str:
+    """Mesaj bir bağlantı ya da güncel bilgi istiyorsa odadaki kişilere kısa kural; aksi halde boş (0.81.1).
+    Modeller yine internete bakamaz: kural yalnız "yapamıyorum" demeden eldeki yolu söylemelerini ister."""
+    return konular.arastirma_blok(mesaj)
 
 
 def arac_moderator_block() -> str:
