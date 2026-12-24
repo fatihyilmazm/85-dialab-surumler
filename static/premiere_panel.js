@@ -9,7 +9,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.6.1";
+const EKLENTI_SURUM = "0.6.2";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -914,7 +914,7 @@ const MOTOR_OLU_MS = 30000;       // yanıt beklerken nabız bu kadar durursa mo
 const MOTOR_PLAN_OMUR_MS = 30 * 60 * 1000;
 const MOTOR_UYANDIR_EN_COK = 5;         // motor/uyandir/ içinde en çok bu kadar dosya kalır
 const MOTOR = {canli: false, surum: "", akis: false, asama: "", hata: "", sonuc: [], bekleyen: null, bekle_ms: 90000, bekle_model_ms: 240000, yoklama_ms: 400,
-  uyanma_ms: 20000, uyandir_aralik_ms: 30000, kuruldu: false, son_uyandirma: 0, sifirlandi: false};  // uyandir_aralik_ms: ardışık uyandırma dosyaları arasında en az bu kadar
+  uyanma_ms: 30000, uyandir_aralik_ms: 30000, kuruldu: false, son_uyandirma: 0, sifirlandi: false};  // uyandir_aralik_ms: ardışık uyandırma dosyaları arasında en az bu kadar
 
 function motorYol(alt) {
   return klasorYolu() + "/motor" + alt;
@@ -957,9 +957,9 @@ async function motorKuruluMu() {
 
 // Uyandırma: motor/uyandir/ klasörüne küçük bir dosya bırakır. Mac'te bekleyen bir kayıt (launchd) bu klasörü izler ve motoru aynı sabit komutla başlatır;
 // dosyanın içeriği komuta girmez. Panel program başlatmaz, ağa çıkmaz. En çok 30 sn'de bir, klasörde en çok 5 dosya kalır.
-async function motorUyandir() {
+async function motorUyandir(zorla) {
   const simdi = Date.now();
-  if (simdi - MOTOR.son_uyandirma < MOTOR.uyandir_aralik_ms) return false;
+  if (!zorla && simdi - MOTOR.son_uyandirma < MOTOR.uyandir_aralik_ms) return false;
   MOTOR.son_uyandirma = simdi;
   const klasor = motorYol("/uyandir");
   try { await fs.mkdir(klasor, {recursive: true}); } catch (e) { /* zaten varsa sorun değil */ }
@@ -1162,7 +1162,12 @@ async function motorRenkOlustur(secim, uyandir) {
     if (uyandir) {
       motorAsama("Color Lab motoru uyandırılıyor…");
       await motorUyandir();
-      if (!(await motorUyanmayiBekle(MOTOR.uyanma_ms))) throw new Error("Color Lab motoru başlamadı. Mac'teki arka plan kaydını (motoru uyandıran kayıt) kontrol et. Renk için Dialab gerekmez, ekip sohbetine düşülmedi.");
+      let uyandi = await motorUyanmayiBekle(Math.floor(MOTOR.uyanma_ms / 2));
+      if (!uyandi) {  // yardımcı tam kapanırken gelen uyandırma kaçabilir: yarı sürede bir kez daha
+        await motorUyandir(true);
+        uyandi = await motorUyanmayiBekle(Math.ceil(MOTOR.uyanma_ms / 2));
+      }
+      if (!uyandi) throw new Error("Color Lab motoru başlamadı. Mac'teki arka plan kaydını (motoru uyandıran kayıt) kontrol et. Renk için Dialab gerekmez, ekip sohbetine düşülmedi.");
     }
     await motorAkisi(g, sadece);
     tamam = true;
