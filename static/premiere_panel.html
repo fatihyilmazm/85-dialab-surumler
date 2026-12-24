@@ -25,8 +25,8 @@
   #nodlar { border: 1px solid #5a5a5a; border-radius: 4px; padding: 6px; margin: 6px 0; }
   #bekleyen { border: 1px solid #5a5a5a; border-radius: 4px; padding: 8px; margin: 8px 0; }
   #plan-ad { font-weight: bold; margin-bottom: 4px; }
-  #plan-ozet { color: #cfcfcf; margin-bottom: 6px; max-height: 80px; overflow-y: auto; }
-  #is { max-height: 48px; overflow-y: auto; }
+  #plan-ozet { color: #cfcfcf; margin-bottom: 6px; max-height: 56px; overflow-y: auto; }
+  #is { max-height: 72px; overflow-y: auto; }
   textarea { width: 100%; max-width: 100%; height: 64px; box-sizing: border-box; margin: 6px 0 4px 0; }
   button { margin-right: 6px; }
   #sekmeler button { margin-right: 4px; }
@@ -36,7 +36,8 @@
   select { width: 100%; box-sizing: border-box; }
   input[type="range"] { width: 100%; box-sizing: border-box; }
   #rengi-olustur { width: 100%; box-sizing: border-box; margin: 8px 0 4px 0; padding: 8px 0; font-size: 14px; font-weight: bold; }
-  #hemen, #motor-model { width: 100%; box-sizing: border-box; margin: 2px 0; }
+  .ikili { display: flex; flex-direction: row; margin: 2px 0; }
+  #hemen, #motor-model { flex-grow: 1; flex-basis: 0; box-sizing: border-box; margin: 0 3px 0 0; }
   .secenekler label { margin-right: 10px; }
   #secilenleri-ekle { width: 100%; box-sizing: border-box; margin: 4px 0; }
   #mesajlar { max-height: 200px; }
@@ -85,11 +86,12 @@
     <div class="baslik">2 · YOĞUNLUK <span id="guc-deger">100</span></div>
     <input id="guc" type="range" min="0" max="100" value="100">
     <button id="rengi-olustur">Rengi oluştur</button>
-    <button id="hemen">Hemen uygula: açık</button>
-    <button id="motor-model">Motor modeli: açık</button>
-    <div class="baslik">YA DA SADECE İSTEDİĞİNİ EKLE</div>
-    <div class="secenekler"><label><input id="sec-denge" type="checkbox"> Beyaz ayarı</label><label><input id="sec-isik" type="checkbox"> Işık</label><label><input id="sec-doygunluk" type="checkbox"> Doygunluk</label></div>
-    <button id="secilenleri-ekle">Seçilenleri ekle</button>
+    <div class="ikili"><button id="hemen">Hemen uygula: açık</button><button id="motor-model">Motor modeli: açık</button></div>
+    <div id="sec-grup">
+      <div class="baslik">YA DA SADECE İSTEDİĞİNİ EKLE</div>
+      <div class="secenekler"><label><input id="sec-denge" type="checkbox"> Beyaz ayarı</label><label><input id="sec-isik" type="checkbox"> Işık</label><label><input id="sec-doygunluk" type="checkbox"> Doygunluk</label></div>
+      <button id="secilenleri-ekle">Seçilenleri ekle</button>
+    </div>
     <p id="son" class="soluk">Henüz iş yok.</p>
     <p id="surum" class="soluk"></p>
     <p class="soluk">Yalnız sıranın kopyasına yazar. Geri al: Cmd+Z.</p>

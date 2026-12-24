@@ -9,7 +9,7 @@
 // bırakılır, Dialab'ın yazdığı sohbet.json okunur. Plan onayı da burada verilir ama yalnız plan KİMLİĞİ gider; plan metni gitmez.
 "use strict";
 
-const EKLENTI_SURUM = "0.6.3";
+const EKLENTI_SURUM = "0.6.4";
 const SINIR = {plan_bayt: 262144, klip: 400, isaret: 100, adim: 50, metin: 200, dosya: 50, kopya: 100, zincir_klip: 12, zincir_bilesen: 12, node: 30, nod_sira: 100};
 const NODE_RE = /^[0-9A-Za-zÇĞİÖŞÜçğıöşü _.\-]+$/;
 const MEDYA_UZANTI = [".mp4", ".mov", ".m4v", ".mp3", ".wav", ".aif", ".aiff", ".m4a", ".png", ".jpg", ".jpeg"];
@@ -1348,6 +1348,11 @@ function oge(kimlik) {
 function gorunur(kimlik, ac) {
   const o = oge(kimlik);
   if (o) o.style.display = ac ? "block" : "none";
+  // Plan beklerken 'ya da sadece istediğini ekle' bloğu yer tutmaz: panel kaydırılmaz, 340x700'de plan kartı Renk sekmesini ~100 px taşırıyordu.
+  if (kimlik === "bekleyen") {
+    const g = oge("sec-grup");
+    if (g) g.style.display = ac ? "none" : "block";
+  }
 }
 
 // Panel dıştan kaydırılmıyor (gerçek Premiere'de görüldü), o yüzden uzun içerik sekmelere bölünür: Renk (Kamera, Güç, Rengi oluştur),
