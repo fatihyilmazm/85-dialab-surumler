@@ -2655,6 +2655,18 @@ window.DIL_EN = {
 "Senden beklenen": "Waiting for you",
 "Özet uyarı kapalı": "Summary alerts off",
 "Otomatik tekrar kapalı": "Automatic repeat off",
+"Nöbetçi kapalı": "Watch officer off",
+"Nöbetçi": "Watch officer",
+"Düşünüyor…": "Thinking…",
+"Yorum yazılamadı": "No note could be written",
+"Çözüm defterinden": "From the solution book",
+"Sorun:": "Problem:",
+"Çözüm:": "Fix:",
+"Kim:": "Who:",
+"Bağlı yapay zekâ yok.": "No AI is connected.",
+"Model yanıt vermedi.": "The model did not answer.",
+"Model üç satırlık biçimde yazmadı.": "The model did not use the three-line format.",
+"Yarıda kaldı.": "It was cut short.",
 "Liste": "List",
 "Daireye tıkla, liste o çağrı adına göre süzülür.": "Click a circle and the list is filtered by that call name.",
 "Süzgeci kaldır": "Clear the filter",
@@ -3367,7 +3379,8 @@ window.DIL_EN = {
 "{0} büyük dosya yedeğe girmez, bu Mac'te kalır.": "{0} big files are not backed up and stay on this Mac.",
 "Son yedek: {0} · {1} dosya · {2}": "Last backup: {0} · {1} files · {2}",
 "Geri yüklenecek: {0} · {1}": "To be restored: {0} · {1}",
-"Geri yüklendi: {0}. Uygulama yeniden başlıyor…": "Restored: {0}. The app is restarting…"
+"Geri yüklendi: {0}. Uygulama yeniden başlıyor…": "Restored: {0}. The app is restarting…",
+"Nöbetçi bugün {0}/{1}": "Watch officer today: {0}/{1}"
 },
 "h": {
 "2. Elinde ne var? <small>(birden çok seçebilirsin)</small>": "2. What do you have? <small>(you can pick several)</small>",

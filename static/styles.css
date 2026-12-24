@@ -1495,6 +1495,10 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .telsiz-sure { margin-left: auto; font-variant-numeric: tabular-nums; }
 .telsiz-acil { color: var(--danger); font-size: 12px; font-weight: 700; }
 .telsiz-konu { margin: 0; overflow-wrap: anywhere; font-size: 13px; }
+.telsiz-nobetci { display: grid; gap: 2px; margin-top: 2px; padding: 6px 8px; border-left: 3px solid var(--gemini); border-radius: 6px; background: var(--panel-soft, rgba(127, 127, 127, 0.08)); }
+.telsiz-nobetci-not::before { content: " · "; }
+.telsiz-nobetci-satir b { margin-right: 4px; }
+.telsiz-nobetci-satir { margin: 0; overflow-wrap: anywhere; font-size: 12.5px; }
 .telsiz-not { margin: 0; color: var(--muted); font-size: 12px; }
 .telsiz-bos { padding: 10px; color: var(--muted); font-size: 13px; text-align: center; }
 .telsiz-liste.kapanan .telsiz-satir { opacity: 0.7; }

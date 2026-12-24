@@ -21,6 +21,7 @@
     closed: document.querySelector("#telsizSayacKapanan"),
     todayAlerts: document.querySelector("#telsizBugunUyari"),
     todayRepeat: document.querySelector("#telsizBugunTekrar"),
+    todayWatch: document.querySelector("#telsizBugunNobetci"),
     off: document.querySelector("#telsizKapali"),
     list: document.querySelector("#telsizListe"),
     pulse: document.querySelector("#telsizNabiz"),
@@ -113,7 +114,27 @@
     const note = row.durum === "acik" ? STEP[row.basamak] || "" : row.durum === "kapandi" ? "Cevaplandı" : "";
     const detail = [note, row.neden].filter(Boolean);
     if (detail.length) item.append(node("p", "telsiz-not", detail.join(" · ")));
+    if (row.nobetci) item.append(watchNote(row.nobetci));
     return item;
+  }
+
+  // Nöbetçi'nin kısa notu (üç satır; mesaj gövdesi hiçbir yerde yok). Yalnız gösterir: hiçbir düğme ya da eylem yok.
+  function watchNote(watch) {
+    const box = node("div", "telsiz-nobetci");
+    const head = node("p", "telsiz-not");
+    head.append(node("b", "", "Nöbetçi"));
+    if (watch.durum === "bekliyor") head.append(node("span", "telsiz-nobetci-not", "Düşünüyor…"));
+    if (watch.durum === "hata") head.append(node("span", "telsiz-nobetci-not", watch.neden || "Yorum yazılamadı"));
+    if (watch.durum === "tamam" && watch.kaynak === "defter") head.append(node("span", "telsiz-nobetci-not", "Çözüm defterinden"));
+    box.append(head);
+    if (watch.durum !== "tamam") return box;
+    for (const [label, text] of [["Sorun:", watch.sorun], ["Çözüm:", watch.cozum], ["Kim:", watch.kim]]) {
+      if (!text) continue;
+      const line = node("p", "telsiz-nobetci-satir");
+      line.append(node("b", "", label), node("span", "", text));
+      box.append(line);
+    }
+    return box;
   }
 
   function pulseRow(row) {
@@ -302,6 +323,8 @@
     const today = data.bugun || {};
     ui.todayAlerts.textContent = today.bildirim === false ? "Özet uyarı kapalı" : `Bugün ${today.uyari || 0} özet uyarı`;
     ui.todayRepeat.textContent = today.tekrar_acik ? `Otomatik tekrar bugün ${today.tekrar || 0}/${today.tekrar_sinir || 10}` : "Otomatik tekrar kapalı";
+    const watch = today.nobetci || {};
+    ui.todayWatch.textContent = watch.acik ? `Nöbetçi bugün ${watch.n || 0}/${watch.sinir || 20}` : "Nöbetçi kapalı";
     ui.off.hidden = Boolean(data.acik);
     const all = Array.isArray(data.mesajlar) ? data.mesajlar : [];
     const rows = state.filter ? all.filter((row) => row.kimden === state.filter || row.kime === state.filter) : all;
