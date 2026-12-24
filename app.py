@@ -1175,7 +1175,7 @@ BAGLA_ADIM: dict[str, dict[str, str]] = {
         "kur": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
         "giris": "agy login",
         "durum": "agy login --status",
-        "not": "Ücretsiz Google hesabı yeter; haftalık ücretsiz kota var.",
+        "not": "Ücretsiz Google hesabı yeter; haftalık ücretsiz kota var. Ücretsiz planda yazdıkların Google tarafından ürün geliştirmede kullanılabilir; gizli işi Gemini'ye verme.",
     },
 }
 # Araç adı -> giriş durumu komutunun argümanları (eski "gemini" aracının böyle bir komutu yok).
@@ -1228,7 +1228,12 @@ def _login_worker(model: str) -> None:
             found = login_status(model)
             with BAGLANTI_LOCK:
                 state = BAGLANTI[model]
+                was_out = state.get("giris") == "girissiz"
                 state["giris"] = found
+            if was_out and found == "girisli":
+                giris_serbest(model)  # kullanıcı girdi: giriş reddi notu kalkar (0.86.0)
+            with BAGLANTI_LOCK:
+                state = BAGLANTI[model]
                 if found == "girisli" or time.time() >= state["izle_son"]:
                     state["izle_son"] = 0.0
                     return
@@ -1958,12 +1963,17 @@ def command_availability() -> dict[str, dict[str, Any]]:
         path = shutil.which(executable)
         with BAGLANTI_LOCK:
             state = dict(BAGLANTI.get(model, {}))
+        with LIMIT_LOCK:
+            refused = LIMITLER.get(model)
+        refused = bool(refused) and refused.get("neden") == "giris" and now < refused["bitis"]
         result[model] = {
             "available": path is not None,
             "executable": executable,
             "path": path,
             "arac": TOOL_NAMES.get(Path(executable).name, executable),
-            "giris": (state.get("giris") or "") if path else "yok",
+            # Araç "girişli" dese bile son istek reddedildiyse (süresi dolan oturum) giriş gerekli sayılır (0.86.0)
+            "giris": ("girissiz" if refused else (state.get("giris") or "")) if path else "yok",
+            "reddedildi": refused and bool(path),
             "bakiliyor": bool(state.get("bakiliyor")),
             "izliyor": float(state.get("izle_son") or 0) > now,
             "eski": model == "gemini" and Path(executable).name == "gemini",
@@ -2030,6 +2040,11 @@ def sade_hata(model: str, result: ModelResult) -> str:
         return f"{ad} kullanım limiti dolmuş görünüyor. Limit açılınca mesajı yeniden gönder; başka bir yapay zekâ bağlarsan iş onda sürer." + yedek_notu(model)
     if konular.baglanti_kesik_mi(detail):
         return f"{ad} yanıt veremedi: internet bağlantısı yok ya da koptu. Bağlantı gelince mesajı yeniden gönder."
+    if konular.giris_hatasi_mi(detail):  # istek reddedildi: oturum süresi dolmuş ya da giriş geçersiz (araç girişli görünse bile)
+        return (
+            f"{ad} isteği reddetti: oturum süresi dolmuş ya da giriş geçersiz ({ad} aracı girişli görünse bile). "
+            f"{baglan}, hesabınla yeniden gir." + yedek_notu(model)
+        )
     if any(word in low for word in _GIRIS_KALIPLARI):
         return f"{ad} için giriş yapılmamış görünüyor. {baglan}, sonra hesabınla gir." + yedek_notu(model)
     if model == "gemini" and Path(model_command(model)[0]).name == "gemini":
@@ -2390,6 +2405,8 @@ LIMIT_GERI: list[dict[str, Any]] = []  # son dönüşler: [{motor, zaman}]
 LIMIT_VARSAYILAN = 30 * 60  # açılış saati okunamazsa bu kadar sonra yeniden denenir
 LIMIT_TAVAN = 3 * 3600  # bildirilen süre uzunsa da en geç bu kadar sonra bir kez denenir (reddi bedavadır)
 LIMIT_TABAN = 60
+GIRIS_YENIDEN = 5 * 60  # giriş reddinden sonra bu kadar bekler, sıradaki gerçek çağrı eskisini yeniden dener (reddi bedavadır)
+NEDEN_CUMLE = {"limit": "limiti doldu", "giris": "girişi geçersiz görünüyor"}  # ekrandaki "X ... , Y yerine geçti." notu
 LIMIT_GERI_SURE = 15 * 60  # "eski düzene dönüldü" notu bu kadar görünür
 LIMIT_YEDEK_SIRA = ("claude", "gpt", "gemini")  # yedek seçilirken sıra (Gemini ücretsiz kota: sona)
 LIMIT_UYARI = {"zaman": 0.0, "liste": []}
@@ -2401,12 +2418,16 @@ def limit_aktif(model: str, simdi: float | None = None) -> bool:
         return bool(entry) and (time.time() if simdi is None else simdi) < entry["bitis"]
 
 
-def limit_isaretle(model: str, detail: str, simdi: float | None = None) -> bool:
-    """Bir yapay zekâyı "limiti doldu" diye işaretler. Yeni işaretse True (kullanıcıya not gider)."""
+def limit_isaretle(model: str, detail: str, simdi: float | None = None, neden: str = "limit") -> bool:
+    """Bir yapay zekâyı "kullanılamıyor" diye işaretler: neden "limit" (limiti doldu) ya da "giris" (araç girişli dese de
+    istek reddedildi). Yeni işaretse True (kullanıcıya not gider)."""
     simdi = time.time() if simdi is None else simdi
-    opening = konular.limit_sifirlama(detail, simdi)
-    wait = (opening - simdi) if opening else LIMIT_VARSAYILAN
-    wait = min(max(wait, LIMIT_TABAN), LIMIT_TAVAN)
+    if neden == "giris":
+        opening, wait = None, GIRIS_YENIDEN  # girişin "açılış saati" yoktur: kullanıcı girince sıradaki çağrı dener
+    else:
+        opening = konular.limit_sifirlama(detail, simdi)
+        wait = (opening - simdi) if opening else LIMIT_VARSAYILAN
+        wait = min(max(wait, LIMIT_TABAN), LIMIT_TAVAN)
     with LIMIT_LOCK:
         before = LIMITLER.get(model)
         LIMITLER[model] = {
@@ -2414,8 +2435,9 @@ def limit_isaretle(model: str, detail: str, simdi: float | None = None) -> bool:
             "bitis": simdi + wait,
             "acilis": opening if opening and opening > simdi else 0.0,
             "yerine": before["yerine"] if before else "",
+            "neden": neden,
         }
-    if before is None and KULLANIM_FILE is not None:
+    if before is None and neden == "limit" and KULLANIM_FILE is not None:
         try:
             with file_lock:
                 konular.kullanim_limit_kaydet(KULLANIM_FILE, model, simdi)  # tahmini kotayı öğrenir
@@ -2427,10 +2449,20 @@ def limit_isaretle(model: str, detail: str, simdi: float | None = None) -> bool:
 
 def limit_kalk(model: str, simdi: float | None = None) -> None:
     with LIMIT_LOCK:
-        if LIMITLER.pop(model, None) is not None:
-            LIMIT_GERI.append({"motor": model, "zaman": time.time() if simdi is None else simdi})
+        entry = LIMITLER.pop(model, None)
+        if entry is not None:
+            LIMIT_GERI.append({"motor": model, "zaman": time.time() if simdi is None else simdi, "neden": entry.get("neden", "limit")})
             del LIMIT_GERI[:-10]
     LIMIT_UYARI["zaman"] = 0.0
+
+
+def giris_serbest(model: str) -> None:
+    """Kullanıcı Bağla'dan girdi (durum "girissiz" iken "girisli" oldu): giriş reddi notu kalkar, sıradaki çağrı eskisini dener."""
+    with LIMIT_LOCK:
+        entry = LIMITLER.get(model)
+        giris = bool(entry) and entry.get("neden") == "giris"
+    if giris:
+        limit_kalk(model)
 
 
 def limit_yedegi(model: str, hari: set[str]) -> str | None:
@@ -2489,49 +2521,104 @@ def limit_payload() -> dict[str, Any]:
                 "yerine_ad": DISPLAY_NAMES.get(entry["yerine"], ""),
                 "acilis": entry["acilis"],
                 "denenecek": now >= entry["bitis"],
+                "neden": entry.get("neden", "limit"),
             }
             for model, entry in LIMITLER.items()
         ]
         back = [
-            {"motor": item["motor"], "ad": DISPLAY_NAMES[item["motor"]], "zaman": item["zaman"]}
+            {"motor": item["motor"], "ad": DISPLAY_NAMES[item["motor"]], "zaman": item["zaman"], "neden": item.get("neden", "limit")}
             for item in LIMIT_GERI
             if now - item["zaman"] < LIMIT_GERI_SURE
         ]
     return {"limitler": active, "geri": back, "uyarilar": limit_uyarilari(now)}
 
 
-def call_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
-    """Modeli çalıştırır. Limiti dolmuşsa bağlı başka bir modele geçer (bkz. yukarıdaki not).
+def engel_nedeni(result: ModelResult) -> str:
+    """Başarısız çağrı "bu yapay zekâ şu an yanıt veremez" mi: "limit" (limiti doldu), "giris" (araç girişli dese de istek
+    reddedildi) ya da "" (başka sebep: geçici hata, bağlantı, zaman aşımı… devir yok). Yalnız aracın hata metnine bakılır."""
+    if result.ok or result.kind not in ("exit", "empty"):
+        return ""
+    if konular.limit_mi(result.error):
+        return "limit"
+    if konular.giris_hatasi_mi(result.error):
+        return "giris"
+    return ""
 
-    Limit tanısı yalnız aracın hata çıktısından yapılır; geçici hız sınırı limit sayılmaz.
+
+def _model_adlari_tablosu() -> dict[str, dict[str, str]]:
+    """Ayarlar'daki model adı tablosu. Yalnız okur: dosya yoksa ya da bozuksa hazır adlar (yeni dosya yazılmaz)."""
+    try:
+        with file_lock:
+            raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
+        return konular.model_adlari_dogrula(raw.get("modeller") if isinstance(raw, dict) else None)
+    except (OSError, ValueError):
+        return konular.model_adlari_dogrula(None)
+
+
+def devir_seviyesi(model: str, model_name: str) -> str:
+    """Çağrının model adından seviye ("guclu"/"dengeli"/"hizli"; bilinmiyorsa "")."""
+    return konular.model_seviyesi(_model_adlari_tablosu(), model, model_name) if model_name else ""
+
+
+def devir_adi(substitute: str, level: str) -> str:
+    """Devralan modelin aynı seviyedeki adı; seviye yoksa ya da onun seviye adı yoksa "" (aracın kendi modeli)."""
+    return konular.model_adi(_model_adlari_tablosu(), substitute, level) if level else ""
+
+
+def motor_hazir(available: dict[str, dict[str, Any]], model: str) -> bool:
+    """Kurulu, girişi reddedilmemiş ve limiti dolmamış mı."""
+    info = available.get(model) or {}
+    return bool(info.get("available")) and info.get("giris") != "girissiz" and not limit_aktif(model)
+
+
+def onerilen_motor() -> str | None:
+    """Model gerektiren işin (Şef, kadro/ekip/ortam/harita/çekim önerisi) yapay zekâsı: Ayarlar'da seçilen (Şef ve yönetici),
+    o hazır değilse sırayla Claude, GPT, Gemini'den hazır olan ilk; hiçbiri hazır değilse kurulu olanlardan seçilen ya da ilki
+    (çağrı sırasında limit/giriş devri yine devreye girer). Hiçbiri kurulu değilse None. Model çağırmaz."""
+    available = command_availability()
+    try:
+        chosen = load_config()["yonetici"]["motor"]
+    except RuntimeError:
+        chosen = ""
+    order = list(dict.fromkeys(m for m in (chosen, "claude", "gpt", "gemini") if m in MODEL_ORDER))
+    installed = [m for m in order if (available.get(m) or {}).get("available")]
+    return next((m for m in installed if motor_hazir(available, m)), installed[0] if installed else None)
+
+
+def call_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
+    """Modeli çalıştırır. Limiti dolmuşsa ya da girişi reddedilmişse bağlı başka bir modele geçer (bkz. yukarıdaki not).
+
+    Tanı yalnız aracın hata çıktısından yapılır; geçici hız sınırı limit sayılmaz. Devralan model rolün seviyesini taşır.
     Yanıtı başka model verdiyse sonuçta `yapan` onun kimliğidir."""
     prompt += dil_kurali()  # tek yerden: moderatör, takip, ekip kurma dahil bütün model çağrıları
     tried: list[str] = []
     current, name = model, model_name
-    if limit_aktif(model):  # limit sürerken boşuna çağırma: doğrudan yedeğe
+    level = devir_seviyesi(model, model_name)  # devralan model rolün gücünü taşır (Claude "güçlü" ise yedek de kendi güçlüsü)
+    if limit_aktif(model):  # limit ya da giriş reddi sürerken boşuna çağırma: doğrudan yedeğe
         substitute = limit_yedegi(model, set())
         if substitute:
-            current, name = substitute, ""
+            current, name = substitute, devir_adi(substitute, level)
     notes: list[str] = []
     while True:
         tried.append(current)
-        if len(tried) > 1:  # limit yüzünden yedeğe giden ek deneme: sayaçta ayrıca görünür
+        if len(tried) > 1:  # yedeğe giden ek deneme: sayaçta ayrıca görünür
             with CALL_LOCK:
                 CALLS["yedek"] = CALLS.get("yedek", 0) + 1
         result = _call_model_once(current, prompt, name)
-        if result.ok and konular.limit_cevabi_mi(result.text):  # claude -p limit mesajını yanıt gibi yazabilir
-            result = ModelResult(ok=False, kind="exit", error=result.text.strip())
-        if result.ok or result.kind not in ("exit", "empty") or not konular.limit_mi(result.error):
+        if result.ok and (konular.limit_cevabi_mi(result.text) or konular.giris_cevabi_mi(result.text)):
+            result = ModelResult(ok=False, kind="exit", error=result.text.strip())  # claude -p uyarıyı yanıt gibi yazabilir
+        reason = engel_nedeni(result)
+        if not reason:
             break
-        fresh = limit_isaretle(current, result.error)
+        fresh = limit_isaretle(current, result.error, neden=reason)
         substitute = limit_yedegi(model, set(tried))
         if substitute is None:
             if fresh:
-                notes.append(f"{DISPLAY_NAMES[current]} limiti doldu; yerine geçecek bağlı başka bir yapay zekâ yok.")
+                notes.append(f"{DISPLAY_NAMES[current]} {NEDEN_CUMLE[reason]}; yerine geçecek bağlı başka bir yapay zekâ yok.")
             break
-        if fresh:  # aynı limit için not bir kez gösterilir; sınama başarısızsa yenisi eklenmez
-            notes.append(f"{DISPLAY_NAMES[current]} limiti doldu, {DISPLAY_NAMES[substitute]} yerine geçti.")
-        current, name = substitute, ""
+        if fresh:  # aynı neden için not bir kez gösterilir; sınama başarısızsa yenisi eklenmez
+            notes.append(f"{DISPLAY_NAMES[current]} {NEDEN_CUMLE[reason]}, {DISPLAY_NAMES[substitute]} yerine geçti.")
+        current, name = substitute, devir_adi(substitute, level)
     if not result.ok and result.kind in ("missing", "start"):  # komut hiç çalışmadı (0.77.4): çağrı yapılmadı, sayılmaz
         with CALL_LOCK:
             CALLS["toplam"] = max(CALLS["toplam"] - 1, 0)
@@ -2888,8 +2975,7 @@ def kadro_suggest(amac: str, sablon: str | None, ai: bool) -> dict[str, Any]:
     """Kadro önerisi. Varsayılan ücretsiz hazır tür; yalnız ai=True ve amaç yazılıysa 1 model çağrısı."""
     if not ai or not amac.strip():
         return {**konular.kadro_sablon_oneri(amac, sablon), "kaynak": "sablon", "not": ""}
-    available = command_availability()
-    engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+    engine = onerilen_motor()  # Ayarlar'da seçilen yapay zekâ; hazır değilse bağlı ve hazır olan ilk
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır kadroyu kullan.")
     with CALL_LOCK:
@@ -3265,8 +3351,7 @@ def senaryo_oner_hazirla(sahne: Any) -> tuple[str, str]:
 
 def senaryo_oner(sahne: str, prompt: str) -> dict[str, Any]:
     """Seçili sahne için taslak çekim listesi (1 çağrı). Kaydetmez; ekran "Listeye ekle" ile alır."""
-    available = command_availability()
-    engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+    engine = onerilen_motor()
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; çekimleri elle yazabilirsin.")
     with CALL_LOCK:
@@ -3522,9 +3607,7 @@ def mekan_baglam(mod: Any, sahne: Any, istek: Any, oran: Any, betik: Any, hata: 
 def _mekan_cagir(rol_id: str, step: str, context: dict[str, Any], available: dict[str, Any]) -> tuple[str, str]:
     """Bir adım = 1 çağrı. Rolün sevdiği yapay zekâ yoksa ilk bulunan kullanılır; çağrı sayısı değişmez."""
     wanted = konular.ROLLER[rol_id]["motor"]
-    engine = wanted if available.get(wanted, {}).get("available") else next(
-        (m for m in ("claude", "gpt", "gemini") if available.get(m, {}).get("available")), None
-    )
+    engine = wanted if available.get(wanted, {}).get("available") else onerilen_motor()
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; betiği elle yazıp çizebilirsin.")
     prompt = konular.mekan_istemi(step, context)
@@ -4693,7 +4776,8 @@ def setup_main_room(topic: str, room: str) -> None:
         **general,
         "calisma": "sirayla",
         "sinir": general.get("sinir") or MAIN_SINIR,
-        "yonetici": {"acik": True, "motor": "claude", "seviye": "guclu"},
+        # Moderatör, kullanıcının Ayarlar'da seçtiği yapay zekâdır (varsayılan Claude); odalara Claude sabitlenmez (0.86.0)
+        "yonetici": {"acik": True, "motor": general["yonetici"]["motor"], "seviye": "guclu"},
     }
     config, titles = cast_to_config(konular.ana_oda_ekibi(), base)
     chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
@@ -4704,7 +4788,8 @@ def setup_main_room(topic: str, room: str) -> None:
 def setup_child_room(topic: str, parent: str | None, name: str, purpose: str, members: list[dict], tur: str = "") -> str:
     """Hazır ekipli alt oda (moderatörü dengeli seviyede)."""
     room = konular.create_room(KONULAR_DIR, topic, name, parent)
-    base = {**load_config(), "calisma": "otomatik", "yonetici": {"acik": True, "motor": "claude", "seviye": "dengeli"}}
+    general = load_config()
+    base = {**general, "calisma": "otomatik", "yonetici": {"acik": True, "motor": general["yonetici"]["motor"], "seviye": "dengeli"}}
     config, titles = cast_to_config(members, base)
     chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
     konular.kadro_save(konular.kadro_path(chat), purpose, titles, hazir=True, tur=tur)
@@ -4714,8 +4799,7 @@ def setup_child_room(topic: str, parent: str | None, name: str, purpose: str, me
 
 def team_suggest(text: str) -> dict[str, Any]:
     """Moderatöre 1 çağrı: bu iş için hangi odalar ve kimler. Okunamazsa hazır genel ekip."""
-    available = command_availability()
-    engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+    engine = onerilen_motor()
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır genel ekibi kullan.")
     with CALL_LOCK:
@@ -4762,8 +4846,7 @@ def team_build(text: str, rooms: list[dict]) -> dict[str, Any]:
 
 def ortam_suggest(alan: str, text: str, tools: list[dict], ritim: str, kredi: str) -> dict[str, Any]:
     """Moderatöre 1 çağrı: bu kullanıcıya en uygun ortam. Okunamazsa alanın hazır başlangıcı."""
-    available = command_availability()
-    engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+    engine = onerilen_motor()
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır başlangıcı kullan.")
     with CALL_LOCK:
@@ -5146,8 +5229,67 @@ def gelistirici_baslat(oneri: Any, seviye: Any = "") -> dict[str, Any]:
     return job
 
 
+def _gel_yedegi(hari: set[str]) -> str | None:
+    """Kodlayıcı sınırı dolunca ya da girişi reddedilince devralacak öbür kodlayıcı (yalnız Geliştirici'ye izinli olanlar: GPT, Claude).
+    Kurulu, girişi reddedilmemiş ve limiti dolmamış olmalı. Gemini kod yazamaz: bkz. AGENTS.md "Devralma"."""
+    status = command_availability()
+    for candidate in konular.GELISTIRICI_MOTORLAR:
+        if candidate in hari or shutil.which(GELISTIRICI_KOMUTLAR[candidate][0]) is None:
+            continue
+        if (status.get(candidate) or {}).get("giris") == "girissiz" or limit_aktif(candidate):
+            continue
+        return candidate
+    return None
+
+
+def _gel_engel_mesaji(motor: str, neden: str) -> str:
+    """Hiçbir kodlayıcı kalmadıysa işin ekranda görünen nedeni (ham araç metni değil, ne yapılacağı)."""
+    ad = DISPLAY_NAMES[motor]
+    if neden == "giris":
+        return (
+            f"{ad} girişi geçersiz görünüyor ve devralacak bağlı başka kodlayıcı (GPT ya da Claude) yok; iş başlamadı. "
+            "Ayarlar › Yapay zekâ bağlantıları'ndan yeniden giriş yap, sonra işi yeniden ver."
+        )
+    with LIMIT_LOCK:
+        opening = float((LIMITLER.get(motor) or {}).get("acilis") or 0)
+    when = f" ({time.strftime('%H:%M', time.localtime(opening))} sularında açılır)" if opening > time.time() else ""
+    return (
+        f"{ad} kullanım sınırı dolu{when} ve devralacak bağlı başka kodlayıcı (GPT ya da Claude) yok; iş başlamadı. "
+        "Sınır açılınca işi yeniden ver."
+    )
+
+
 def _gel_kodla(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tuple[bool, str]:
-    """Kodlayıcıyı klonda çalıştırır. (tamam mı, son yanıt ya da hata)."""
+    """Kodlayıcıyı klonda çalıştırır. Sınırı dolmuş ya da girişi reddedilmişse işi öbür kodlayıcıya (GPT ↔ Claude) verir;
+    seviye aynı kalır. (tamam mı, son yanıt ya da hata)."""
+    tried: list[str] = []
+    while True:
+        if limit_aktif(job["motor"]):  # sınır sürerken boşuna çağırma: doğrudan öbürüne
+            known = _gel_yedegi({job["motor"], *tried})
+            if known:
+                _gel_adim(job, "kod", f"{DISPLAY_NAMES[job['motor']]} şu an kullanılamıyor, kod işi {DISPLAY_NAMES[known]} ile sürüyor.")
+                job["motor"] = known
+        tried.append(job["motor"])
+        ok, answer, reason = _gel_kodla_bir(job, depo, onceki_hata)
+        if ok or not reason:
+            return ok, answer
+        before = job["motor"]
+        limit_isaretle(before, answer, neden=reason)  # sohbet çağrıları da bilir: aynı sınır, aynı not
+        substitute = _gel_yedegi(set(tried))
+        if substitute is None:
+            job["engel"] = reason
+            return False, _gel_engel_mesaji(before, reason)
+        limit_yerine_yaz(before, substitute)
+        job["motor"] = substitute
+        with CALL_LOCK:
+            CALLS["yedek"] = CALLS.get("yedek", 0) + 1
+        _gel_adim(job, "kod", f"{DISPLAY_NAMES[before]} {NEDEN_CUMLE[reason]}, kod işi {DISPLAY_NAMES[substitute]} ile sürüyor.")
+        _git(depo, "checkout", "--quiet", "-f", "-B", job["dal"], "origin/main")  # yarım kalan değişiklik yeni kodlayıcıya geçmesin
+        _git(depo, "clean", "-fdq")
+
+
+def _gel_kodla_bir(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tuple[bool, str, str]:
+    """Tek kodlayıcı çalıştırması. (tamam mı, son yanıt ya da hata, devir nedeni: "limit" | "giris" | "")."""
     motor = job["motor"]
     command = list(GELISTIRICI_KOMUTLAR[motor])
     name = konular.model_adi(load_config().get("modeller"), motor, job["seviye"])
@@ -5155,7 +5297,7 @@ def _gel_kodla(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tuple[
         flag = ["--model", name]
         command = command[:-1] + flag + ["-"] if command and command[-1] == "-" else command + flag
     if shutil.which(command[0]) is None:
-        return False, f"'{command[0]}' bulunamadı. Ayarlar › Yapay zekâ bağlantıları'ndan bağla."
+        return False, f"'{command[0]}' bulunamadı. Ayarlar › Yapay zekâ bağlantıları'ndan bağla.", ""
     prompt = konular.gelistirici_istem(job["oneri"], onceki_hata)
     with CALL_LOCK:
         CALLS["toplam"] += 1
@@ -5166,7 +5308,7 @@ def _gel_kodla(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tuple[
             encoding="utf-8", errors="replace", cwd=depo, start_new_session=True,
         )
     except OSError as exc:
-        return False, f"{command[0]} başlatılamadı: {exc}"
+        return False, f"{command[0]} başlatılamadı: {exc}", ""
     GEL["surec"] = process
     try:
         stdout, stderr = process.communicate(prompt, timeout=GELISTIRICI_ZAMAN)
@@ -5176,16 +5318,20 @@ def _gel_kodla(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tuple[
         except (ProcessLookupError, PermissionError):
             process.kill()
         process.communicate()
-        return False, f"Kodlayıcı {GELISTIRICI_ZAMAN // 60} dakikada bitiremedi."
+        return False, f"Kodlayıcı {GELISTIRICI_ZAMAN // 60} dakikada bitiremedi.", ""
     finally:
         GEL["surec"] = None
     record_usage("Geliştirici", motor, ModelResult(ok=True, text=stdout or "", model=name), prompt)
     if GEL["iptal"].is_set():
-        return False, "Durduruldu."
+        return False, "Durduruldu.", ""
     if process.returncode != 0:
         detail = (stderr or stdout or "").strip()[-600:]
-        return False, f"Kodlayıcı hata kodu {process.returncode} ile kapandı: {detail}" + baglanti_ipucu(motor, detail)
-    return True, stdout or ""
+        reason = engel_nedeni(ModelResult(ok=False, kind="exit", error=detail))
+        return False, f"Kodlayıcı hata kodu {process.returncode} ile kapandı: {detail}" + baglanti_ipucu(motor, detail), reason
+    short = (stdout or "").strip()  # araç 0 koduyla çıkıp yanıt yerine limit ya da giriş uyarısı yazmış olabilir
+    if konular.limit_cevabi_mi(short) or konular.giris_cevabi_mi(short):
+        return False, short, engel_nedeni(ModelResult(ok=False, kind="exit", error=short))
+    return True, stdout or "", ""
 
 
 def _gel_testler(depo: Path) -> tuple[bool, str]:
@@ -5209,6 +5355,8 @@ def _gel_is(job: dict[str, Any]) -> None:
     finally:
         with GEL["lock"]:
             GEL["calisiyor"] = False
+            if job.get("kartsiz") and job.get("engel"):
+                gel_kopru_iade(job)  # sınır ya da giriş yüzünden başlayamayan iş günlük kartsız hakkı yemesin
 
 
 def _gel_is_yap(job: dict[str, Any]) -> None:
@@ -8694,9 +8842,10 @@ def _gel_baslat(args, kaynak):
         free, _why = gel_kopru_kartsiz(text)
 
     def run():
-        gelistirici_baslat(text, "")
+        job = gelistirici_baslat(text, "")
         if kaynak == "kopru" and free:  # iş gerçekten başladıysa sayılır (başlayamayan işi saymaz)
             say = gel_kopru_ekle()
+            gel_kopru_isaretle(job)  # kodlayıcı sınırı ya da girişi yüzünden hiç başlayamazsa hak iade edilir
             kopru_yaz(
                 "islem",
                 "Geliştirici işi başladı (onaysız)",
@@ -8739,6 +8888,33 @@ def gel_kopru_ekle() -> int:
     atomic_write_json(DATA_DIR / GEL_KOPRU_SAYAC, {"gun": count["gun"], "say": count["say"] + 1})
     gelen_oto_ekle(GEL_KOPRU_CAGRI)
     return count["say"] + 1
+
+
+def gel_kopru_isaretle(job: Any) -> None:
+    """Kartsız sayılan işi işaretler. İş bu arada kodlayıcı sınırı/girişi yüzünden çoktan bitmişse hak hemen iade edilir."""
+    if not isinstance(job, dict):
+        return
+    with GEL["lock"]:
+        job["kartsiz"] = True
+        early = bool(job.get("engel")) and not GEL["calisiyor"]
+        if early:
+            gel_kopru_iade(job)
+
+
+def gel_kopru_iade(job: dict[str, Any]) -> None:
+    """Kodlayıcı sınırı ya da girişi yüzünden başlayamayan kartsız işin hakkını geri verir (iş sayısı ve çağrı sayacı); işe bir kez."""
+    with GEL["lock"]:
+        if job.get("iade"):
+            return
+        job["iade"] = True
+        count = gel_kopru_sayac()
+        atomic_write_json(DATA_DIR / GEL_KOPRU_SAYAC, {"gun": count["gun"], "say": max(0, count["say"] - 1)})
+        auto = gelen_oto_sayac()
+        atomic_write_json(
+            DATA_DIR / GELEN_OTO_SAYAC,
+            {"gun": auto["gun"], "cagri": max(0, auto["cagri"] - GEL_KOPRU_CAGRI), "say": max(0, auto["say"] - 1)},
+        )
+        _gel_adim(job, job.get("durum") or "hata", "İş başlayamadığı için bugünkü kartsız iş hakkı geri verildi.")
 
 
 def gel_kopru_kartsiz(text: str) -> tuple[bool, str]:
@@ -9509,13 +9685,9 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
 
 
 def front_engine() -> str | None:
-    """Şef'in yapay zekâsı: kullanıcının seçtiği (Ayarlar'daki yönetici), o bağlı değilse bağlı olan ilk yapay zekâ."""
-    available = command_availability()
-    try:
-        chosen = load_config()["yonetici"]["motor"]
-    except RuntimeError:
-        chosen = ""
-    return next((m for m in (chosen, "claude", "gpt", "gemini") if available.get(m, {}).get("available")), None)
+    """Şef'in yapay zekâsı: kullanıcının seçtiği (Ayarlar'daki yönetici); o hazır değilse (kurulu değil, giriş reddedildi, limit
+    dolu) bağlı ve hazır olan ilk yapay zekâ. Bkz. onerilen_motor."""
+    return onerilen_motor()
 
 
 def front_post_oda(oda: Oda, text: str, engine: str = "claude") -> None:
@@ -18761,8 +18933,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if not isinstance(wish, str) or not wish.strip() or len(wish) > konular.HARITA_ISTEK_MAX:
             self.send_json({"error": f"Ne istediğini yaz (en çok {konular.HARITA_ISTEK_MAX} karakter)."}, HTTPStatus.BAD_REQUEST)
             return
-        available = command_availability()
-        engine = next((m for m in ("claude", "gpt", "gemini") if available[m]["available"]), None)
+        engine = onerilen_motor()
         if engine is None:
             self.send_json({"error": "Hiçbir yapay zekâ komutu bulunamadı; hazır şekilleri kullan."}, HTTPStatus.BAD_GATEWAY)
             return

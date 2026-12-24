@@ -2739,6 +2739,17 @@ def model_adi(overrides: dict | None, engine: str, level: str) -> str:
     return own or MODEL_ADLARI.get(engine, {}).get(level, "")
 
 
+def model_seviyesi(overrides: dict | None, engine: str, name: str) -> str:
+    """Model adından seviye ("guclu", "dengeli", "hizli"); bilinmeyen ad ve boş ad "" (seviye icat edilmez).
+    Rol başka bir yapay zekâya geçince aynı seviyenin onun adı kullanılsın diye."""
+    if not name:
+        return ""
+    for level in SEVIYE_IDS[1:]:
+        if model_adi(overrides, engine, level) == name:
+            return level
+    return ""
+
+
 def seviye_coz(text: Any) -> str:
     """Yöneticinin yazdığı seviye sözcüğü -> seviye kimliği ('' = anlaşılmadı)."""
     word = bilgi_fold(str(text or ""))
@@ -3357,6 +3368,50 @@ BAGLANTI_KALIPLARI = re.compile(
 def baglanti_kesik_mi(text: str) -> bool:
     """Araç hata metni "bağlantı yok / sunucuya ulaşılamadı" mı? (model adı ya da giriş sorunu değil)."""
     return bool(text) and BAGLANTI_KALIPLARI.search(text) is not None
+
+
+# Giriş reddi (0.86.0): araç "girişli" dese bile istek reddedilebilir (süresi dolan oturum, iptal edilen jeton, "Login reached its time limit").
+# Bu limit değildir ama aynı sonucu doğurur: o yapay zekâ şu an yanıt veremez, rolleri bağlı öbürlerine geçmelidir. Kalıplar
+# Claude Code hata belgesindeki, Codex ve agy çıktılarındaki cümlelerdir; "login" ya da "auth" sözcüğü tek başına yetmez
+# (yalnız ARAÇ HATASINA bakılır, yanıt metnine değil).
+GIRIS_KALIPLARI = re.compile(
+    "|".join(
+        (
+            r"(?:not|n't) (?:logged|signed) in",
+            r"not authenticated",
+            r"authentication error",
+            r"\b(?:run|use|type)\s+[`'\"]?(?:/login|(?:claude|codex|agy|gemini)\s+(?:auth\s+)?login)",
+            r"login (?:expired|required|not accepted)",
+            r"login reached its time limit",
+            r"failed to authenticate",
+            r"authentication (?:required|failed)",
+            r"authentication_error",
+            r"unauthenticated",
+            r"unauthorized",
+            r"oauth (?:token|session)\b[\w ,]{0,40}?(?:revoked|expired|refresh failed|could not be refreshed)",
+            r"invalid (?:api key|auth token|authentication credentials)",
+            r"could not resolve authentication method",
+            r"no usable credential",
+            r"your account does not have access to claude",
+            r"access token could not be refreshed",
+            r"refresh token (?:was already used|has expired|expired|revoked)",
+            r"(?:log|sign)[ -]?in again",
+            r"log out and sign in",
+        )
+    ),
+    re.IGNORECASE,
+)
+
+
+def giris_hatasi_mi(text: str) -> bool:
+    """Araç hata metni "oturum süresi dolmuş / giriş geçersiz" mı? (limit ya da bağlantı sorunu değil)."""
+    return bool(text) and GIRIS_KALIPLARI.search(text) is not None
+
+
+def giris_cevabi_mi(text: str) -> bool:
+    """Araç 0 koduyla çıkıp yanıt yerine giriş uyarısı yazdıysa (kısa metin + kalıp): yanıt değil hatadır."""
+    body = (text or "").strip()
+    return 0 < len(body) <= LIMIT_CEVAP_EN_COK and body.count("\n") <= 3 and giris_hatasi_mi(body)
 
 
 _AYLAR = {m: i for i, m in enumerate(

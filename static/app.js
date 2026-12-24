@@ -3116,7 +3116,7 @@ const manualConnect = {}; // Terminal açılamadıysa elle yazılacak komut (mod
 const CONNECT_NOTES = {
   gpt: "ChatGPT hesabınla girersin.",
   claude: "Claude aboneliği (Pro ya da üstü) gerekir.",
-  gemini: "Ücretsiz Google hesabı yeter; haftalık ücretsiz kota var, büyük işlerde dolabilir.",
+  gemini: "Ücretsiz Google hesabı yeter; haftalık ücretsiz kota var, büyük işlerde dolabilir. Ücretsiz planda yazdıkların Google tarafından ürün geliştirmede kullanılabilir ve gözden geçirenler görebilir: gizli işi Gemini'ye verme.",
 };
 
 const CONNECT_LABELS = { gpt: "GPT'yi bağla", claude: "Claude'u bağla", gemini: "Gemini'yi bağla" };
@@ -3310,20 +3310,29 @@ function clockText(epoch) {
 function limitLines(limit) {
   const lines = [];
   for (const item of limit.limitler || []) {
+    const login = item.neden === "giris"; // limit değil: araç girişli dese de istek reddedildi (süresi dolan oturum)
     let text;
     if (item.denenecek) {
-      text = `${item.ad} limiti açılmış olabilir; sıradaki işte yeniden denenecek.`;
+      text = login
+        ? `${item.ad} girişi düzelmiş olabilir; sıradaki işte yeniden denenecek.`
+        : `${item.ad} limiti açılmış olabilir; sıradaki işte yeniden denenecek.`;
       if (item.yerine_ad) text += ` Şimdilik ${item.yerine_ad} yerine geçiyor.`;
+    } else if (login) {
+      text = `${item.ad} girişi geçersiz görünüyor (araç girişli dese de istek reddedildi)` + (item.yerine_ad ? `, ${item.yerine_ad} yerine geçti.` : "; yerine geçecek bağlı başka bir yapay zekâ yok.");
+      text += " Ayarlar › Yapay zekâ bağlantıları'ndan yeniden giriş yap; girince eski düzene dönülür.";
     } else {
       text = `${item.ad} limiti doldu` + (item.yerine_ad ? `, ${item.yerine_ad} yerine geçti.` : "; yerine geçecek bağlı başka bir yapay zekâ yok.");
       text += item.acilis
         ? ` Saat ${clockText(item.acilis)} sularında açılır; açılınca eski düzene dönülür.`
         : " Açılınca eski düzene dönülür (aralıklarla denenir).";
     }
-    lines.push({ cls: "", text, motor: item.motor, button: "Açıldı, şimdi dene" });
+    // Veri nereye gidiyor: devralan yapay zekâ işin metnini alır. Gemini'nin ücretsiz planı için Google'ın şartları ayrıca yazılır.
+    if (item.yerine_ad) text += ` Bu sırada işlerin metni ${item.yerine_ad} tarafına gider.`;
+    if (item.yerine === "gemini") text += " Gemini'nin ücretsiz planında yazdıkların Google tarafından ürün geliştirmede kullanılabilir ve gözden geçirenler görebilir; gizli işi Gemini'ye bırakma.";
+    lines.push({ cls: "", text, motor: item.motor, button: login ? "Giriş yaptım, dene" : "Açıldı, şimdi dene" });
   }
   for (const item of limit.geri || []) {
-    lines.push({ cls: "back", text: `${item.ad} limiti açıldı; eski düzene dönüldü.` });
+    lines.push({ cls: "back", text: item.neden === "giris" ? `${item.ad} girişi düzeldi; eski düzene dönüldü.` : `${item.ad} limiti açıldı; eski düzene dönüldü.` });
   }
   for (const item of limit.uyarilar || []) {
     const how = item.kaynak === "el" ? "senin yazdığın" : "son limitte öğrenilen";
@@ -7245,7 +7254,8 @@ function meetingPeople() {
   const people = [];
   const { topic, room } = currentRoom();
   const moderated = Boolean(topic && topic.yapi);
-  if (moderated && kadroState) people.push({ ad: "Moderatör", motor: "claude", rol: "Toplantıyı yönetir: kimin konuşacağını seçer.", moderator: true });
+  const chairEngine = ((kadroState && kadroState.yonetici) || {}).motor || "claude"; // Moderatör'ün gerçek yapay zekâsı (Claude sabit değil)
+  if (moderated && kadroState) people.push({ ad: "Moderatör", motor: chairEngine, rol: "Toplantıyı yönetir: kimin konuşacağını seçer.", moderator: true });
   for (const member of (kadroState && kadroState.uyeler) || []) {
     if (member.acik || !member.ana) people.push(member); // sessize alınan ek kişiler görünür; hiç katılmayan GPT/Claude/Gemini görünmez
   }
@@ -7303,7 +7313,7 @@ function meetTile(person, status, lastSpeaker) {
   const who = document.createElement("strong");
   who.textContent = name;
   const sub = document.createElement("small");
-  sub.textContent = person.moderator ? "Moderatör · Claude" : `${ENGINE_LABEL[person.motor] || person.motor}${person.son ? " · toparlar" : ""}${person.tetik ? " · gerekince" : ""}`;
+  sub.textContent = person.moderator ? `Moderatör · ${ENGINE_LABEL[person.motor] || person.motor}` : `${ENGINE_LABEL[person.motor] || person.motor}${person.son ? " · toparlar" : ""}${person.tetik ? " · gerekince" : ""}`;
   const state = document.createElement("span");
   state.className = "meet-state";
   state.textContent = muted ? "sessizde" : speaking ? "konuşuyor…" : queued ? "söz verildi" : spoke ? "konuştu" : here ? "dinliyor" : "";
