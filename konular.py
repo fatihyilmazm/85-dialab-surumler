@@ -2312,6 +2312,43 @@ def bilgi_blok(bilgi: dict | None, secilen: list[dict], cekirdek: bool = True, k
     return header + "\n---\n" + "\n\n".join(parts) + "\n---\n\n"
 
 
+# ---- gerçekçi yazım (yazar üyeler) --------------------------------------------------------
+# Yazı yazan üyelere (yazar, senarist, diyalog, metin, editör) gerçek bilgiyi koruyup insan gibi anlatmalarını söyler.
+# Ek model çağrısı yok; "bilgi" ayarı kapalıysa girmez (app.knowledge_for). Kısa tutulur: her yazar çağrısına eklenir.
+GERCEKCI_YAZIM = (
+    "GERÇEKÇİ YAZIM (yazdığın, gerçek bir insanın gerçek bir deneyiminden çıkmış gibi dursun; yapay zekâ metni gibi değil)\n"
+    "---\n"
+    "- İnsan önce: kim, neyi istiyor, neden korkuyor, neyi saklıyor, neyi utanarak yapıyor? Duyguyu adlandırma; "
+    "davranışta, nesnede, sessizlikte hissettir. Süslemeden, dolandırmadan, doğrudan okurun içine gir.\n"
+    "- Bilgi: belgede, notlarda, kartlarda ve kullanıcının dediklerinde geçen ad, tarih, rakam ve yeri olduğu gibi "
+    "koru; gerçek dünyadan bilgi uydurma, emin değilsen \"doğrulanmalı\" diye işaretle. Kuru bilgiyi bir insanın "
+    "yaşadığı an gibi anlat.\n"
+    "- Hikâye: yaşanmış gibi yaz. Somut, küçük, biraz tuhaf ayrıntı kullan (bir marka, bir koku, yarım kalmış bir "
+    "iş); kusurlu, çelişkili insanlar yaz. Bitişi ders, nasihat ya da toparlayıcı umutla kapatma; bazı şeyler "
+    "açık kalsın.\n"
+    "- Konuşma: gerçek insan tam ve kibar cümle kurmaz; yarım bırakır, araya girer, konuyu değiştirir.\n"
+    "- Yapay yazı izleri: \"sadece X değil, Y\", hep üçlü sayma, her paragrafı özdeyişle bitirme, süslü sıfat "
+    "(\"eşsiz\", \"büyüleyici\"), gereksiz giriş ve özet, çeviri Türkçesi. Cümle boyu değişsin.\n"
+    "---\n\n"
+)
+_YAZAR_ANAHTAR = ("yazar", "senarist", "metin", "diyalog", "hikaye mimari", "editor")
+# Görüntü isteği (prompt) ya da kısa brief yazanlar hikâye ve konuşma metni yazmaz.
+_YAZAR_DISI = ("prompt", "brief")
+
+
+def yazar_uyesi(name: str, rol: str = "") -> bool:
+    """Üye yazı yazıyor mu (yazar, senarist, diyalog, metin, editör)? Önce adına, sonra rolün ilk parçasına bakılır.
+
+    Rolün geri kalanı sayılmaz: rol metinleri başka mesleklerin sözcüklerini de geçirir (bilgi_konu ile aynı kural).
+    """
+
+    def find(text: str) -> bool:
+        folded = " ".join(re.findall(r"[a-z0-9]+", bilgi_fold(text or "")))
+        return any(k in folded for k in _YAZAR_ANAHTAR) and not any(k in folded for k in _YAZAR_DISI)
+
+    return find(name) or find(re.split(r"[.!?:;,\n]", (rol or "").strip(), maxsplit=1)[0][:40])
+
+
 # ---- kart denetimi (derleyici ve öğrenilenler aynı kuralı kullanır) --------------------
 BILGI_KART_MAX = 1500
 BILGI_ID_BICIMI = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")

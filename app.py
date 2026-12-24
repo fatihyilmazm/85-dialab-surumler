@@ -3036,6 +3036,8 @@ def knowledge_for(
     data = konular.bilgi_yukle(BILGI_FILE)
     if not data:
         return "", []
+    # Yazı yazan üyeler (yazar, senarist, diyalog, metin, editör) gerçekçi yazım kuralını da alır; kart sayılmaz.
+    yazim = konular.GERCEKCI_YAZIM if konular.yazar_uyesi(person["ad"], person["rol"]) else ""
     data = konular.bilgi_birlestir(data, ogrenilen_aktif())  # kullanıcının onayladığı öğrenilenler
     area = konular.bilgi_konu(person["ad"], person["rol"])  # uzmanlık alanı: kartlar ve çekirdek ona göre
     covered = {a for p in kadro or [] if (a := konular.bilgi_konu(p["ad"], p["rol"])) in konular.BILGI_ALANLAR}
@@ -3051,7 +3053,7 @@ def knowledge_for(
         if mode == "kartlar"
         else []
     )
-    return konular.bilgi_blok(data, chosen, konu=area), [card["baslik"] for card in chosen]
+    return konular.bilgi_blok(data, chosen, konu=area) + yazim, [card["baslik"] for card in chosen]
 
 
 def current_cards() -> list[dict]:
