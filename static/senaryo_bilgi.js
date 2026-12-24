@@ -1,5 +1,5 @@
 {
- "surum": "1.3.0",
+ "surum": "1.4.0",
  "cekirdek": "1. Her sahnede biri bir şey ister, engelle karşılaşır ve sahne sonunda bir şey değişir.\n2. Yalnız görülen ve duyulan yazılır; duygu davranışa, nesneye ya da seçime çevrilir.\n3. Sahneye geç gir, erken çık.\n4. Olaylar \"bu yüzden\" ya da \"ama\" ile bağlanır, \"ve sonra\" ile değil.\n5. Kahramanın somut bir isteği, iç ihtiyacı ve kusuru vardır; seçer ve bedel öder.\n6. Karakterler asıl istediklerini doğrudan söylemez; her biri kendi sesiyle konuşur.\n7. Bilgi çatışmanın içinde ve gerektiği anda verilir.\n8. Sonda kullanılan her şey önceden kurulur; çözüm tesadüfle gelmez.\n9. Aksiyon satırı şimdiki zamanda, kısa paragraflarla, kamera yönergesi olmadan yazılır.\n10. Biçim sırası: sahne başlığı, aksiyon, KARAKTER, replik. Türkçe başlığın başına nokta: .İÇ. EV - GECE\n11. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
  "alanlar": {
   "renk": "1. Sıra: önce dönüştür ve dengele (renk uzayı, pozlama, beyaz dengesi, kontrast), sonra klipleri birbirine uydur, en son look ver.\n2. Karar ölçüyle verilir: parade, waveform ve vektörskop gözün yanıldığı yeri gösterir; yalnız ekrana bakıp karar verme.\n3. Ten tonu ve nötr (gri, beyaz) alanlar ölçü noktasıdır; look bunları bozacaksa bilerek bozar.\n4. Look hikâyeye, türe ve teslim ortamına hizmet eder; \"sinematik\" tek başına gerekçe değildir.\n5. Teslim ortamında (telefon, TV, SDR ya da HDR) kontrol edilmeyen renk bitmemiştir.\n6. Yorumda gözlemi (ne görüyorsun), olası nedeni ve denenecek ayarı ayrı söyle; sayıyı \"başlangıç değeri\" diye ver.\n7. Ölçülmeyeni ölçülmüş gibi söyleme; sayı, işlev ya da sürüm bilgisi uydurma, emin değilsen \"denenmedi\" ya da \"doğrulanmalı\" yaz.\n8. Bunlar araçtır: kullanıcının talimatı, notları ve kartları her zaman önce gelir.",
@@ -102,6 +102,27 @@
     "hakem"
    ],
    "metin": "KURAL: 15–60 saniyelik videonun da başı, ortası, sonu olur; fark, kancanın ilk iki üç saniyede atılmasıdır.\nUYGULA: Üç parça: kanca (soru, çelişki ya da en güçlü görüntü), tek fikir (bir video bir şey söyler), kapanış (sonuç, ters köşe ya da çağrı). Metni görüntü listesi olarak yaz: her satır bir çekim ve üzerine gelecek yazı ya da söz. Sessiz izlenebilir olsun; söz ekran yazısıyla desteklensin. Müziğin vuruşuna kesilecekse satırları vuruşa göre planla.\nHATA: Uzun giriş ve logoyla başlamak; tek videoya üç fikir sığdırmak."
+  },
+  {
+   "id": "turkce-yapay-yazi-izleri",
+   "konu": "bicim",
+   "baslik": "Türkçede yapay zekâ yazısının izleri",
+   "etiket": [
+    "yapay zeka gibi yazmis",
+    "yapay zeka kokuyor",
+    "robot gibi yazi",
+    "dogal turkce",
+    "insan gibi turkce",
+    "ceviri turkcesi",
+    "kalip cumle",
+    "yapay yazi"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: Türkçede yapay zekâ yazısını çoğu zaman kelimeler değil kalıp ve yapı ele verir. Düzeltmeyi cümle düzeyinde yap; bilgi, ad, sayı ve alıntı olduğu gibi kalır.\nUYGULA: Her bağlacı \"ve\" yapma: art arda eylemleri ulaçla bağla (-ıp, -ınca, -arak), cümleler birbirinin içinden aksın. Ek fiil şişkinliğini at: \"gerçekleştirmek, sağlamak, sahip olmak, yer almak\" yerine doğrudan fiil (\"toplantı yaptık\", \"izin verdi\"). \"-mektedir\" yığınını anlatıda ve diyalogda sade zamana çevir. Çeviri izlerini sil: \"-lı bir şekilde\", \"bir ... olarak\", \"-ın yanı sıra\" tekrarı, \"X değil Y\" diye kurulan sahte karşıtlık, her paragrafı özdeyişle bitirmek. Belli olan özneyi ve nesneyi yazma. Cümle boyu değişsin; sesli oku, nefesin kesildiği yerde böl. Eksik bilgiyi uydurma, köşeli parantezle işaretle: [somut veri: ...].\nHATA: Tüm metni \"doğal olsun\" diye baştan yazıp bilgiyi kaybetmek; öz Türkçe takıntısıyla bilinen sözcükleri yapay sözcüklerle değiştirmek; konuşma çizgisini ve noktalı virgülü yasaklamak (diyalogda ve sloganda gerekir); her cümleyi kısaltıp metni sekteli yapmak."
   },
   {
    "id": "plan-gorevi",
@@ -347,6 +368,26 @@
     "hakem"
    ],
    "metin": "KURAL: Türkçe diyalog çeviri gibi durmamalı. Türkçede ilişki, hitapla ve sen/siz seçimiyle kurulur; konuşma dili devrik ve eksiltili akar.\nUYGULA: Hitabı ilişki göstergesi olarak kullan (abi, hocam, canım, soyadıyla hitap); hitap değişimi ilişki değişimidir. Konuşma dilinde özneyi düşür, yüklemi öne al (\"Gelmedi daha.\"). İngilizce kalıpları ayıkla (\"Bunu yapmak zorunda değilsin\", \"Tanrım\", \"Seninle gurur duyuyorum\"). Yöre ve sınıf farkını yazımı bozarak değil kelime ve deyim seçimiyle ver. Küfür ve argo karaktere ve mecraya göredir; televizyon için yazılıyorsa kullanıcıya sor.\nHATA: Herkesin kitap Türkçesiyle tam cümle kurması; her karaktere şive yazmak."
+  },
+  {
+   "id": "cift-is-testi",
+   "konu": "diyalog",
+   "baslik": "Çift-iş testi: her replik en az iki iş görsün",
+   "etiket": [
+    "cift is testi",
+    "replik ne ise yariyor",
+    "duz replik",
+    "replik bos",
+    "sadece bilgi veriyor",
+    "diyalog ise yaramiyor",
+    "replik tek is"
+   ],
+   "roller": [
+    "yazar",
+    "editor",
+    "hakem"
+   ],
+   "metin": "KURAL: İyi replik tek iş görmez: aynı anda olayı ilerletir, karakteri gösterir, ilişkiyi oynatır ya da alt metin taşır. Yalnız bilgi veren replik düz kalır.\nUYGULA: Her replik için sor: bu cümle hangi iki işi görüyor (olay, karakter, ilişki, alt metin)? Tek iş görüyorsa üçünden birini seç: kes, başka bir işle birleştir (bilgiyi bir istek ya da kaçamakla ver) ya da başka sözle söyle. Karakter adlarını kapatıp oku: kim konuştuğu anlaşılıyor mu? Peş peşe aynı uzunlukta repliklere bak: tenis maçına dönmüş olabilir; araya kesinti, sessizlik ya da konu değişimi koy. Doğrudan söyleme (itiraf, kriz) gerekirse, karakter bunu ilk kez yapıyorsa yap.\nHATA: Her repliğe bilgi yüklemek; iki karakterin birbirinin bildiği şeyi anlatması; bütün karakterlerin aynı zekâ ve tonla konuşması."
   },
   {
    "id": "istek-ihtiyac",

@@ -7932,6 +7932,10 @@ def _takip_kur(args, kaynak):
     return "haftalık takip kurulsun (kendiliğinden çağrı harcar)", True, lambda: takip_kur() and None
 
 
+def _skill_takip_kur(args, kaynak):
+    return "haftalık skill takibi kurulsun (internetle arar, kendiliğinden çağrı harcar)", True, lambda: skill_takip_kur() and None
+
+
 def _ogrenilen(islem: str, onay: bool, ne: str):
     def plan(args, kaynak):
         wanted = _al(args, 0, "Kart adı")
@@ -8779,6 +8783,7 @@ _yonet("zamanli.kapat", "proje", _zamanli_islem("kapat", False, "kapatıldı"))
 _yonet("zamanli.simdi", "proje", _zamanli_islem("simdi", True, "şimdi çalışsın"), risk="o")
 _yonet("zamanli.sil", "proje", _zamanli_islem("sil", True, "silinsin"), risk="o")
 _yonet("zamanli.takip_kur", "", _takip_kur, risk="o")
+_yonet("zamanli.skill_takip_kur", "", _skill_takip_kur, risk="o")
 _yonet("ogrenilen.ekle", "kart, satırlar \\n ile", _ogrenilen_ekle)
 _yonet("ogrenilen.onayla", "kart adı", _ogrenilen("onayla", False, "onaylandı"), ayricalik=True)
 _yonet("ogrenilen.kapat", "kart adı", _ogrenilen("kapat", False, "kapatıldı"))
@@ -9564,9 +9569,9 @@ def ogrenilen_durumu() -> dict[str, Any]:
     }
 
 
-def takip_durumu() -> dict[str, Any]:
+def takip_durumu(konu_ad: str = konular.TAKIP_KONU_AD) -> dict[str, Any]:
     """Haftalık takip kurulu mu, açık mı, sıradaki tur ne zaman (Zamanlı turlar ekranıyla aynı görev)."""
-    key = konular._ad_anahtar(konular.TAKIP_KONU_AD)
+    key = konular._ad_anahtar(konu_ad)
     for item in zamanli_durum()["gorevler"]:
         if konular._ad_anahtar(item["konu_ad"]) == key:
             return {"kurulu": True, "acik": item["acik"], "sonraki": item["sonraki"], "tur": item["sayi"]}
@@ -9635,40 +9640,71 @@ def takip_kur() -> dict[str, Any]:
     """Haftalık takibi kurar: "Haftalık Takip" konusu (iki GPT tarayıcı, bilgi kartı kapalı) ve zamanlı görevi
     (her akşam 20:00 sonrası, ilk iki gün derin tarama, sonra haftada bir; çağrı sınırı 4; GPT canlı arar; cevaplardaki
     kartlar Öğrenilenler'e bekleyen olarak düşer). Tek bir kullanıcı eylemiyle kurulur; zaten kuruluysa hata."""
+    return haftalik_kur(
+        konular.TAKIP_KONU_AD, konular.TAKIP_AMAC,
+        [(ad, "gpt", rol, False) for ad, rol in konular.TAKIP_ROLLER],
+        4, "20:00", konular.takip_mesajlari(), "Haftalık takip",
+    )
+
+
+def skill_takip_kur() -> dict[str, Any]:
+    """Haftalık Skill Takibi'ni kurar (0.76.0): "Skill Takibi" konusu (iki GPT tarayıcı canlı arar, Güvenlik ve Kredi
+    denetçisi, Skill Müdürü) ve zamanlı görevi (her akşam 21:00 sonrası, ilk iki gün derin tarama, sonra haftada bir;
+    çağrı sınırı 7). Yalnız Skill Müdürü kart yazar; kartlar Öğrenilenler'e bekleyen olarak düşer. Skill hiçbir
+    yerde çalıştırılmaz ya da indirilmez. Kullanıcının kart onayıyla kurulur; zaten kuruluysa hata."""
+    return haftalik_kur(
+        konular.SKILL_TAKIP_KONU_AD, konular.SKILL_TAKIP_AMAC,
+        [
+            (ad, "claude" if ad in ("Güvenlik Denetçisi", "Skill Müdürü") else "gpt", rol, ad == "Skill Müdürü")
+            for ad, rol in konular.SKILL_TAKIP_ROLLER
+        ],
+        konular.SKILL_TAKIP_SINIR, konular.SKILL_TAKIP_SAAT, konular.skill_takip_mesajlari(), "Skill takibi",
+    )
+
+
+def skill_takip_durumu() -> dict[str, Any]:
+    return takip_durumu(konular.SKILL_TAKIP_KONU_AD)
+
+
+def haftalik_kur(
+    konu_ad: str, amac: str, uyeler: list[tuple[str, str, str, bool]], sinir: int, saat: str, mesajlar: list[str],
+    ad: str,
+) -> dict[str, Any]:
+    """Ortak kurucu: konu + zamanlı görev (ogren ve internet açık). uyeler: (ad, motor, rol, son); ilki ana üyedir."""
     with ZAMANLI_KILIT:
         topics = konular.list_all(KONULAR_DIR)
-        key = konular._ad_anahtar(konular.TAKIP_KONU_AD)
+        key = konular._ad_anahtar(konu_ad)
         found = next((t for t in topics if konular._ad_anahtar(t["name"]) == key), None)
         if found and any(g["konu"] == found["id"] for g in zamanli_oku()):
-            raise ValueError("Haftalık takip zaten kurulu. Zamanlı turlar'dan yönetebilirsin.")
+            raise ValueError(f"{ad} zaten kurulu. Zamanlı turlar'dan yönetebilirsin.")
         if found:
             topic_id = found["id"]
         else:
-            topic_id, room = konular.create_topic(KONULAR_DIR, konular.TAKIP_KONU_AD)
+            topic_id, room = konular.create_topic(KONULAR_DIR, konu_ad)
             cast = [
-                {"ad": ad, "motor": "gpt", "rol": rol, "acik": True, "ana": n == 0, "son": False, "neden": ""}
-                for n, (ad, rol) in enumerate(konular.TAKIP_ROLLER)
+                {"ad": ad_, "motor": motor, "rol": rol, "acik": True, "ana": n == 0, "son": son, "neden": ""}
+                for n, (ad_, motor, rol, son) in enumerate(uyeler)
             ]
             base = {
                 **load_config(),
                 "rounds": 1,
                 "calisma": "sirayla",
                 "bilgi": "kapali",
-                "sinir": 4,
+                "sinir": sinir,
                 "yonetici": {**DEFAULT_CONFIG["yonetici"], "acik": False},
             }
             config, titles = cast_to_config(cast, base)
             chat = konular.paths(KONULAR_DIR, topic_id, room)["chat"]
-            konular.kadro_save(konular.kadro_path(chat), konular.TAKIP_AMAC, titles, hazir=True, tur="")
+            konular.kadro_save(konular.kadro_path(chat), amac, titles, hazir=True, tur="")
             konular.set_room_config(KONULAR_DIR, topic_id, room, config)
         task = konular.zamanli_gecerli(
             {
                 "konu": topic_id,
-                "saat": "20:00",
+                "saat": saat,
                 "gun": 2,
                 "sonra": "haftalik",
-                "sinir": 4,
-                "mesajlar": konular.takip_mesajlari(),
+                "sinir": sinir,
+                "mesajlar": mesajlar,
                 "ogren": True,
                 "internet": True,
             }
