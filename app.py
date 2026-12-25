@@ -8673,6 +8673,9 @@ def sef_duzen(topic_id: str, room: str, task: str) -> str:
     return f"• Düzen: {SEF_DUZEN[key]}"
 
 
+TOPLANTI_CABA = "yuksek"  # 0.96.0: toplantı odaları ekibin çaba seviyesi Yüksek ile açılır (çağrı sayısı aynı; kullanıcı odanın ayarından değiştirir)
+
+
 def front_meeting(action: dict[str, Any], made: dict[str, str]) -> str:
     """TOPLANTI eylemi: toplantı odası (moderatörlü konuda ana odanın altında), kişiler, açılış mesajı;
     kullanıcı oraya götürülür. Kurmak ücretsizdir, konuşmak çağrı harcar."""
@@ -8693,16 +8696,18 @@ def front_meeting(action: dict[str, Any], made: dict[str, str]) -> str:
         if parent:
             room = setup_child_room(topic["id"], parent, name, konular.toplanti_amac(kind["id"], agenda), members)
             config = konular.get_room_config(KONULAR_DIR, topic["id"], room) or {}
-            konular.set_room_config(KONULAR_DIR, topic["id"], room, {**config, "calisma": kind["calisma"]})
+            konular.set_room_config(KONULAR_DIR, topic["id"], room, {**config, "calisma": kind["calisma"], "caba": TOPLANTI_CABA})
         else:
             room = konular.create_room(KONULAR_DIR, topic["id"], name)
             base = {**load_config(), "calisma": kind["calisma"]}
             base["yonetici"] = {**base["yonetici"], "acik": True, "elle": False}  # toplantıda söz vermeyi moderatör yapar; seçimi izler
             config, titles = cast_to_config(members, base)
+            config = {**config, "caba": TOPLANTI_CABA}
             chat = konular.paths(KONULAR_DIR, topic["id"], room)["chat"]
             konular.kadro_save(konular.kadro_path(chat), konular.toplanti_amac(kind["id"], agenda), titles, hazir=True, tur="")
             konular.set_room_config(KONULAR_DIR, topic["id"], room, config)
         konular.toplanti_isaretle(KONULAR_DIR, topic["id"], room, kind["id"], agenda)
+        yeni_oda_isaretle(topic["id"], room)
         with odada(room_ctx(topic["id"], room)):
             append_message(
                 "claude",
@@ -8996,6 +9001,38 @@ def front_room_change(config: dict[str, Any], action: dict[str, Any]) -> tuple[d
     return new, text, after > before or loosened or destructive
 
 
+# ---- Toplantı kurulumu (0.96.0, kullanıcı 25 Ara'da sesle istedi: "toplantı başlasın, benim onayıma gerek kalmasın") ----
+# Claude köprüsünün ya da Şef'in BU OTURUMDA az önce açtığı oda ve projeye kişi eklemek kart beklemez: kurmak çağrı harcamaz,
+# konuşmayı yine kullanıcının mesajı, görev kartı ya da "Onaysız" sınırları başlatır. Bellekte durur (dosya yok): uygulama
+# yeniden başlarsa ya da süre dolarsa eski davranış (kart) sürer. Çağrı artışı mesaj başına YENI_ODA_CAGRI_MAX'a kadar kartsızdır;
+# kişi çıkarmak, çağrı sınırını gevşetmek, ayar yetkisi kapalı köprü ve sohbet okunan tur her zaman kart bekler.
+# Bu şartları gevşetmek (eski odalara, tavanı artırmak, süreyi uzatmak, çıkarmayı kartsız yapmak) "Dur ve sor" listesindedir.
+YENI_ODA_SURE = 3 * 3600
+YENI_ODA_CAGRI_MAX = 12
+YENI_ODA_ENCOK = 60
+YENI_ODALAR: dict[tuple[str, str], float] = {}
+YENI_ODA_KILIT = threading.Lock()
+
+
+def yeni_oda_isaretle(topic_id: str, room_id: str) -> None:
+    """Köprünün ya da Şef'in az önce açtığı odayı (bellekte, süreli) işaretler."""
+    if not topic_id or not room_id:
+        return
+    now = time.time()
+    with YENI_ODA_KILIT:
+        for key in [k for k, t in YENI_ODALAR.items() if now - t > YENI_ODA_SURE]:
+            del YENI_ODALAR[key]
+        while len(YENI_ODALAR) >= YENI_ODA_ENCOK:
+            del YENI_ODALAR[min(YENI_ODALAR, key=YENI_ODALAR.get)]
+        YENI_ODALAR[(topic_id, room_id)] = now
+
+
+def yeni_oda_mi(topic_id: str, room_id: str) -> bool:
+    with YENI_ODA_KILIT:
+        opened = YENI_ODALAR.get((topic_id, room_id))
+    return opened is not None and time.time() - opened <= YENI_ODA_SURE
+
+
 def front_change_room(topic_id: str, room_id: str, action: dict[str, Any], approved: bool = False, sorulsun: bool = False) -> str:
     """UYE/AYAR eylemi: onay gerekmiyorsa (ya da verildiyse) yapar, gerekiyorsa kart açar. Sohbet satırı döner."""
     entry = topic_entry(topic_id) or {"name": ""}
@@ -9004,13 +9041,21 @@ def front_change_room(topic_id: str, room_id: str, action: dict[str, Any], appro
     new, text, wants_tap = front_room_change(config, action)
     if new == config:
         return f"• {where}: {text}; değişen bir şey yok."
-    if (wants_tap or sorulsun) and not approved:
-        before, after = _config_calls(config), _config_calls(new)
+    before, after = _config_calls(config), _config_calls(new)
+    fresh = False
+    if wants_tap and not sorulsun and not approved and yeni_oda_mi(topic_id, room_id):
+        # Yalnız çağrı artışı yüzünden kart gerekiyorsa ve oda yeni açılmışsa kartsız: çıkarma ve sınır gevşetme hep kart.
+        old_cap, new_cap = config.get("sinir", 0), new.get("sinir", 0)
+        loosened = old_cap > 0 and (new_cap == 0 or new_cap > old_cap)
+        fresh = after > before and after <= YENI_ODA_CAGRI_MAX and not loosened and action.get("islem") != "cikar"
+    if (wants_tap or sorulsun) and not approved and not fresh:
         add_front_card("kadro", where, metin=text, konu=topic_id, oda=room_id, degisiklik=action, once=before, sonra=after)
         return f"• {where}: {text}. Mesaj başına en çok {before} → {after} çağrı olur; onayını bekliyorum."
     with file_lock:
         konular.set_room_config(KONULAR_DIR, topic_id, room_id, new)
     line = f"✓ {where}: {text}."
+    if fresh:
+        line += f" Yeni açılan oda: onay sormadan yaptım, mesaj başına en çok {before} → {after} çağrı olur."
     available = command_availability()
     missing = [m for m in gereken_araclar(new) if m not in gereken_araclar(config) and not available[m]["available"]]
     if missing:
@@ -16667,6 +16712,10 @@ Dosya adı: küçük harf, rakam, tire ya da nokta; .md ile biter (örnek: renk-
   ALDIM ve odanın cevabı orada görünür, süre sayılır.
 - proje_ac için Proje: satırı yeni projenin adıdır, metin gerekmez. Açılan proje sana kendiliğinden bağlanır.
   Kullanıcı "Claude oda ve proje açabilsin" demişse kartsız açılır, demediyse onay kartı çıkar.
+- Toplantı kurmak: az önce açtığın oda ya da projeye "UYE: proje | | ekle | Ad | motor | görev" ile kişi eklemek ("Claude ayarları
+  değiştirebilsin" açıksa) kart beklemez; mesaj başına en çok 12 çağrıya kadar, açtıktan sonraki 3 saat içinde. Eski odalara
+  kişi eklemek, kişi çıkarmak ve çağrı sınırını gevşetmek yine kart bekler. Toplantı odasında ekibin çabasını
+  "AYAR: proje | oda | caba | yuksek" ile yükseltebilirsin (çağrı sayısı değişmez).
 - İşlem: sohbet: odanın son mesajlarını ücretsiz iste (model çağrısı yok, kart yok). Biçim:
 
       # Sohbeti oku
@@ -17046,6 +17095,7 @@ def gelen_uygula_ac(item: dict[str, Any]) -> str:
                     raise ValueError(f"En fazla {GELEN_PROJE_MAX} proje olabilir.")
                 topic_id, room_id = konular.create_topic(KONULAR_DIR, item["proje_ad"], yapi=konular.YAPI_MODERATORLU)
                 setup_main_room(topic_id, room_id)
+                yeni_oda_isaretle(topic_id, room_id)
                 state = kopru_baglar()
                 kopru_baglar_yaz({"konular": [*state["baglar"], topic_id], "yonet": state["yonet"]})
                 result = f"“{item['proje_ad']}” projesi açıldı ve sana bağlandı. Ana oda: Ana oda. Görevleri artık bu projeye verebilirsin."
@@ -17056,7 +17106,7 @@ def gelen_uygula_ac(item: dict[str, Any]) -> str:
                 if len(topic["rooms"]) >= GELEN_ODA_MAX:
                     raise ValueError(f"Bir projede en fazla {GELEN_ODA_MAX} oda olabilir.")
                 parent = (item["ust"] or None) if topic.get("yapi") == konular.YAPI_MODERATORLU else None
-                konular.create_room(KONULAR_DIR, item["proje"], item["oda_ad"], parent)
+                yeni_oda_isaretle(item["proje"], konular.create_room(KONULAR_DIR, item["proje"], item["oda_ad"], parent))
                 result = f"“{item['proje_ad']}” projesinde “{item['oda_ad']}” odası açıldı."
     except konular.TopicError as exc:
         raise ValueError(str(exc)) from None
