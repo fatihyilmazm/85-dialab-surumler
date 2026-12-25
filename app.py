@@ -5733,7 +5733,16 @@ def _gel_testler(depo: Path) -> tuple[bool, str]:
     """Testleri uygulama koşar (model değil). Kullanıcının ev klasörüne ve verisine bakamasın diye geçici HOME."""
     home = tempfile.mkdtemp(prefix="gelistirici-home-")
     try:
-        env = {**os.environ, "HOME": home, "AI_CHAT_DATA_DIR": home, "PYTHONDONTWRITEBYTECODE": "1"}
+        # Testler kullanıcının Mac'inde koşar: gerçek `open` çağıran bir test Terminal penceresi açıp kullanıcıyı bekletir
+        # (25 Ara: bilgisayar.claude testi 4 Claude penceresi açtı). PATH'in başına hiçbir şey yapmayan bir open konur.
+        sahte = Path(home) / "sahte-bin"
+        sahte.mkdir()
+        (sahte / "open").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (sahte / "open").chmod(0o755)
+        env = {
+            **os.environ, "HOME": home, "AI_CHAT_DATA_DIR": home, "PYTHONDONTWRITEBYTECODE": "1",
+            "PATH": f"{sahte}{os.pathsep}{os.environ.get('PATH', '')}",
+        }
         code, out = _komut([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=depo, timeout=900, env=env)
     finally:
         shutil.rmtree(home, ignore_errors=True)
