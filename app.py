@@ -9040,10 +9040,14 @@ def _odasi(args: list[str], kaynak: str) -> tuple[dict[str, Any], str]:
     return topic, room
 
 
+class MesgulHata(ValueError):
+    """Başka bir iş sürdüğü için şimdi yapılamayan eylem. Onaylanan kart bunda kapanmaz, onay beklemeye döner (kayıt #5)."""
+
+
 def _bosta() -> None:
     """Model akışı sürerken oda taşınmaz, arşivlenmez. Moderatör'ün kendi turu (kendi eylem satırı) başka iş sayılmaz."""
     if run_state.snapshot()["running"] and not getattr(_YEREL, "kendi_isi", False):
-        raise ValueError("Bir iş sürüyor; bitince yap.")
+        raise MesgulHata("Bir iş sürüyor; bitince yap.")
 
 
 def _kilitli(run: Any) -> Any:
@@ -9171,7 +9175,7 @@ def _guncelle_kontrol(args, kaynak):
 def _guncelle_uygula(args, kaynak):
     def run():
         if not run_state.begin("guncelleme"):
-            raise ValueError("Bir iş sürerken güncellenemez.")
+            raise MesgulHata("Bir iş sürerken güncellenemez.")
         restarting = False
         try:
             result = guncelle.apply(ROOT, veri=DATA_DIR)
@@ -9979,7 +9983,7 @@ def _geri_al(args, kaynak):
 
     def run():
         if not run_state.begin("geri-al"):
-            raise ValueError("Bir iş sürerken geri dönülemez.")
+            raise MesgulHata("Bir iş sürerken geri dönülemez.")
         restarting = False
         try:
             guncelle.rollback(ROOT)
@@ -10832,15 +10836,23 @@ def yonet_calistir(action: dict[str, Any], kaynak: str = "moderator", onayli: bo
             _YEREL.kendi_isi = False
         line = f"✓ Yapıldı: {text}" if onayli else f"✓ {text}"
         return line + (f": {extra}." if isinstance(extra, str) and extra else ".")
+    except MesgulHata as exc:
+        if onayli:
+            raise  # onaylı kart "yapıldı" diye kapanmasın: front_yonet_uygula kartı onay beklemeye geri verir
+        return f"• Yapamadım ({name}): {temiz_hata(exc)}"
     except (ValueError, RuntimeError, OSError, konular.TopicError) as exc:
         return f"• Yapamadım ({name}): {temiz_hata(exc)}"
 
 
 def front_yonet_uygula(card: dict[str, Any]) -> str:
-    """Onaylanan ayar kartı: yeniden doğrulayıp yapar; köprüden gelmişse sonucu köprüye de yazar."""
+    """Onaylanan ayar kartı: yeniden doğrulayıp yapar; köprüden gelmişse sonucu köprüye de yazar.
+    Başka bir iş sürüyorsa (MesgulHata) hiçbir şey yapılmaz, kart onay beklemeye döner ve hata yukarı gider."""
     kaynak = card.get("kaynak", "moderator")
     try:
         line = yonet_calistir(card["degisiklik"], kaynak, onayli=True)
+    except MesgulHata:
+        set_front_card(card["id"], "bekliyor")
+        raise
     except Exception as exc:  # bozuk kart sunucuyu düşürmesin
         line = f"• Yapamadım: {temiz_hata(exc)}"
     set_front_card(card["id"], "yapildi")
@@ -19355,7 +19367,11 @@ class AppHandler(BaseHTTPRequestHandler):
             if claimed is None:
                 self.send_json({"error": "Bu kart onay beklemiyor."}, HTTPStatus.BAD_REQUEST)
                 return
-            line = front_yonet_uygula(claimed)
+            try:
+                line = front_yonet_uygula(claimed)
+            except MesgulHata:  # kart onay beklemeye döndü; iş bitince yeniden basılır
+                self.send_json({"error": "Bir iş sürüyor; bitince Uygula'ya bas."}, HTTPStatus.CONFLICT)
+                return
             self.send_json({**front_payload(), "not": line})
             return
         if card["tur"] not in ("gorev", "gelistirme", "arastirma") or card.get("durum") != "bekliyor":

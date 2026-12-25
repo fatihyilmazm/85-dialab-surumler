@@ -430,6 +430,8 @@ window.DIL_EN = {
 "Bir iş sürüyor; bitince başlat.": "A task is running; start it when it's done.",
 "Bir iş sürüyor; bitince dene.": "A task is running; try again when it's done.",
 "Bir iş sürüyor; bitince kur.": "A task is running; set it up when it's done.",
+"Bir iş sürüyor; bitince Uygula'ya bas.": "A task is running; press Apply when it's done.",
+"Bir iş sürüyor; bitince onayla.": "A task is running; approve when it's done.",
 "Bir işlem sürüyor; bitince yaz.": "An action is running; write when it's done.",
 "Bir kez daha deniyorum.": "Trying once more.",
 "Bir konunun ana odasına belirli saatte kendiliğinden mesaj gider ve ekip çalışır; sonunda söz sende olur. Yalnız uygulama açıkken çalışır. Sen yazarken ya da başka iş sürerken başlamaz. Çağrı sınırını aşmaz, onay beklemez: aşacak adım sınıra indirilir ya da atlanır. Her tur kredi harcar; kapatınca durur.": "A topic's main room gets a message automatically at a set time and the team works; at the end, the floor is yours. It only runs while the app is open. It doesn't start while you are typing or other work is running. It does not exceed the call limit or wait for approval: a step that would go over is trimmed or skipped. Each round spends credit; it stops when you close the app.",
