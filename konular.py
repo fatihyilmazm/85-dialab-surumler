@@ -3495,6 +3495,95 @@ def acilis_hafta_metni(hafta: dict, kisiler: list[tuple[str, int, int]]) -> str:
     return text + " Ayrıntı Ayarlar › Kullanım'da."
 
 
+# Skill denetimi (0.106.0): `claude -p "/skill-doctor"` Mac'te model çağırmaz (maliyet 0). Çıktı bir tablodur (skill, kaynak, bağlam,
+# 7 günlük token, kullanım, son kullanım). Burada yalnız okunur ve haftalık özete tek satır yapılır; biçim değişirse satır yazılmaz.
+SKILL_SATIRI = re.compile(
+    r"^\s*(?P<ad>\S+)\s+(?P<kaynak>\S.*?)\s+(?P<baglam>~\s*[\d.,]+k?|-)\s+(?P<token>\S+)\s+(?P<kez>\d+)\s*[×x]\s+(?P<son>\S.*?)\s*$"
+)
+SKILL_SURELER = {"second": 0, "minute": 0, "hour": 0, "day": 1, "week": 7, "month": 30, "year": 365}
+SKILL_SATIR_EN_COK = 400
+
+
+def _skill_gun(son: str) -> int | None:
+    """"never" -> None (hiç), "today" -> 0, "8 days" -> 8, "6 weeks" -> 42; anlaşılmayan yazı -> -1 (bilinmiyor, kullanılmamış SAYILMAZ)."""
+    text = son.strip().lower()
+    if text == "never":
+        return None
+    if text in ("today", "just now", "now"):
+        return 0
+    if text == "yesterday":
+        return 1
+    found = re.fullmatch(r"(?:about |over |almost )?(\d+)\s*(second|minute|hour|day|week|month|year)s?(?: ago)?", text)
+    if found:
+        return int(found.group(1)) * SKILL_SURELER[found.group(2)]
+    return -1
+
+
+def skill_doktor_ayikla(text: str) -> list[dict]:
+    """`/skill-doctor` tablosunu satırlara çevirir: {ad, kaynak, baglam, kez, gun}. Başlık satırı yoksa ya da metin tablo değilse boş liste;
+    hiçbir zaman hata vermez. baglam 0 = skill listede yok, hiçbir şey harcamaz."""
+    if not isinstance(text, str):
+        return []
+    lines = text.splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if all(word in line.lower() for word in ("skill", "source", "context", "last used"))),
+        None,
+    )
+    if start is None:
+        return []
+    rows: list[dict] = []
+    for line in lines[start + 1 : start + 1 + SKILL_SATIR_EN_COK]:
+        found = SKILL_SATIRI.match(line)
+        if found is None:
+            if rows:
+                break  # tablo boş satırla ya da açıklamayla biter
+            continue
+        raw = found.group("baglam")
+        if raw == "-":
+            baglam = 0
+        else:
+            number = raw.lstrip("~").strip()
+            try:
+                baglam = int(float(number[:-1].replace(",", ".")) * 1000) if number.endswith("k") else int(number.replace(",", "").replace(".", ""))
+            except ValueError:
+                continue
+        rows.append(
+            {
+                "ad": found.group("ad"),
+                "kaynak": found.group("kaynak"),
+                "baglam": baglam,
+                "kez": int(found.group("kez")),
+                "gun": _skill_gun(found.group("son")),
+            }
+        )
+    return rows
+
+
+def _skill_adi(ad: object) -> str:
+    return re.sub(r"[^\w:.\-]", "", str(ad))[:40] or "?"
+
+
+def skill_hatirlatma_metni(rows: list[dict], esik_gun: int = 30) -> str:
+    """Haftalık özetin skill satırı: listede yer tutan (bağlamı > 0) ve `esik_gun` gündür ya da hiç kullanılmamış skill'ler; yoksa "".
+    Adlar tablodan gelir: yalnız harf, rakam ve `:.-_` kalır, tek satır olur. Dialab bunları kapatamaz, yolunu söyler."""
+    unused = [
+        row
+        for row in rows
+        if isinstance(row, dict)
+        and row.get("baglam", 0) > 0
+        and (row.get("gun") is None or row.get("gun", -1) >= esik_gun)
+    ]
+    if not unused:
+        return ""
+    total = sum(row["baglam"] for row in unused)
+    biggest = sorted(unused, key=lambda row: -row["baglam"])[:3]
+    names = ", ".join(f"{_skill_adi(row['ad'])} ({_binlik(row['baglam'])})" for row in biggest)
+    return (
+        f"Skill denetimi: {len(unused)} skill son {esik_gun} günde kullanılmadı ve her çağrıda toplam ~{_binlik(total)} token tutuyor. "
+        f"En büyükleri: {names}. Dialab bunları kapatamaz: hesap skill'lerini claude.ai › Ayarlar'dan, eklentileri Claude Code'da /plugin ile sen kapatabilirsin."
+    )
+
+
 def acilis_istemi(sapma: dict, kisiler: list[tuple[str, int, int]], yapay_zeka: str) -> str:
     """Aykırı günde Şef'e tek çağrı (Şef nöbeti açıksa): yalnız sayılar ve kişi adları gider; sohbet, belge ve not ASLA.
     Çıktı iki satırdır (SORUN, ÇÖZÜM), `sef_nobet_ayikla` ile okunur; hiçbir eylem satırı çalıştırılmaz."""

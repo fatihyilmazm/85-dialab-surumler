@@ -6899,7 +6899,11 @@ GELISTIRICI_KOMUTLAR: dict[str, list[str]] = {
     "claude": _command_from_env(
         "gelistirici_claude",
         [
-            "claude", "-p", "--no-session-persistence", "--permission-mode", "acceptEdits",
+            "claude", "-p", "--no-session-persistence",
+            # Hesabın claude.ai bağlayıcıları ve yerel MCP sunucuları yüklenmez (0.106.0; Mac'te ölçüldü: çağrı başına ~3,5-5,4k token az).
+            # Değişken sayıda değer alan bayraklardan ÖNCE durur; deponun kendi skill'leri (`.claude/skills`) yüklenmeye devam eder.
+            "--strict-mcp-config",
+            "--permission-mode", "acceptEdits",
             "--disallowedTools", "WebFetch", "WebSearch",
             "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", "Bash(python3:*)", "Bash(git diff:*)", "Bash(git status:*)",
         ],
@@ -12498,6 +12502,45 @@ def sef_oda_nobet_calis(oda: Oda, engine: str, prompt: str, nth: int) -> None:
 # haftalık kısa özet. Yorum (1 çağrı) yalnız Şef nöbeti AÇIKSA, aykırı günde ve nöbetin günlük sınırı içinde; yalnız sayılar ve kişi
 # adları gider, öğüt yazar, hiçbir şey çalıştırmaz. `YONET: uygulama.acilis | ac|kapat` ile susturulur (varsayılan açık, kartsız).
 ACILIS_TUR = 900  # sn: kodla bakış 15 dakikada bir
+SKILL_DOKTOR_SURE = 30  # sn: `claude -p /skill-doctor` Mac'te ~1 sn sürer; takılırsa bırakılır
+
+
+def skill_doktor_calistir() -> str:
+    """Haftalık skill satırı için `claude -p "/skill-doctor"` çıktısı (0.106.0). Model çağırmaz (Mac'te ölçüldü: maliyet 0); kabuk yok, boş geçici
+    klasörde, stdin kapalı, `SKILL_DOKTOR_SURE` sn sınırlı. Claude yoksa, komut AI_CHAT_CLAUDE_CMD ile değiştirilmişse (kullanıcı kendisi bilir),
+    hata verirse ya da takılırsa "" döner: satır yazılmaz, özet bozulmaz."""
+    if os.environ.get("AI_CHAT_CLAUDE_CMD"):
+        return ""
+    extend_path()
+    path = shutil.which("claude")
+    if path is None:
+        return ""
+    scratch = tempfile.mkdtemp(prefix="yazi-odasi-skill-")
+    try:
+        process = subprocess.Popen(
+            [path, "-p", "/skill-doctor", "--no-session-persistence"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,  # oturum süresi uyarısı stderr'e gider
+            cwd=scratch,
+            start_new_session=True,
+        )
+        try:
+            out, _ = process.communicate(timeout=SKILL_DOKTOR_SURE)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            process.communicate()
+            return ""
+        if process.returncode != 0:
+            return ""
+        return out.decode("utf-8", "replace")[:20000]
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def acilis_adim(simdi: float | None = None) -> str:
@@ -12531,7 +12574,13 @@ def acilis_adim(simdi: float | None = None) -> str:
             sef_yaz(acilis_hafta=due)
             wrote.append("hafta")
             try:
-                front_post(konular.acilis_hafta_metni(week, konular.kullanim_kisiler(KULLANIM_FILE, today, 7)))
+                text = konular.acilis_hafta_metni(week, konular.kullanim_kisiler(KULLANIM_FILE, today, 7))
+                try:  # skill satırı (0.106.0): kodla okunur, model çağrısı yok; olmazsa özet yine yazılır
+                    line = konular.skill_hatirlatma_metni(konular.skill_doktor_ayikla(skill_doktor_calistir()))
+                except Exception as exc:  # noqa: BLE001 - yardımcı satır özeti hiçbir zaman düşürmez
+                    line = ""
+                    hata_kaydet("moderatör", f"Skill denetimi okunamadı: {exc}")
+                front_post(text + ("\n" + line if line else ""))
             except (OSError, ValueError, RuntimeError, konular.TopicError) as exc:
                 hata_kaydet("moderatör", f"Haftalık özet yazılamadı: {exc}")
     return "+".join(wrote)
