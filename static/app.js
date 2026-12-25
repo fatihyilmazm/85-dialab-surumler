@@ -5897,6 +5897,7 @@ function showAppSection(sec) {
   appSettings.title.textContent = section.dataset.title;
   asSay("");
   if (appSettings.current === "kullanim") refreshUsage();
+  if (appSettings.current === "kullanim" && typeof window.yukAyarYukle === "function") window.yukAyarYukle();
   if (appSettings.current === "zamanli") refreshZamanli();
   if (appSettings.current === "ogrenilen") refreshOgrenilen();
   if (appSettings.current === "resolve" && typeof window.resolveAyarYukle === "function") window.resolveAyarYukle();
