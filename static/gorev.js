@@ -226,18 +226,33 @@
       const sohbetYazi = document.createElement("span");
       sohbetYazi.textContent = "Sohbeti paylaş";
       sohbetEtiket.append(sohbetKutu, sohbetYazi);
+      const aynaEtiket = document.createElement("label");
+      aynaEtiket.className = "check-line gorev-oto-etiket";
+      aynaEtiket.title = "Açıkken bağlı Claude projesi konuşmasının kısa halini bu projenin odasına yazabilir. Model çağrılmaz, çağrı harcanmaz.";
+      const aynaKutu = document.createElement("input");
+      aynaKutu.type = "checkbox";
+      aynaKutu.className = "gorev-ayna";
+      aynaKutu.checked = Boolean(proje.bagli && proje.ayna);
+      aynaKutu.disabled = !proje.bagli;
+      aynaKutu.dataset.id = proje.id;
+      const aynaYazi = document.createElement("span");
+      aynaYazi.textContent = "Eş oda";
+      aynaEtiket.append(aynaKutu, aynaYazi);
       kutu.addEventListener("change", () => {
         otoKutu.disabled = !kutu.checked;
         sohbetKutu.disabled = !kutu.checked;
+        aynaKutu.disabled = !kutu.checked;
         if (!kutu.checked) {
           otoKutu.checked = false;
           sohbetKutu.checked = false;
+          aynaKutu.checked = false;
         }
         baglarKaydet();
       });
       otoKutu.addEventListener("change", baglarKaydet);
       sohbetKutu.addEventListener("change", baglarKaydet);
-      satir.append(etiket, otoEtiket, sohbetEtiket);
+      aynaKutu.addEventListener("change", baglarKaydet);
+      satir.append(etiket, otoEtiket, sohbetEtiket, aynaEtiket);
       el.baglar.append(satir);
     }
   }
@@ -290,7 +305,8 @@
     const konular = [...el.baglar.querySelectorAll("input.gorev-bagli")].filter((k) => k.checked).map((k) => k.dataset.id);
     const oto = [...el.baglar.querySelectorAll("input.gorev-oto")].filter((k) => k.checked && konular.includes(k.dataset.id)).map((k) => k.dataset.id);
     const sohbet = [...el.baglar.querySelectorAll("input.gorev-sohbet")].filter((k) => k.checked && konular.includes(k.dataset.id)).map((k) => k.dataset.id);
-    const govde = { islem: "baglar", konular, oto, sohbet, yonet: el.yonet.checked, ayar: el.ayar.checked };
+    const ayna = [...el.baglar.querySelectorAll("input.gorev-ayna")].filter((k) => k.checked && konular.includes(k.dataset.id)).map((k) => k.dataset.id);
+    const govde = { islem: "baglar", konular, oto, sohbet, ayna, yonet: el.yonet.checked, ayar: el.ayar.checked };
     if (el.gunluk && el.gunluk.value !== "") {
       const gunluk = Number(el.gunluk.value);
       if (!Number.isInteger(gunluk) || gunluk < 0 || gunluk > 500) {

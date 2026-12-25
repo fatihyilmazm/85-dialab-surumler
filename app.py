@@ -10611,11 +10611,12 @@ def _arac_oku(args, kaynak):
 def _bag_yaz(**degisen: Any) -> None:
     state = kopru_baglar()
     body = {"konular": state["baglar"], "yonet": state["yonet"], "oto": state["oto"], "gunluk": state["gunluk"],
-            "ayar": state["ayar"], "sohbet": state["sohbet"], **degisen}
+            "ayar": state["ayar"], "sohbet": state["sohbet"], "ayna": state["ayna"], **degisen}
     alive = {t["id"] for t in konular.list_all(KONULAR_DIR) if gelen_baglanabilir(t)}  # arşivlenen bağ düşer
     body["konular"] = [i for i in body["konular"] if i in alive]
     body["oto"] = [i for i in body["oto"] if i in body["konular"]]
     body["sohbet"] = [i for i in body["sohbet"] if i in body["konular"]]
+    body["ayna"] = [i for i in body["ayna"] if i in body["konular"]]
     kopru_baglar_yaz(body)
 
 
@@ -10670,6 +10671,20 @@ def _kopru_sohbet(args, kaynak):
         _bag_yaz(sohbet=others + [topic["id"]] if on else others)
 
     return f"{topic['name']}: sohbet Claude ile {'paylaşılsın' if on else 'paylaşılmasın'}", on, run
+
+
+def _kopru_ayna(args, kaynak):
+    """Eş oda aynası (0.104.0): bağlı Claude projesi konuşmasının kısa halini odaya yazabilsin. Açmak her zaman kart (kapatmak hemen)."""
+    topic, on = _projesi(args, "moderator"), _acik(args, 1)
+    if on and topic["id"] not in kopru_baglar()["baglar"]:
+        raise ValueError(f"Önce {topic['name']} projesini Claude'a bağla.")
+
+    @_kilitli
+    def run():
+        others = [i for i in kopru_baglar()["ayna"] if i != topic["id"]]
+        _bag_yaz(ayna=others + [topic["id"]] if on else others)
+
+    return f"{topic['name']}: Claude'un konuşması odaya {'yazılsın' if on else 'yazılmasın'} (eş oda)", on, run
 
 
 def _kopru_gunluk(args, kaynak):
@@ -11630,7 +11645,7 @@ _yonet("uygulama.sef_nobet", "ac|kapat", _sef_nobet, ayricalik=True)
 _yonet("uygulama.acilis", "ac|kapat", _acilis_ayari)
 _yonet("uygulama.vekil", "ac|kapat", _sef_vekil, ayricalik=True)
 _yonet("uygulama.yedek", "claude|gpt|gemini, ac|kapat", _yedek_ayari, ayricalik=True)
-_yonet("uygulama.yuk", "Claude yükü dengeli|koru|cok_koru, proje", _yuk_ayari, ayricalik=True)
+_yonet("uygulama.yuk", "Claude: dengeli|koru|cok_koru, proje", _yuk_ayari, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
 _yonet("uygulama.guncelle_uygula", "", _guncelle_uygula, risk="o")
 _yonet("uygulama.klasor_ac", "", _klasor_ac)
@@ -11668,11 +11683,12 @@ _yonet("resolve.ayar", "acik|bu_konu|zincir|kisiler|serbest|oto, değer, proje(b
 _yonet("resolve.oku", "", _resolve_oku, okuma=True)
 _yonet("arac.ayar", "|".join(konular.ARAC_KATALOG) + ", acik|bu_konu|klasor|motor, değer, proje(bu_konu)", _arac_ayar, ayricalik=True)
 _yonet("arac.oku", "|".join(konular.ARAC_KATALOG), _arac_oku, okuma=True)
-_yonet("kopru.klasor", "tam yol | kapat", _kopru_klasor, ayricalik=True)
+_yonet("kopru.klasor", "yol | kapat", _kopru_klasor, ayricalik=True)
 _yonet("kopru.bagla", "proje", _kopru_bagla, ayricalik=True)
 _yonet("kopru.coz", "proje", _kopru_coz)
 _yonet("kopru.onaysiz", "proje, ac|kapat", _kopru_onaysiz, ayricalik=True)
 _yonet("kopru.sohbet", "proje, ac|kapat", _kopru_sohbet, ayricalik=True)
+_yonet("kopru.ayna", "proje, ac|kapat", _kopru_ayna, ayricalik=True)
 _yonet("kopru.gunluk", "sayı", _kopru_gunluk, ayricalik=True)
 _yonet("kopru.oda_proje_ac", "ac|kapat", _kopru_izin("yonet", "Claude oda ve proje açabilsin"), ayricalik=True)
 _yonet("kopru.ayar_yetkisi", "ac|kapat", _kopru_izin("ayar", "Claude ayarları değiştirebilsin"), ayricalik=True)
@@ -11683,8 +11699,8 @@ _yonet("telsiz.ad_sil", "ad", _telsiz_ad_sil, risk="o")
 _yonet("telsiz.rol", "ad, rol, insan", _telsiz_rol)
 _yonet("telsiz.durum", "", _telsiz_durum)
 _yonet("telsiz.ayar", "bildirim|tekrar|nobetci, ac|kapat", _telsiz_ayar, ayricalik=True)
-_yonet("telsiz.tekrar", "no ya da sonu: 2301-01", _telsiz_tekrar, risk="o")
-_yonet("telsiz.devret", "no, yeni ad", _telsiz_devret, risk="o")
+_yonet("telsiz.tekrar", "no ya da sonu", _telsiz_tekrar, risk="o")
+_yonet("telsiz.devret", "no, ad", _telsiz_devret, risk="o")
 _yonet("yedek.simdi", "", _yedek_simdi, ayricalik=True)
 _yonet("yedek.durum", "", _yedek_durum, okuma=True)
 _yonet("gelistirici.ayar", "acik|motor|yayin|gemini_kod, değer", _gel_ayar, ayricalik=True)
@@ -17627,6 +17643,9 @@ GELEN_SOHBET_SON = 20
 GELEN_SOHBET_SON_MAX = 60
 GELEN_SOHBET_SAATTE = 30
 GELEN_SOHBET: list[float] = []
+GELEN_AYNA_MESAJ = 1_500  # eş oda aynası (0.104.0): tek notun en çok karakteri; fazlası kesilir (oda ekibi bu metni her çağrıda okur)
+GELEN_AYNA_SAATTE = 120
+GELEN_AYNA: list[float] = []
 TUR_KULLANICI_MAX = 300
 TUR_SON_SOZ_MAX = 700
 
@@ -17739,6 +17758,35 @@ def gelen_sohbet_yaz(item: dict[str, Any]) -> str | None:
     return kopru_yaz("sohbet", f"Sohbet: {item['oda_ad']} (son {len(chosen)} mesaj)", head_text + body_text, gorev=item["id"], yer=item["proje_ad"])
 
 
+def gelen_ayna_hakki() -> bool:
+    now = time.time()
+    GELEN_AYNA[:] = [t for t in GELEN_AYNA if now - t < 3600]
+    if len(GELEN_AYNA) >= GELEN_AYNA_SAATTE:
+        return False
+    GELEN_AYNA.append(now)
+    return True
+
+
+def gelen_ayna_etiket(ad: str) -> str:
+    """Odada konuşan adı: projenin adı (köşeli parantez ve nokta sohbet başlığını bozmasın)."""
+    return re.sub(r"\s+", " ", re.sub(r"[\[\]\n·]", " ", ad)).strip()[:30] or "Claude projesi"
+
+
+def gelen_ayna_yaz(item: dict[str, Any]) -> bool:
+    """Eş oda aynası (0.104.0): bağlı Claude projesinin konuşmasının kısa halini odanın sohbetine yazar. Model çağrısı, kart,
+    iş ve çağrı sayacı YOK. Mesaj projenin adıyla Claude mesajı olarak yazılır: kullanıcının kendi sözü ya da onayı sayılmaz."""
+    text = item["metin"].strip()
+    if len(text) > GELEN_AYNA_MESAJ:
+        text = text[:GELEN_AYNA_MESAJ].rstrip() + " … (kesildi)"
+    try:
+        room = room_ctx(item["proje"], item["oda"])
+        with odada(room):
+            append_message("claude", text, label=gelen_ayna_etiket(item["proje_ad"]))
+    except (OSError, ValueError, konular.TopicError):
+        return False
+    return True
+
+
 # ---- Gelen kutusu (0.36.0): Claude projesi köprü klasörüne görev bırakır, uygulama kullanıcının onayıyla işler ----
 # Klasör: <köprü klasörü>/gelen/<ad>.md. Uygulama yalnız bu klasöre bakar, dosyayı VERİ sayar (komut değil): kullanıcıya bir
 # kart gösterir, "Gönder" demeden hiçbir yapay zekâ çağrısı yapılmaz. TEK İSTİSNA (0.37.0, varsayılan kapalı): kullanıcının
@@ -17764,7 +17812,7 @@ GELEN_OTO_GOREV_MAX = 30  # kartsız çalışan tek görevin en çok çağrısı
 GELEN_OTO_GUNLUK = 200  # kartsız görevlerin günlük çağrı üst sınırı (varsayılan; kullanıcı Ayarlar'dan değiştirir)
 GELEN_OTO_GUNLUK_MAX = 500
 GELEN_OTO_SAYAC = "kopru_oto_sayac.json"
-GELEN_ISLEMLER = {"gorev": "gorev", "odaac": "oda_ac", "projeac": "proje_ac", "yonet": "yonet", "ayar": "yonet", "sohbet": "sohbet"}
+GELEN_ISLEMLER = {"gorev": "gorev", "odaac": "oda_ac", "projeac": "proje_ac", "yonet": "yonet", "ayar": "yonet", "sohbet": "sohbet", "ayna": "ayna"}
 GELEN_YONET_MAX = 20  # tek dosyadaki en çok ayar satırı
 GELEN_YONET_SAATTE = 60  # köprüden saatte en çok ayar satırı
 YONET_KOPRU_SAATI: list[float] = []
@@ -17797,7 +17845,7 @@ Dosya adı: küçük harf, rakam, tire ya da nokta; .md ile biter (örnek: renk-
 - Oda: boşsa projenin ana odası. oda_ac için yeni odanın adı; Üst: satırı üst oda (boşsa ana oda).
 - Kime: boşsa odadaki ekip çalışır (yönetici kimin konuşacağını seçer). Bir kişi yazarsan yalnız o konuşur, çağrı en az olur.
 - Yanıt: evet (varsayılan) ise ekibin yanıtı bir üst klasöre -yanit.md olarak yazılır; içindeki "Görev: dosya-adı" satırı eşleştirir.
-- Kimden: ZORUNLU (yalnız İşlem: görev için). Çağrı adın, yani hangi claude.ai projesisin (küçük harf, rakam, tire; örnek: renk, merkez). Yazmazsan ya da çağrı adı değilse görev reddedilir, nedeni -islem.md'de yazar; satırı ekleyip aynı görevi yeniden bırak. Böylece kartta ve Sistem ekranında kimin yazdığı bilinir. Her görev telsiz defterine de (telsiz/ klasörü, telsiz/NASIL.md) numara alır;
+- Kimden: ZORUNLU (İşlem: görev ve ayna için). Çağrı adın, yani hangi claude.ai projesisin (küçük harf, rakam, tire; örnek: renk, merkez). Yazmazsan ya da çağrı adı değilse görev reddedilir, nedeni -islem.md'de yazar; satırı ekleyip aynı görevi yeniden bırak. Böylece kartta ve Sistem ekranında kimin yazdığı bilinir. Her görev telsiz defterine de (telsiz/ klasörü, telsiz/NASIL.md) numara alır;
   ALDIM ve odanın cevabı orada görünür, süre sayılır.
 - proje_ac için Proje: satırı yeni projenin adıdır, metin gerekmez. Açılan proje sana kendiliğinden bağlanır.
   Kullanıcı "Claude oda ve proje açabilsin" demişse kartsız açılır, demediyse onay kartı çıkar.
@@ -17816,6 +17864,20 @@ Dosya adı: küçük harf, rakam, tire ya da nokta; .md ile biter (örnek: renk-
   Yalnız kullanıcı o projede "Sohbeti paylaş"ı açtıysa çalışır (DURUM.md hangi projelerde açık olduğunu yazar); kapalıysa
   dosya reddedilir. En çok 60 mesaj ve yaklaşık 24.000 karakter gelir, sonuç bir üst klasöre -sohbet.md olarak yazılır
   (saatte en çok 30 istek). Belge içerikleri hiçbir zaman gelmez.
+- İşlem: ayna (eş oda): konuşmanın kısa halini projenin odasına yaz. Model çağrısı yok, kart yok, çağrı harcanmaz. Her tur sonunda bir dosya bırak:
+
+      # Tur özeti
+      İşlem: ayna
+      Proje: Color Lab
+      Oda: Ana oda
+      Kimden: renk
+
+      Kullanıcı: söylediğinin kısa hali.
+      Claude: yanıtının kısa hali.
+
+  Yalnız kullanıcı o projede "Eş oda"yı açtıysa çalışır (DURUM.md açık mı kapalı mı yazar); kapalıysa dosya reddedilir. Not odada
+  projenin adıyla bir Claude mesajı olarak görünür: kullanıcının kendi sözü ya da onayı sayılmaz. En çok 1.500 karakter (fazlası
+  kesilir), saatte en çok 120 not. Oda ekibi bu metni her çağrıda okur: kısa tut, belge içeriği ve gizli bilgi yazma.
 - Sohbet paylaşılan projelerde her tur bitince uygulama kendiliğinden kısa bir -tur.md yazar (kim konuştu, harcanan çağrı,
   son söz). Bunlar SON.md'de görünür; krediyi korumak için yalnız yeni olanlara bak, tam sohbeti yalnız gerekince iste.
 
@@ -17903,7 +17965,7 @@ def gelen_ayikla(text: str) -> dict[str, Any]:
     raw_op = header.get("islem") or "görev"
     op = GELEN_ISLEMLER.get(konular._ad_anahtar(raw_op))
     if op is None:
-        raise ValueError(f"İşlem tanınmadı: “{raw_op}”. Geçerli işlemler: görev, oda_ac, proje_ac, yonet, sohbet.")
+        raise ValueError(f"İşlem tanınmadı: “{raw_op}”. Geçerli işlemler: görev, oda_ac, proje_ac, yonet, sohbet, ayna.")
     answer = konular._ad_anahtar(header.get("yanit") or "evet")
     if answer not in ("evet", "hayir"):
         raise ValueError("Yanıt satırı evet ya da hayır olmalı.")
@@ -17911,6 +17973,8 @@ def gelen_ayikla(text: str) -> dict[str, Any]:
         raise ValueError("Ayar satırı yok: boş bir satır bırakıp YONET, UYE, AYAR ya da ÇÖZÜLDÜ satırlarını yaz.")
     if op == "gorev" and len(body) < 3:
         raise ValueError("Görev için metin yok: ayar satırlarından sonra bir boş satır bırakıp görevi yaz.")
+    if op == "ayna" and len(body) < 3:
+        raise ValueError("Ayna için metin yok: ayar satırlarından sonra bir boş satır bırakıp konuşmanın kısa halini yaz.")
     last = GELEN_SOHBET_SON
     if header.get("son"):
         if not re.fullmatch(r"\d{1,3}", header["son"]) or not 1 <= int(header["son"]) <= GELEN_SOHBET_SON_MAX:
@@ -17948,7 +18012,9 @@ def kopru_baglar() -> dict[str, Any]:
     daily = daily if isinstance(daily, int) and not isinstance(daily, bool) and 0 <= daily <= GELEN_OTO_GUNLUK_MAX else GELEN_OTO_GUNLUK
     share = raw.get("sohbet")
     share = [i for i in share if isinstance(i, str) and i in ids] if isinstance(share, list) else []
-    return {"baglar": ids, "yonet": raw.get("yonet") is True, "oto": auto, "gunluk": daily, "ayar": settings_ok, "sohbet": share}
+    mirror = raw.get("ayna")  # 0.104.0: eş oda aynası; anahtarı olmayan eski dosyada hiçbir proje aynalanmaz
+    mirror = [i for i in mirror if isinstance(i, str) and i in ids] if isinstance(mirror, list) else []
+    return {"baglar": ids, "yonet": raw.get("yonet") is True, "oto": auto, "gunluk": daily, "ayar": settings_ok, "sohbet": share, "ayna": mirror}
 
 
 def gelen_baglanabilir(topic: dict[str, Any]) -> bool:
@@ -17971,6 +18037,9 @@ def kopru_baglar_yaz(body: Any) -> dict[str, Any]:
     share = body["sohbet"] if "sohbet" in body else [i for i in before["sohbet"] if i in ids]
     if not isinstance(share, list) or not all(isinstance(i, str) for i in share) or not set(share) <= set(ids):
         raise ValueError("Sohbeti paylaşılacak projeler önce Claude'a bağlı olmalı.")
+    mirror = body["ayna"] if "ayna" in body else [i for i in before["ayna"] if i in ids]
+    if not isinstance(mirror, list) or not all(isinstance(i, str) for i in mirror) or not set(mirror) <= set(ids):
+        raise ValueError("Eş odası aynalanacak projeler önce Claude'a bağlı olmalı.")
     daily = body.get("gunluk", before["gunluk"])
     if not isinstance(daily, int) or isinstance(daily, bool) or not 0 <= daily <= GELEN_OTO_GUNLUK_MAX:
         raise ValueError(f"Günlük çağrı sınırı 0 ile {GELEN_OTO_GUNLUK_MAX} arasında bir sayı olmalı.")
@@ -17991,6 +18060,7 @@ def kopru_baglar_yaz(body: Any) -> dict[str, Any]:
             "gunluk": daily,
             "ayar": settings_ok,
             "sohbet": list(dict.fromkeys(share)),
+            "ayna": list(dict.fromkeys(mirror)),
         },
     )
     closed = [i for i in before["sohbet"] if i not in share]
@@ -18055,7 +18125,7 @@ def gelen_kimden_hatasi(ham: str, mcp: bool = False) -> str:
     return (
         f"{neden} Görev reddedildi, hiçbir şey çalışmadı. Düzeltmek için aynı görevi başlık satırlarına “Kimden: <çağrı adın>” ekleyerek "
         "yeniden bırak (örnek: Kimden: renk). Çağrı adın, hangi claude.ai projesisen odur (örnek: renk, merkez, dialab); bilmiyorsan kullanıcıya sor. "
-        "Yalnız İşlem: görev için gerekir."
+        "İşlem: görev ve ayna için gerekir."
     )
 
 
@@ -18071,7 +18141,7 @@ def gelen_yukle(path: Path, baglar: dict[str, Any], topics: list[dict[str, Any]]
         raise ValueError("Dosya UTF-8 metin olmalı.") from None
     item = gelen_ayikla(text)
     ham = item.pop("kimden_ham", "")
-    if item["islem"] == "gorev" and not item["kimden"]:  # 0.103.0: her görev kimin yazdığını söyler
+    if item["islem"] in ("gorev", "ayna") and not item["kimden"]:  # 0.103.0: her görev kimin yazdığını söyler (0.104.0: ayna da)
         raise ValueError(gelen_kimden_hatasi(ham))
     item.update(id=path.stem, ozet=hashlib.sha256(raw).hexdigest()[:16], zaman=stat.st_mtime, telsiz=telsiz_gorev_no(path.stem))
     item["baslik"] = item["baslik"] or path.stem
@@ -18114,6 +18184,15 @@ def gelen_yukle(path: Path, baglar: dict[str, Any], topics: list[dict[str, Any]]
             raise ValueError(
                 f"“{topic['name']}” projesinde sohbet paylaşımı kapalı. Kullanıcı Ayarlar › Resolve köprüsü › Claude'a bağlı projeler "
                 "bölümünde ya da sohbetin altındaki Bağla menüsünde \"Sohbeti paylaş\"ı açmalı."
+            )
+        room = find(item["oda"]) if item["oda"] else (topic.get("ana_oda") or topic["rooms"][0]["id"])
+        item.update(oda=room, oda_ad=rooms[room], ust="", ust_ad="")
+        return item
+    if item["islem"] == "ayna":
+        if topic["id"] not in baglar["ayna"]:
+            raise ValueError(
+                f"“{topic['name']}” projesinde Eş oda kapalı. Kullanıcı Ayarlar › Köprü bölümünde projenin “Eş oda” kutusunu açmalı "
+                "(ya da Şef'e “eş odayı aç” demeli); açılınca yeniden bırak."
             )
         room = find(item["oda"]) if item["oda"] else (topic.get("ana_oda") or topic["rooms"][0]["id"])
         item.update(oda=room, oda_ad=rooms[room], ust="", ust_ad="")
@@ -18305,6 +18384,14 @@ def gelen_tara(tekrar_atla: bool = False) -> list[dict[str, Any]]:
                     else:
                         gelen_tasi(path, "islendi")
                     continue
+                if item["islem"] == "ayna":
+                    if not gelen_ayna_hakki():
+                        gelen_tasi(path, "reddedildi", f"Saatte en çok {GELEN_AYNA_SAATTE} ayna notu işlenir; sonra yeniden dene.")
+                    elif not gelen_ayna_yaz(item):
+                        gelen_tasi(path, "reddedildi", "Not odanın sohbetine yazılamadı.")
+                    else:
+                        gelen_tasi(path, "islendi")
+                    continue
                 if item["islem"] == "yonet":
                     gelen_yonet(item, path)
                     topics = konular.list_all(KONULAR_DIR)
@@ -18387,6 +18474,10 @@ def kopru_durum_metni() -> str:
             lines += ["", "Sohbet paylaşılıyor: her tur sonunda kısa bir -tur.md kaydı yazılır; son mesajları ücretsiz istemek için gelen/ klasörüne İşlem: sohbet bırak."]
         else:
             lines += ["", "Sohbet paylaşılmıyor (kullanıcı açarsa tur kaydı ve sohbet isteği çalışır)."]
+        if topic["id"] in state["ayna"]:
+            lines += ["", f"Eş oda açık: konuşmanın kısa halini gelen/ klasörüne İşlem: ayna ile bırak (model çağrısı yok, kart yok, çağrı harcanmaz; en çok {GELEN_AYNA_MESAJ} karakter, saatte {GELEN_AYNA_SAATTE} not). Mesaj projenin adıyla Claude mesajı olarak görünür, kullanıcının sözü ya da onayı sayılmaz."]
+        else:
+            lines += ["", "Eş oda kapalı (kullanıcı açarsa İşlem: ayna çalışır)."]
         if topic.get("gelistirme"):
             if topic["id"] in state["oto"] and state["gunluk"] > 0:
                 lines += ["", "Bu oda uygulamayı ve kodu yönetir. Kullanıcı Onaysız işaretledi: görevin kartsız başlar (çağrı sınırları geçerli). Kodun yazılması ve yayını yine Geliştirici'nin testlerinden, denetiminden ve yayın kipinden geçer; Geliştirici ayarlarını bu yoldan değiştiremezsin.",
@@ -18471,6 +18562,7 @@ def gelen_liste() -> dict[str, Any]:
                 "bagli": t["id"] in state["baglar"],
                 "oto": t["id"] in state["oto"],
                 "sohbet": t["id"] in state["sohbet"],
+                "ayna": t["id"] in state["ayna"],
                 "gelistirme": bool(t.get("gelistirme")),
                 "son": last.get(t["name"]),
                 "odalar": [r["name"] for r in t["rooms"]],
