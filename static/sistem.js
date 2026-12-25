@@ -1050,7 +1050,7 @@
         ["Son iz", entry.gecen === null || entry.gecen === undefined ? "henüz yok" : `${span(entry.gecen)} önce`],
       ]);
       lines(box, [...related.map((flow) => flowLine(flow, byKey)), ...relayLines(entry.ad)]);
-      if (entry.ad === "claude") box.append(node("p", "sistem-not", "Gönderen adı yazılmamış görevler bu adla görünür. Görevlere Kimden satırı eklenirse hangi projenin yazdığı bilinir."));
+      if (entry.ad === "claude") box.append(node("p", "sistem-not", "Gönderen adı yazılmamış eski görevler bu adla görünür. Kimden satırı olmayan yeni görev reddedilir."));
       openLink(box, "Telsiz ekranını aç", ui.telsizOpen);
       return box;
     }
@@ -1147,7 +1147,7 @@
       line.append(node("span", "", "Bir ad hem Dialab'daki bir odaya bağlı hem de mesaj gönderen olarak görünüyor. Claude'daki bir proje bu adı kullanıyor olabilir; karışmasın diye ikisine ayrı ad ver."));
       line.append(fill(node("span", "sistem-uyari-ad"), [{ t: item.ad }, " → ", { t: item.etiket }]));
     } else if (item.tur === "adsiz_gonderen") {
-      line.append(node("span", "", "Bazı görevler gönderen adı yazılmadan geldi. Hangi projenin yazdığı bilinmiyor: görevlere Kimden satırı eklenmeli (MCP'de kimden alanı)."));
+      line.append(node("span", "", "Bazı eski görevler gönderen adı yazılmadan geldi. Hangi projenin yazdığı bilinmiyor. Kimden satırı olmayan yeni görev reddedilir."));
       line.append(node("span", "sistem-uyari-ad", `${item.sayi} görev`));
     } else {
       line.append(user("span", "", item.metin || ""));

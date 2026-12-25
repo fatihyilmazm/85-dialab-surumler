@@ -17787,6 +17787,7 @@ Dosya adı: küçük harf, rakam, tire ya da nokta; .md ile biter (örnek: renk-
     Proje: Color Lab
     Oda: Ana oda
     Kime: Renk Bilimcisi
+    Kimden: renk
     Yanıt: evet
 
     Görevin metni burada. Ayar satırlarından sonra bir boş satır bırak.
@@ -17796,7 +17797,7 @@ Dosya adı: küçük harf, rakam, tire ya da nokta; .md ile biter (örnek: renk-
 - Oda: boşsa projenin ana odası. oda_ac için yeni odanın adı; Üst: satırı üst oda (boşsa ana oda).
 - Kime: boşsa odadaki ekip çalışır (yönetici kimin konuşacağını seçer). Bir kişi yazarsan yalnız o konuşur, çağrı en az olur.
 - Yanıt: evet (varsayılan) ise ekibin yanıtı bir üst klasöre -yanit.md olarak yazılır; içindeki "Görev: dosya-adı" satırı eşleştirir.
-- Kimden: çağrı adın, yani hangi claude.ai projesisin (küçük harf, tire). Yazmazsan "claude" görünür ve Sistem ekranında kimin yazdığı bilinmez. Her görev telsiz defterine de (telsiz/ klasörü, telsiz/NASIL.md) numara alır;
+- Kimden: ZORUNLU (yalnız İşlem: görev için). Çağrı adın, yani hangi claude.ai projesisin (küçük harf, rakam, tire; örnek: renk, merkez). Yazmazsan ya da çağrı adı değilse görev reddedilir, nedeni -islem.md'de yazar; satırı ekleyip aynı görevi yeniden bırak. Böylece kartta ve Sistem ekranında kimin yazdığı bilinir. Her görev telsiz defterine de (telsiz/ klasörü, telsiz/NASIL.md) numara alır;
   ALDIM ve odanın cevabı orada görünür, süre sayılır.
 - proje_ac için Proje: satırı yeni projenin adıdır, metin gerekmez. Açılan proje sana kendiliğinden bağlanır.
   Kullanıcı "Claude oda ve proje açabilsin" demişse kartsız açılır, demediyse onay kartı çıkar.
@@ -17925,6 +17926,7 @@ def gelen_ayikla(text: str) -> dict[str, Any]:
         "yanit": answer == "evet",
         "son": last,
         "kimden": telsiz_ad(header.get("kimden", "")),
+        "kimden_ham": header.get("kimden", ""),
         "metin": body,
     }
 
@@ -18040,6 +18042,23 @@ def gelen_tasi(path: Path, hedef: str, neden: str = "", gorev: str = "") -> None
             hata_kaydet("telsiz", f"Ret cevabı yazılamadı: {exc}")
 
 
+def gelen_kimden_hatasi(ham: str, mcp: bool = False) -> str:
+    """Kimden olmayan ya da çağrı adı olmayan görevin neden reddedildiğini ve tek seferde nasıl düzeltileceğini yazar (Claude'a gider)."""
+    ham = gelen_deger(ham, 40)
+    ad = "“kimden” alanı" if mcp else "Kimden satırı"
+    neden = f"{ad} çağrı adı olarak okunamadı: “{ham}” (küçük harf, rakam ve tire; en çok 31 karakter)." if ham else f"{ad} yok."
+    if mcp:
+        return (
+            f"{neden} Görev verilmedi, hiçbir şey çalışmadı. Aynı çağrıyı kimden=<çağrı adın> ile yeniden yap (örnek: kimden: renk). "
+            "Çağrı adın, hangi claude.ai projesisen odur (örnek: renk, merkez, dialab); bilmiyorsan kullanıcıya sor."
+        )
+    return (
+        f"{neden} Görev reddedildi, hiçbir şey çalışmadı. Düzeltmek için aynı görevi başlık satırlarına “Kimden: <çağrı adın>” ekleyerek "
+        "yeniden bırak (örnek: Kimden: renk). Çağrı adın, hangi claude.ai projesisen odur (örnek: renk, merkez, dialab); bilmiyorsan kullanıcıya sor. "
+        "Yalnız İşlem: görev için gerekir."
+    )
+
+
 def gelen_yukle(path: Path, baglar: dict[str, Any], topics: list[dict[str, Any]]) -> dict[str, Any]:
     """Bir görev dosyasını doğrular ve hedefini çözer. Hata: ValueError (Claude'a giden neden)."""
     stat = path.stat()
@@ -18051,6 +18070,9 @@ def gelen_yukle(path: Path, baglar: dict[str, Any], topics: list[dict[str, Any]]
     except UnicodeDecodeError:
         raise ValueError("Dosya UTF-8 metin olmalı.") from None
     item = gelen_ayikla(text)
+    ham = item.pop("kimden_ham", "")
+    if item["islem"] == "gorev" and not item["kimden"]:  # 0.103.0: her görev kimin yazdığını söyler
+        raise ValueError(gelen_kimden_hatasi(ham))
     item.update(id=path.stem, ozet=hashlib.sha256(raw).hexdigest()[:16], zaman=stat.st_mtime, telsiz=telsiz_gorev_no(path.stem))
     item["baslik"] = item["baslik"] or path.stem
     key = konular._ad_anahtar
@@ -20478,7 +20500,7 @@ def sistem_payload(simdi: float | None = None) -> dict[str, Any]:
     anonymous = 0
     for item in bridge:
         sender = item["kimden"] or "claude"
-        if not item["kimden"]:
+        if not item["kimden"] and item["durum"] != "reddedildi":  # 0.103.0: Kimden'siz görev artık reddedilir, o dosya sorun sayılmaz
             anonymous += 1
         target = sistem_hedef_satiri(projeler, item["proje"], item["oda"])
         src = satir(sender)
@@ -20534,7 +20556,7 @@ def sistem_payload(simdi: float | None = None) -> dict[str, Any]:
     if anonymous:
         warnings.append({
             "tur": "adsiz_gonderen", "satirlar": ["c:claude"], "sayi": anonymous,
-            "metin": f"{anonymous} görev gönderen adı yazılmadan geldi (“claude”). Hangi projenin yazdığı bilinmiyor: görevlere “Kimden:” satırı eklenmeli (MCP'de kimden alanı).",
+            "metin": f"{anonymous} eski görev gönderen adı yazılmadan geldi (“claude”). Hangi projenin yazdığı bilinmiyor. Kimden satırı olmayan yeni görev reddedilir.",
         })
 
     shown_flows = sorted(flows.values(), key=lambda f: -f["son"])[:SISTEM_AKIS_MAX]
@@ -22416,7 +22438,7 @@ MCP_ARACLAR: dict[str, dict[str, Any]] = {
         "yap": "mcp_gorev_ver",
         "aciklama": (
             "Bağlı bir projenin odasına görev ver. Onaysız işaretli projede hemen başlar, değilse kullanıcının onay kartını bekler; "
-            "yanıt sonra kayitlar'da -yanit olarak görünür. Kime boşsa odadaki ekip çalışır."
+            "yanıt sonra kayitlar'da -yanit olarak görünür. Kime boşsa odadaki ekip çalışır. kimden zorunlu: kendi çağrı adın (örnek: renk)."
         ),
         "ozellik": {
             "proje": _MCP_YAZI,
@@ -22424,10 +22446,10 @@ MCP_ARACLAR: dict[str, dict[str, Any]] = {
             "baslik": _MCP_YAZI,
             "oda": {**_MCP_YAZI, "description": "Boşsa ana oda"},
             "kime": _MCP_YAZI,
-            "kimden": {**_MCP_YAZI, "description": "Senin çağrı adın (küçük harf, tire). Boşsa 'claude' yazılır ve görevin hangi projeden geldiği bilinmez; hangi claude.ai projesiysen onun adını yaz"},
+            "kimden": {**_MCP_YAZI, "description": "ZORUNLU. Senin çağrı adın, yani hangi claude.ai projesisen onun adı (küçük harf, tire; örnek: renk, merkez). Boşsa görev verilmez"},
             "yanit": {"type": "boolean", "description": "Ekibin yanıtı köprüye yazılsın mı (varsayılan evet)"},
         },
-        "zorunlu": ["proje", "gorev"],
+        "zorunlu": ["proje", "gorev", "kimden"],
         "salt_okur": False,
     },
     "oda_ac": {
@@ -22713,6 +22735,8 @@ def mcp_gorev_ver(args: dict[str, Any]) -> str:
     if not isinstance(text, str) or len(text.strip()) < 3:
         raise ValueError("“gorev” gerekli (en az birkaç kelime).")
     title = mcp_deger(args, "baslik", uzun=120) or gelen_deger(text, 60)
+    if not telsiz_ad(mcp_deger(args, "kimden")):  # 0.103.0: kimden zorunlu, dosya yazılmadan reddedilir
+        raise ValueError(gelen_kimden_hatasi(mcp_deger(args, "kimden"), mcp=True))
     answer = args.get("yanit", True)
     if not isinstance(answer, bool):
         raise ValueError("“yanit” evet/hayır (true/false) olmalı.")
