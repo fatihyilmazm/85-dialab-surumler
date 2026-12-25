@@ -21,6 +21,7 @@
   const SES_SON_BEKLEME_MS = 4500;
   const SES_TOPLAM_SON_MS = 25000;
   const DOKUM_MAX = 6000;
+  const IZIN_BEKLE_SN = 150; // Mac'in izin penceresi için en çok bu kadar beklenir (yardımcı kendi 120 sn'sinde vazgeçer)
   const EKRAN_MAX_SN = 120; // sekme kaydı en çok bu kadar sürer (konuşma yazıya çevirme sınırıyla aynı)
   const EKRAN_ILK_ARALIK = 3; // sn; kare sayısı KARE_UST'ü aşınca aralık ikiye katlanır, kareler seyrelir
   const INDIR_BEKLE_MS = 1200;
@@ -106,7 +107,46 @@
     return kareler.filter((_, i) => i % 2 === 0);
   }
 
-  window.VideoBak = { kareZamanlari, sureYaz, pcm16, parcala, dokumBirlestir, baglantiBul, kareSeyrelt, KARE_ALT, KARE_UST, SES_MAX_SN };
+  // Mac'in konuşma tanıma izni: "tamam", "kapali" (kullanıcı Sistem Ayarları'ndan açar) ya da "sor" (henüz sorulmamış ya da bilinmiyor).
+  function yetkiDurumu(yetki) {
+    if (yetki === "authorized") return "tamam";
+    if (yetki === "denied" || yetki === "restricted") return "kapali";
+    return "sor";
+  }
+
+  // Yerel ses tanıma bu videoda kullanılabilir mi? Kullanılabilirse null, değilse {ses: "okunmadi", not} (sebep açıkça yazılır).
+  // İzin henüz sorulmamışsa ve `sor` açıksa Mac'in KENDİ izin penceresi burada çıkar: kullanıcı videoyu bizzat seçti, yoksa "Ayarlar"a
+  // gönderilen kişi çıkmaz sokakta kalıyordu. Kurulum (derleme, Xcode araçları) buradan istenmez; reddedilmiş izin yeniden sorulmaz.
+  // `ort`: {istek, ilerle, bekle, mikrofon, sor}; testler sahte verir.
+  async function sesHazirMi(ort) {
+    const yok = (not) => ({ ses: "okunmadi", not });
+    let durum = await ort.istek("/api/ses").catch(() => null);
+    if (!durum || !durum.mac) return yok(t("yerel ses tanıma yalnız Mac'te çalışır"));
+    if (!durum.kurulu) return yok(t("yerel ses tanıma kurulu değil (Ayarlar › Ses)"));
+    if (ort.mikrofon()) return yok(t("mikrofon açıkken ses okunmadı"));
+    let karar = yetkiDurumu(durum.yetki);
+    if (karar === "sor" && ort.sor) {
+      ort.ilerle(t("Mac'te çıkan pencerede Konuşma Tanıma için İzin Ver'e bas…"));
+      try {
+        durum = await ort.istek("/api/ses", { method: "POST", body: JSON.stringify({ islem: "izin" }) });
+        for (let i = 0; i < IZIN_BEKLE_SN && durum.kuruluyor; i += 1) {
+          await ort.bekle(1000);
+          durum = await ort.istek("/api/ses");
+        }
+      } catch (hata) {
+        return yok(String((hata && hata.message) || t("izin istenemedi")).slice(0, 200));
+      }
+      karar = yetkiDurumu(durum.yetki);
+    }
+    if (karar === "tamam") return null;
+    if (karar === "kapali") {
+      return yok(t("Mac'te Konuşma Tanıma izni kapalı (Sistem Ayarları › Gizlilik ve Güvenlik › Konuşma Tanıma'dan Terminal'e ya da 85 Dialab'a izin ver)"));
+    }
+    if (!ort.sor) return yok(t("konuşma tanıma izni henüz verilmemiş (🎞 Video ile bir dosya ekle, Mac izni sorar; ya da Ayarlar › Ses)"));
+    return yok(String(durum.hata || t("konuşma tanıma izni verilmedi (Mac'te çıkan pencerede İzin Ver'e basılmadı ya da pencere çıkmadı)")).slice(0, 200));
+  }
+
+  window.VideoBak = { kareZamanlari, sureYaz, pcm16, parcala, dokumBirlestir, baglantiBul, kareSeyrelt, yetkiDurumu, sesHazirMi, KARE_ALT, KARE_UST, SES_MAX_SN };
 
   const $ = (selector) => document.querySelector(selector);
   const el = {
@@ -226,20 +266,19 @@
 
   // ---- Ses: dosyanın sesini tarayıcıda çöz, 16 kHz'e indir, Mac'in yerel ses tanımasına ver ----
 
-  // Yerel ses tanıma kullanılabilir mi? Kullanılabilirse null, değilse {ses: "okunmadi", not} (sebep açıkça yazılır).
-  async function sesOnKosul() {
-    const durum = await api("/api/ses").catch(() => null);
-    if (!durum || !durum.mac) return { ses: "okunmadi", not: t("yerel ses tanıma yalnız Mac'te çalışır") };
-    if (!durum.kurulu) return { ses: "okunmadi", not: t("yerel ses tanıma kurulu değil (Ayarlar › Ses)") };
-    if (durum.yetki !== "authorized") return { ses: "okunmadi", not: t("konuşma tanıma izni verilmemiş (Ayarlar › Ses)") };
-    if ((typeof local !== "undefined" && local.active) || (typeof localVoice !== "undefined" && localVoice.calisiyor)) {
-      return { ses: "okunmadi", not: t("mikrofon açıkken ses okunmadı") };
-    }
-    return null;
+  // Sayfadaki gerçek bağımlılıklarla sesHazirMi. Dosya yolunda izin burada sorulur; canlı sekme yolunda sorulmaz (kayıt başlamış, pencereyi beklemez).
+  function sesOnKosul(ilerle) {
+    return sesHazirMi({
+      istek: api,
+      ilerle: ilerle || (() => {}),
+      bekle,
+      mikrofon: () => (typeof local !== "undefined" && local.active) || (typeof localVoice !== "undefined" && localVoice.calisiyor),
+      sor: Boolean(ilerle),
+    });
   }
 
   async function sesYaz(dosya, ilerle) {
-    const yok = await sesOnKosul();
+    const yok = await sesOnKosul(ilerle);
     if (yok) return yok;
     if (dosya.size > SES_DOSYA_MAX) return { ses: "okunmadi", not: t("dosya çok büyük, ses çözülmedi") };
     const Baglam = window.AudioContext || window.webkitAudioContext;

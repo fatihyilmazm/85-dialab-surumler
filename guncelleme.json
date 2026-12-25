@@ -1,11 +1,11 @@
 {
-  "surum": "0.90.0",
-  "notlar": "Üç şey geldi. (1) Ayarlar'da her yapay zekâ için \"Başkasının yerine geçebilsin\" kutusu: kapattığın yapay zekâ yalnız kendi rolünü yapar (varsayılan hepsi açık; gizli işlerde Gemini'yi kapatabilirsin). (2) Var olan odaların Moderatör'ü Ayarlar'daki yapay zekâ seçimini izliyor; bir odada elle seçtiysen korunur. (3) Geliştirici panelinde \"Gemini de kod yazsın\" kutusu (kapalı gelir, tek dokunuşla açılır): GPT ve Claude doluysa kod işi Gemini'ye geçer. Açınca iş tarifi ve depo kodu Google'a gider (ücretsiz planda ürün geliştirmede kullanılabilir); sohbetlerin ve belgelerin gitmez, şifre gibi görünen bir metin varsa iş hiç gitmez, iş kaydında Gemini'ye gittiği yazar. Testleri ve denetimi yine uygulama yapar. Gemini'nin kod yazması gerçek agy ile denenmedi.",
+  "surum": "0.90.1",
+  "notlar": "Videonun sesi yazıya çevrilmezse artık yolu kapalı kalmıyor: Mac'in konuşma tanıma izni henüz sorulmamışsa, videoyu seçtiğin anda Mac'in kendi izin penceresi çıkar (İzin Ver'e bas), sonra ses okunur. İzni daha önce reddettiysen not Sistem Ayarları › Gizlilik ve Güvenlik › Konuşma Tanıma'yı söyler. Canlı sekme kaydında pencere beklenmez; önce bir video dosyası ekleyip izni vermen yeterli. Kurulum yine yalnız Ayarlar › Ses'ten; kredi harcamaz. Gerçek Mac'in izin penceresiyle denenmedi (sahte yardımcıyla tarayıcıda uçtan uca denendi).",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "060e9f02b2c022122fc2c9fc4b8d62a738e8ed0eaf6999678c81b5c8a2dc89dc",
     "README.md": "0a0285db6165ed59675cf5b24083c99f27fcbdadb606f3c2e42ecfd12da1ac85",
-    "VERSION": "63567889a5dedc3759a0f055ad9eba052829664857a3ebd23ef2e195632252aa",
+    "VERSION": "e457bf6da738435ae6a3083e913a2367bc47772ba93b587915b289095b6b0282",
     "app.py": "3dd545d333a8aeae81f1eb273d3d6209a1a8620a378013440ec2e6950d257db3",
     "belge.py": "19bd25397279beca9902d96e7d5b451011f8750a49674d8563abf3161b942f32",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
@@ -14,9 +14,9 @@
     "static/arac.js": "6aade4325306f413733a229f74971972e9af352c3d4f72639787e9e25ae9b9bf",
     "static/arka_oda.js": "6c04d03f0b04e36f2593e3e1d5dc77955e8de640c8e030ce9509fb9394946e24",
     "static/baslangic.js": "fdae3813f77a349f5d4e555a58b9521c50c37857c842ca748301852a556be64f",
-    "static/degisiklikler.js": "75f100eac4bdf457a4ef516a1b9f451400132eebeb088b4882b7fa2839d77fa7",
+    "static/degisiklikler.js": "801a7c639c3e493a58388b6362e0b2b220694d3ed882691af9710a804b340cb6",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "769167bb69463fe351ae8adbdabec026a9a5b0ef74b992f24f52363cbe6c590b",
+    "static/dil_en.js": "ca6d0e074a352dfbcb178d30a63989ea0f6d38d0bfc11e11a369e7b86570f044",
     "static/gorev.js": "0655081dcdca51e5577e5d599be682b3975c6f08a9dca358ae0bd33898397ea0",
     "static/harita.js": "40db7972443157db123139386b049402d8ec6ef0c84037b67e4a7374f62ef2dd",
     "static/index.html": "37ff05c853cd25ad7100821700c60ea1f4a901de825ce1c6c6882268e8e6f930",
@@ -30,7 +30,7 @@
     "static/sirket.js": "a52c1e2f0271280c9db9de7b424235bac0164dbad8a80006af851aa87f798ef3",
     "static/styles.css": "157fa59adae59c6e1597e5d6ac7cdbe535e215b790a1bb8671f5297ec80bd778",
     "static/telsiz.js": "08f0a34876da4cbcf80979fffde0ce46d104dd6665d5765ab45c32d246a3aa61",
-    "static/video.js": "aa25781167e571613f2267f01ccae3c8cbb19443b94fad75c4257176c766b0e1",
+    "static/video.js": "427cc3abbf991865edf08563cd7d55fc94ec18e65eeba57d307675f6be77dd26",
     "static/yedek.js": "a76778bfcae2d92544a4742722ca6d8792acae0886f4a8a10ee9232738d98049"
   }
 }
