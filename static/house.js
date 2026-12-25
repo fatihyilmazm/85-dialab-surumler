@@ -136,10 +136,20 @@
     send: document.querySelector("#houseGonder"),
     note: document.querySelector("#houseNot"),
     opening: document.querySelector("#houseAcilis"),
+    mentor: {
+      state: document.querySelector("#houseAkilDurum"),
+      closed: document.querySelector("#houseAkilKapali"),
+      open: document.querySelector("#houseAkilAc"),
+      form: document.querySelector("#houseAkilForm"),
+      text: document.querySelector("#houseAkilSoru"),
+      send: document.querySelector("#houseAkilGonder"),
+      count: document.querySelector("#houseAkilSayac"),
+      answer: document.querySelector("#houseAkilCevap"),
+    },
   };
   if (!ui.button || !ui.panel) return;
 
-  const hs = { open: false, timer: 0, busy: false, data: null, sig: "", sel: null, target: null, acting: false, floor: "kule" };
+  const hs = { open: false, timer: 0, busy: false, data: null, sig: "", sel: null, target: null, acting: false, floor: "kule", mentorBusy: false, mentorFree: null, mentorCards: new Map() };
 
   function svg(name, attrs = {}, parent = null) {
     const item = document.createElementNS(NS, name);
@@ -174,7 +184,11 @@
     } catch {
       data = {};
     }
-    if (!response.ok) throw new Error(data.error || `İstek başarısız (${response.status}).`);
+    if (!response.ok) {
+      const failure = new Error(data.error || data.hata || `İstek başarısız (${response.status}).`);
+      failure.data = data;
+      throw failure;
+    }
     return data;
   }
 
@@ -237,6 +251,66 @@
     else selectRoom(row.konu, row.oda);
   }
 
+  // ---- Akıl hocası (85 Home'un üçüncü kipi) -----------------------------------------------------------------------------
+  // Yalnız sen sorunca konuşur: soru başına 1 çağrı, günde en çok sınır kadar. Yanıt yalnız ekrana yazılır (kaydedilmez, hiçbir şeyi çalıştırmaz).
+  function paintMentor(target, state) {
+    target.replaceChildren();
+    target.hidden = !state;
+    if (!state) return;
+    if (state.bekle) target.append(node("p", "house-akil-bekle", "Akıl hocası düşünüyor…"));
+    else if (state.ok) target.append(user("p", "house-akil-yazi", state.cevap)); // modelin yazısı çevrilmez
+    else target.append(node("p", "house-akil-hata", state.hata));
+  }
+
+  function mentorCount(info) {
+    if (info && ui.mentor.count) ui.mentor.count.textContent = `Bugün ${info.bugun} / ${info.tavan} çağrı`;
+  }
+
+  async function mentorAsk(body, keep) {
+    if (hs.mentorBusy) return;
+    hs.mentorBusy = true;
+    ui.mentor.send.disabled = true;
+    keep({ bekle: true });
+    try {
+      const data = await api("/api/akil", body);
+      keep({ ok: true, cevap: data.cevap });
+      if (hs.data && hs.data.akil) hs.data.akil.bugun = data.bugun;
+      mentorCount(data);
+    } catch (error) {
+      const data = error.data || {};
+      keep({ ok: false, hata: data.hata || error.message });
+      if (data.bugun !== undefined) mentorCount(data);
+    } finally {
+      hs.mentorBusy = false;
+      ui.mentor.send.disabled = false;
+    }
+  }
+
+  function renderMentor(info) {
+    const open = Boolean(info && info.acik);
+    ui.mentor.state.textContent = open ? "Açık" : "Kapalı";
+    ui.mentor.state.className = `house-rozet ${open ? "acik" : "kapali"}`;
+    ui.mentor.closed.hidden = open;
+    ui.mentor.form.hidden = !open;
+    mentorCount(info);
+  }
+
+  ui.mentor.form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const question = ui.mentor.text.value.trim();
+    if (!question) return;
+    mentorAsk({ soru: question }, (state) => {
+      hs.mentorFree = state;
+      paintMentor(ui.mentor.answer, state);
+    });
+  });
+  ui.mentor.open.addEventListener("click", () => {
+    // Açmak için Şef'e söylenir; çıkan karta dokunursun. Metin yalnız forma yazılır, GÖNDERMEK için dokunman gerekir.
+    ui.text.value = "Akıl hocasını aç";
+    ui.text.focus();
+  });
+  paintMentor(ui.mentor.answer, hs.mentorFree);
+
   function renderWaiting(data) {
     ui.waiting.replaceChildren();
     if (!data.bekleyenler.length) {
@@ -269,7 +343,17 @@
         buttons.append(drop);
       }
       buttons.append(decideButton("Oku ve karar ver", "", () => readAndDecide(row)));
+      let answerBox = null;
+      if (row.kaynak === "kart" && data.akil && data.akil.acik) {
+        answerBox = node("div", "house-akil-cevap");
+        paintMentor(answerBox, hs.mentorCards.get(row.id));
+        buttons.append(decideButton("Akıl hocasına sor", "", () => mentorAsk({ kart: row.id }, (state) => {
+          hs.mentorCards.set(row.id, state);
+          paintMentor(answerBox, state);
+        })));
+      }
       card.append(buttons);
+      if (answerBox) card.append(answerBox);
       ui.waiting.append(card);
     }
   }
@@ -631,6 +715,7 @@
     renderRemaining(data);
     renderParts(data);
     renderGate(data);
+    renderMentor(data.akil);
     renderTarget();
   }
 

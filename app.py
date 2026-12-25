@@ -9170,6 +9170,8 @@ def sef_ayar() -> dict[str, Any]:
     watch = watch if isinstance(watch, int) and not isinstance(watch, bool) else 0
     proxy = raw.get("vekil_cagri") if raw.get("gun") == today else 0  # 0.100.0: vekilin bugünkü çağrısı (eski dosyada yok = 0)
     proxy = proxy if isinstance(proxy, int) and not isinstance(proxy, bool) else 0
+    mentor = raw.get("akil_cagri") if raw.get("gun") == today else 0  # 0.107.0: Akıl hocasının bugünkü çağrısı (eski dosyada yok = 0)
+    mentor = mentor if isinstance(mentor, int) and not isinstance(mentor, bool) else 0
     return {
         "baslatir": raw.get("baslatir") is True,
         "gun": today,
@@ -9182,6 +9184,8 @@ def sef_ayar() -> dict[str, Any]:
         "acilis_hafta": raw["acilis_hafta"] if isinstance(raw.get("acilis_hafta"), str) else "",
         "vekil": raw.get("vekil") is True,  # 0.100.0 (vekil)
         "vekil_cagri": max(0, proxy),
+        "akil": raw.get("akil") is True,  # 0.107.0 (Akıl hocası; varsayılan KAPALI)
+        "akil_cagri": max(0, mentor),
     }
 
 
@@ -10004,6 +10008,17 @@ def _sef_vekil(args, kaynak):
         else "Şef'in vekili kapansın; onay kartlarına yine sen bakarsın"
     )
     return text, on, lambda: sef_yaz(vekil=on)  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
+
+
+def _sef_akil(args, kaynak):
+    on = _acik(args)
+    text = (
+        "Akıl hocası açılsın: 85 House'un 85 Home katında kararlarını sorgulasın ve daha iyisini önersin (yalnız sen sorunca, soru başına 1 güçlü çağrı, "
+        f"günde en çok {AKIL_GUNLUK}; modele yalnız yazdığın gider)"
+        if on
+        else "Akıl hocası kapansın"
+    )
+    return text, on, lambda: sef_yaz(akil=on)  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
 
 
 def _sef_nobet(args, kaynak):
@@ -11648,6 +11663,7 @@ _yonet("uygulama.sef_baslat", "ac|kapat", _sef_baslat, ayricalik=True)
 _yonet("uygulama.sef_nobet", "ac|kapat", _sef_nobet, ayricalik=True)
 _yonet("uygulama.acilis", "ac|kapat", _acilis_ayari)
 _yonet("uygulama.vekil", "ac|kapat", _sef_vekil, ayricalik=True)
+_yonet("uygulama.akil", "ac|kapat", _sef_akil, ayricalik=True)
 _yonet("uygulama.yedek", "claude|gpt|gemini, ac|kapat", _yedek_ayari, ayricalik=True)
 _yonet("uygulama.yuk", "Claude: dengeli|koru|cok_koru, proje", _yuk_ayari, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
@@ -11748,7 +11764,7 @@ def yonet_ayar_ozeti() -> str:
         f"dil {profile['dil']}, Resolve {onoff(resolve['acik'])}, köprü {onoff(kopru_ayar()['klasor'])}, "
         f"Claude'a bağlı proje {len(baglar['baglar'])} (sohbeti paylaşılan {len(baglar['sohbet'])}), onaysız günlük sınır {baglar['gunluk']}, "
         f"Geliştirici {onoff(gelistirici_ayar()['acik'])}, yayın kipi {gelistirici_ayar()['yayin']}, "
-        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}, Şef vekili {onoff(sef_ayar().get('vekil'))}, "
+        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}, Şef vekili {onoff(sef_ayar().get('vekil'))}, Akıl hocası {onoff(sef_ayar().get('akil'))}, "
         f"Claude iş yükü {yuk_oku()['genel']}"
     )
 
@@ -12778,6 +12794,63 @@ def vekil_calis(card_id: str, engine: str, prompt: str, silme_sozu: bool, nth: i
             vekil_uygula(card_id, why or "Uygun buldu.", nth)
     except Exception as exc:  # noqa: BLE001 - arka plan işi hiçbir zaman süreci düşürmez
         hata_kaydet("moderatör", f"Vekil çalışmadı: {exc}")
+
+
+# Akıl hocası (0.107.0, kullanıcı 25 Ara'da MERKEZLAB'da sesle istedi: "kararlarımı sorgulayan, daha iyisini öneren biri, bir akıl hocam olsun"; planlama
+# ekibi 85 Home'un üçüncü kipi dedi): kullanıcı açarsa (varsayılan KAPALI, açmak dokunuş ister, kapatmak kartsız) 85 House'un 85 Home katında yazdığı
+# bir kararı ya da Kule'deki bekleyen bir kartı güçlü yapay zekâ SORGULAR ve daha iyisini önerir. YALNIZ kullanıcı sorunca konuşur: soru başına TEK
+# çağrı, günde en çok AKIL_GUNLUK (başlarken sayılır, model hata verse de), aynı anda tek soru. Modele yalnız kullanıcının yazdığı (kart sorulduysa kartın
+# başlığı, türü ve çağrı sayısı; işin metni değil) gider; sohbet, belge, profil, kişisel kayıt ASLA. Yanıt yalnız ekrana döner: diske yazılmaz, hiçbir
+# YONET/GOREV/KARAR satırı çalıştırılmaz, hiçbir kart ya da ayar değişmez. Bu sınırları gevşetmek "Dur ve sor" listesindedir.
+AKIL_GUNLUK = 20
+AKIL_KILIT = threading.Lock()
+AKIL_HATA = "Akıl hocası şu an yanıt veremedi; biraz sonra yeniden dene."
+
+
+def akil_sor(soru: Any, kart_id: Any = "") -> tuple[int, dict[str, Any]]:
+    """POST /api/akil: (http durumu, yanıt). Çağrıyı başlatan kapılar sırayla: açık mı, soru geçerli mi, hazır model var mı, günlük sınır, tek soru."""
+    state = sef_ayar()
+    if not state["akil"]:
+        return 403, {"ok": False, "neden": "kapali", "hata": "Akıl hocası kapalı. Şef'e \"akıl hocasını aç\" de; çıkan karta bir kez dokun."}
+    card_mode = bool(kart_id)
+    if card_mode:
+        card = next((c for c in front_cards() if c.get("id") == kart_id), None) if isinstance(kart_id, str) else None
+        if card is None or card.get("durum") != "bekliyor" or card.get("tur") in ("git", "ekran", "toplanti"):
+            return 404, {"ok": False, "hata": "Bu kart artık beklemiyor."}
+        n = card.get("cagri") if isinstance(card.get("cagri"), int) and not isinstance(card.get("cagri"), bool) else None
+        text = f"Onay bekleyen iş: {str(card.get('baslik') or '')[:90]}. Tür: {HOUSE_TUR_AD.get(card.get('tur'), 'İş')}."
+        text += f" En çok {n} model çağrısı harcar." if n else " Kaç çağrı harcayacağı bilinmiyor."
+    else:
+        text = soru.strip() if isinstance(soru, str) else ""
+        if not text or len(text) > konular.AKIL_SORU_MAX:
+            return 400, {"ok": False, "hata": f"Sorunu 1 ile {konular.AKIL_SORU_MAX} karakter arasında yaz."}
+    engine = front_engine()
+    if engine is None:
+        return 503, {"ok": False, "hata": "Şu an hazır bir yapay zekâ yok."}
+    if not AKIL_KILIT.acquire(blocking=False):
+        return 409, {"ok": False, "hata": "Bir soru yanıt bekliyor; bitince yaz."}
+    try:
+        with file_lock:
+            count = sef_ayar()["akil_cagri"]
+            if count >= AKIL_GUNLUK:
+                return 429, {"ok": False, "hata": f"Bugünkü {AKIL_GUNLUK} çağrılık sınır doldu.", "bugun": count, "tavan": AKIL_GUNLUK, "kalan": 0}
+            sef_yaz(akil_cagri=count + 1)  # çağrı başlarken sayılır, model hata verse de
+        prompt = konular.akil_istemi(text, kart=card_mode)
+        with CALL_LOCK:
+            CALLS["toplam"] += 1
+        result = call_model(engine, prompt, model_name_for(load_config(), engine, "guclu"))
+        record_usage("Akıl hocası", engine, result, prompt)
+        info = {"bugun": count + 1, "tavan": AKIL_GUNLUK, "kalan": max(0, AKIL_GUNLUK - count - 1)}
+        if not result.ok:
+            hata_kaydet("moderatör", f"Akıl hocası yanıt alamadı: {result.error}")
+            return 502, {"ok": False, "hata": result.sade or AKIL_HATA, **info}
+        answer = konular.akil_ayikla(result.text)
+        if not answer:
+            hata_kaydet("moderatör", "Akıl hocası boş yanıt verdi.")
+            return 502, {"ok": False, "hata": AKIL_HATA, **info}
+        return 200, {"ok": True, "cevap": answer, **info}
+    finally:
+        AKIL_KILIT.release()
 
 
 def vekil_baslat(card: dict[str, Any]) -> tuple[str, str]:
@@ -20790,7 +20863,7 @@ HOUSE_PLAN = (
     ("İlerleyiş haritası", "kule", "bitti", ""),
     ("Menajer ve hayat kipi", "home", "planlandi", ""),
     ("İş ve fikir kipi", "home", "planlandi", ""),
-    ("Akıl hocası kipi", "home", "planlandi", ""),
+    ("Akıl hocası kipi", "home", "bitti", ""),
     ("Yapay zekâ ekibi", "yz", "bekliyor", "Karar: modeli kim seçsin"),
     ("Kredi ve limit görünümü", "yz", "bitti", ""),
     ("85 Home (kişisel kat)", "home", "yapiliyor", ""),
@@ -21076,6 +21149,7 @@ def house_payload(simdi: float | None = None) -> dict[str, Any]:
         "katlar": list(HOUSE_KATLAR),
         "plan": [{"ad": a, "kat": k, "durum": d, "bekleyen": b} for a, k, d, b in HOUSE_PLAN],
         "kapi": house_kapi(sistem["yollar"]),
+        "akil": {"acik": sef_ayar()["akil"], "bugun": sef_ayar()["akil_cagri"], "tavan": AKIL_GUNLUK},
         "ozet": (f"{len(waiting)} karar seni bekliyor" if waiting else "Şu an seni bekleyen yok")
         + f", {live['calisan']} oda çalışıyor, {stuck_units} yerde takılma var.",
     }
@@ -21873,6 +21947,14 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/kapi":
             self.handle_front(body)
+            return
+
+        if path == "/api/akil":
+            if not isinstance(body, dict):
+                self.send_json({"ok": False, "hata": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+                return
+            status, answer = akil_sor(body.get("soru"), body.get("kart") or "")
+            self.send_json(answer, HTTPStatus(status))
             return
 
         if path == "/api/toplanti":

@@ -3211,7 +3211,23 @@ window.DIL_EN = {
 "Neyi bekliyor": "Waiting for what",
 "Bitti": "Done",
 "Kişisel katta yalnız yer ayrıldı: hiçbir hesap bağlı değil, hiçbir veri toplanmıyor.": "Only the place is reserved on the personal floor: no account is connected and no data is collected.",
-"85 House dalı: beş katın her parçası planlandı, yapılıyor, bitti ya da seni bekliyor olarak görünür.": "85 House branch: every part of the five floors shows as planned, in progress, done or waiting for you."
+"85 House dalı: beş katın her parçası planlandı, yapılıyor, bitti ya da seni bekliyor olarak görünür.": "85 House branch: every part of the five floors shows as planned, in progress, done or waiting for you.",
+"Akıl hocası": "Mentor",
+"Burası senin kişisel katın. Şimdilik yalnız Akıl hocası çalışıyor; gerisi için yer ayrıldı.": "This is your personal floor. For now only the Mentor works; the rest has just a reserved place.",
+"Kararını ya da fikrini yaz; aynı tarafta durup iyi yanını, sorulacak soruyu ve riski söyler. Karar hep senindir.": "Write your decision or idea; the Mentor stays on your side and tells you the good side, the question to ask and the risk. The decision is always yours.",
+"Kapalı. Açmak için Şef'e \"Akıl hocasını aç\" de; çıkan karta bir kez dokun.": "Off. To turn it on, tell the Chief \"turn on the Mentor\" and tap the card that appears once.",
+"Şef'e yazmaya hazırla": "Get it ready for the Chief",
+"Sorun ya da kararın": "Your question or decision",
+"Sorgula · 1 çağrı": "Ask · 1 call",
+"Modele yalnız burada yazdığın metin gider. Yanıt kaydedilmez ve hiçbir şeyi kendiliğinden çalıştırmaz.": "Only the text you write here goes to the model. The answer is not saved and does not run anything by itself.",
+"Akıl hocası düşünüyor…": "The Mentor is thinking…",
+"Akıl hocasına sor": "Ask the Mentor",
+"Akıl hocası kapalı. Şef'e \"akıl hocasını aç\" de; çıkan karta bir kez dokun.": "The Mentor is off. Tell the Chief \"turn on the Mentor\" and tap the card that appears once.",
+"Bu kart artık beklemiyor.": "This card is no longer waiting.",
+"Şu an hazır bir yapay zekâ yok.": "No AI is ready right now.",
+"Bir soru yanıt bekliyor; bitince yaz.": "A question is still waiting for its answer; write when it is done.",
+"Akıl hocası şu an yanıt veremedi; biraz sonra yeniden dene.": "The Mentor could not answer right now; try again in a moment.",
+"Bugün 0 / 20 çağrı": "Today 0 / 20 calls"
 },
 "k": {
 "İner: Ollama programı, yaklaşık 0,2 GB (üst sınır {0} GB; resmî sürüm, Dialab'ın kendi klasörüne).": "Downloads: the Ollama program, about 0.2 GB (upper limit {0} GB; official release, into Dialab's own folder).",
@@ -3977,7 +3993,10 @@ window.DIL_EN = {
 "{0} planlandı": "{0} planned",
 "{0} yapılıyor": "{0} in progress",
 "{0} bitti": "{0} done",
-"{0} seni bekliyor": "{0} waiting for you"
+"{0} seni bekliyor": "{0} waiting for you",
+"Bugün {0} / {1} çağrı": "Today {0} / {1} calls",
+"Sorunu 1 ile {0} karakter arasında yaz.": "Write your question between 1 and {0} characters.",
+"Bugünkü {0} çağrılık sınır doldu.": "Today's limit of {0} calls is used up."
 },
 "h": {
 "2. Elinde ne var? <small>(birden çok seçebilirsin)</small>": "2. What do you have? <small>(you can pick several)</small>",

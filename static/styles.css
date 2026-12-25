@@ -1864,6 +1864,23 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .house-home h3 { margin: 0; }
 .house-home p { margin: 0; font-size: 14px; }
 .house-kurallar { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.house-akil { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.house-akil h3 { margin: 0; }
+.house-akil-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.house-akil-not { margin: 0; color: var(--muted); font-size: 12px; }
+.house-akil-kapali { display: grid; gap: 8px; justify-items: start; }
+.house-akil-kapali p { margin: 0; font-size: 14px; }
+.house-akil-form { display: grid; gap: 8px; }
+.house-akil-etiket { font-size: 13px; color: var(--muted); }
+.house-akil-form textarea { min-width: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); font-size: 15px; font-family: inherit; resize: vertical; }
+.house-akil-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.house-akil-alt .primary-button { width: auto; padding: 10px 18px; }
+.house-akil-sayac { color: var(--muted); font-size: 12px; }
+.house-akil-cevap { padding: 10px 12px; border: 1px solid rgba(115, 217, 160, 0.5); border-radius: 12px; background: rgba(115, 217, 160, 0.06); }
+.house-akil-cevap p { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.house-akil-cevap .house-akil-hata { color: var(--danger); }
+.house-akil-cevap .house-akil-bekle { color: var(--muted); }
+.house-karar .house-akil-cevap { margin-top: 4px; }
 .house-kapi { display: grid; gap: 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 13px; }
 .house-kapi.acik { border-color: rgba(115, 217, 160, 0.5); }
 .house-kapi-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }

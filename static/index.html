@@ -1626,12 +1626,33 @@
       <section id="houseKat-home" class="house-kat" role="tabpanel" aria-labelledby="houseSekme-home" hidden>
         <div class="house-home">
           <h3 class="telsiz-baslik">85 Home · yaşadığın daire</h3>
-          <p>Burası senin kişisel katın. Şimdilik boş: yalnız yer ayrıldı.</p>
+          <p>Burası senin kişisel katın. Şimdilik yalnız Akıl hocası çalışıyor; gerisi için yer ayrıldı.</p>
           <ul class="house-kurallar">
             <li>Hiçbir hesap bağlı değil, hiçbir veri toplanmıyor.</li>
             <li>Bir şey bağlanacaksa önce sana kart gelir; hangi hesabı bağlayacağına sen karar verirsin.</li>
             <li>Yakınlar defteri açılırsa kilitli ve yalnız bu Mac'te durur. Haritada ve Kule'de içeriği değil, yalnız var ya da kilitli görünür.</li>
           </ul>
+        </div>
+        <div id="houseAkil" class="house-akil">
+          <div class="house-akil-ust">
+            <h3 class="telsiz-baslik">Akıl hocası</h3>
+            <span id="houseAkilDurum" class="house-rozet kapali">Kapalı</span>
+          </div>
+          <p class="house-akil-not">Kararını ya da fikrini yaz; aynı tarafta durup iyi yanını, sorulacak soruyu ve riski söyler. Karar hep senindir.</p>
+          <div id="houseAkilKapali" class="house-akil-kapali">
+            <p>Kapalı. Açmak için Şef'e "Akıl hocasını aç" de; çıkan karta bir kez dokun.</p>
+            <button id="houseAkilAc" class="ghost-button" type="button">Şef'e yazmaya hazırla</button>
+          </div>
+          <form id="houseAkilForm" class="house-akil-form" hidden>
+            <label class="house-akil-etiket" for="houseAkilSoru">Sorun ya da kararın</label>
+            <textarea id="houseAkilSoru" rows="4" maxlength="1200"></textarea>
+            <div class="house-akil-alt">
+              <button id="houseAkilGonder" class="primary-button" type="submit">Sorgula · 1 çağrı</button>
+              <span id="houseAkilSayac" class="house-akil-sayac">Bugün 0 / 20 çağrı</span>
+            </div>
+            <p class="house-akil-not">Modele yalnız burada yazdığın metin gider. Yanıt kaydedilmez ve hiçbir şeyi kendiliğinden çalıştırmaz.</p>
+          </form>
+          <div id="houseAkilCevap" class="house-akil-cevap" role="status" aria-live="polite" hidden></div>
         </div>
         <div id="houseParcaHome" class="house-parcalar"></div>
       </section>
