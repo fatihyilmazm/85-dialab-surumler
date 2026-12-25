@@ -7210,7 +7210,7 @@ function renderFrontCard(card) {
   } else if (card.tur === "yonet") {
     const computer = card.degisiklik && card.degisiklik.anahtar === "bilgisayar.is"; // bilgisayarda çalışacak iş
     const pencere = card.degisiklik && card.degisiklik.anahtar === "bilgisayar.claude"; // Mac'te Claude penceresi
-    title.textContent = card.kaynak === "kopru" ? "Claude'dan ayar isteği" : computer ? "Bilgisayar işi: onayını bekliyor"
+    title.textContent = !waiting ? "Vazgeçildi" : card.kaynak === "kopru" ? "Claude'dan ayar isteği" : computer ? "Bilgisayar işi: onayını bekliyor"
       : pencere ? "Mac'te Claude: onayını bekliyor" : "Ayar: onayını bekliyor";
     text.textContent = card.metin || "";
     if (waiting) {
@@ -7245,6 +7245,14 @@ function renderFrontCard(card) {
     title.textContent = card.tur === "toplanti" && !card.baslik.startsWith("Toplantı") ? `Toplantı: ${card.baslik}` : card.baslik;
     actions.append(cardButton("Git →", () => topicAction({ islem: "sec", konu: card.konu, oda: card.oda })));
   }
+  // Şef'in vekili (açıksa) karta ne yaptığını ve nedenini yazar; vazgeçtiği kartı kullanıcı yeniden açabilir.
+  if (card.vekil && card.vekil.neden) {
+    const reason = card.vekil.neden;
+    if (card.vekil.karar === "onayladi") addNote(`Vekil onayladı: ${reason}`);
+    else if (card.vekil.karar === "reddetti") addNote(`Vekil vazgeçti: ${reason}`);
+    else addNote(`Vekil sana bıraktı: ${reason}`);
+    if (card.vekil.karar === "reddetti" && card.durum === "vazgecildi") actions.append(cardButton("Yeniden aç", () => frontCardAction(card, "yeniden")));
+  }
   box.append(title);
   if (text.textContent) box.append(text);
   for (const note of extras) box.append(note);
@@ -7268,7 +7276,9 @@ function renderFront(data) {
   const cards = frontState.kartlar || [];
   const waiting = cards.filter((c) => c.durum === "bekliyor" || c.durum === "sirada");
   const recent = cards.filter((c) => c.durum !== "bekliyor" && (c.tur === "git" || c.tur === "toplanti")).slice(-3);
-  front.cards.replaceChildren(...recent.map(renderFrontCard), ...waiting.map(renderFrontCard));
+  // Vekilin vazgeçtiği kart görünür kalır: kullanıcı nedenini okur, istemezse "Yeniden aç"a basar.
+  const dropped = cards.filter((c) => c.durum === "vazgecildi" && c.vekil && c.vekil.karar === "reddetti").slice(-3);
+  front.cards.replaceChildren(...recent.map(renderFrontCard), ...dropped.map(renderFrontCard), ...waiting.map(renderFrontCard));
   if (!front.packGrid.childElementCount) renderPacks();
   renderBaslangic();
   ui.input.placeholder = "Ne yapmak istiyorsun? Ör. \"Kliniğim için 10 Reels lazım\" ya da \"Bir fikir toplantısı yapalım\"";

@@ -183,6 +183,7 @@ window.DIL_EN = {
 "Araştırma: onayını bekliyor": "Research: waiting for your approval",
 "Araştırma: {0}": "Research: {0}",
 "Sonra ekip: {0}": "Then the team: {0}",
+"Vazgeçildi": "Dropped",
 "İnternete yalnız bu işte, tek çağrıyla çıkılır; yalnız herkese açık sayfalar okunur.": "The internet is used only for this job, in a single call; only public pages are read.",
 "Araştır · 1 çağrı": "Research · 1 call",
 "sekme sesi paylaşılmadı (pencerede 'sekme sesini de paylaş'ı işaretle; Safari bunu veremez)": "tab audio was not shared (tick 'also share tab audio' in the window; Safari cannot provide it)",
@@ -2996,6 +2997,9 @@ window.DIL_EN = {
 "Anahtar 8-300 karakter olmalı; boşluk, satır sonu ve Türkçe harf içermez. Sitesinden kopyalayıp yapıştır.": "The key must be 8-300 characters with no spaces, line breaks or Turkish letters. Copy it from the site and paste it."
 },
 "k": {
+"Vekil onayladı: {0}": "Deputy approved: {0}",
+"Vekil sana bıraktı: {0}": "Deputy left it to you: {0}",
+"Vekil vazgeçti: {0}": "Deputy dropped it: {0}",
 "ekip · gelen işler · {0} yeni": "team · incoming jobs · {0} new",
 "Bu sohbette Claude'dan {0} iş geldi": "{0} jobs came from Claude in this chat",
 "Sana kalan: {0} onay": "Left for you: {0} approvals",

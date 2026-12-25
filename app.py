@@ -8209,6 +8209,32 @@ def set_front_card(card_id: Any, status: str) -> dict[str, Any] | None:
     return card
 
 
+def front_card_alan(card_id: Any, **fields: Any) -> dict[str, Any] | None:
+    """Kartın durumuna dokunmadan alanlarını yazar (vekil notu gibi). Kart yoksa None."""
+    with file_lock:
+        cards = front_cards()
+        card = next((c for c in cards if c.get("id") == card_id), None)
+        if card is None:
+            return None
+        card.update(fields)
+        _save_front_cards(cards)
+        return dict(card)
+
+
+def front_yeniden(card_id: Any) -> bool:
+    """Vekilin vazgeçtiği kartı onay beklemeye geri açar (kullanıcının geri alması). Yalnız vekilin reddettiği kart açılır."""
+    with file_lock:
+        cards = front_cards()
+        card = next((c for c in cards if c.get("id") == card_id), None)
+        note = card.get("vekil") if card else None
+        if card is None or card.get("durum") != "vazgecildi" or not isinstance(note, dict) or note.get("karar") != "reddetti":
+            return False
+        card["durum"] = "bekliyor"
+        card["vekil"] = {**note, "karar": "yeniden"}
+        _save_front_cards(cards)
+        return True
+
+
 def front_post(text: str, engine: str = "claude") -> None:
     """Moderatör sohbetine çağrısız bir moderatör mesajı (rapor, not, sonuç)."""
     if not FRONT["konu"]:
@@ -8490,6 +8516,8 @@ def sef_ayar() -> dict[str, Any]:
     spent = spent if isinstance(spent, int) and not isinstance(spent, bool) else 0
     watch = raw.get("nobet_cagri") if raw.get("gun") == today else 0  # 0.85.0: oda nöbetinin bugünkü çağrısı (eski dosyada yok = 0)
     watch = watch if isinstance(watch, int) and not isinstance(watch, bool) else 0
+    proxy = raw.get("vekil_cagri") if raw.get("gun") == today else 0  # 0.100.0: vekilin bugünkü çağrısı (eski dosyada yok = 0)
+    proxy = proxy if isinstance(proxy, int) and not isinstance(proxy, bool) else 0
     return {
         "baslatir": raw.get("baslatir") is True,
         "gun": today,
@@ -8500,6 +8528,8 @@ def sef_ayar() -> dict[str, Any]:
         "acilis": raw.get("acilis") is not False,
         "acilis_uyari": raw["acilis_uyari"] if isinstance(raw.get("acilis_uyari"), str) else "",
         "acilis_hafta": raw["acilis_hafta"] if isinstance(raw.get("acilis_hafta"), str) else "",
+        "vekil": raw.get("vekil") is True,  # 0.100.0 (vekil)
+        "vekil_cagri": max(0, proxy),
     }
 
 
@@ -9311,6 +9341,17 @@ def _sef_baslat(args, kaynak):
     on = _acik(args)
     text = f"Şef ekipleri kendisi başlatsın (günde en çok {SEF_GUNLUK} çağrı)" if on else "Şef ekibi başlatmadan önce sorsun"
     return text, on, lambda: sef_yaz(baslatir=on)
+
+
+def _sef_vekil(args, kaynak):
+    on = _acik(args)
+    text = (
+        "Şef'in vekili onay kartlarına senin yerine baksın: Geliştirici ve ekip işi kartlarını kendisi onaylasın, sana bıraksın ya da "
+        f"vazgeçsin, nedenini yazsın (karar başına 1 güçlü çağrı, günde en çok {VEKIL_GUNLUK}); ayar, yetki, anahtar, ücret ve gerçek silme kartları sende kalır"
+        if on
+        else "Şef'in vekili kapansın; onay kartlarına yine sen bakarsın"
+    )
+    return text, on, lambda: sef_yaz(vekil=on)  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
 
 
 def _sef_nobet(args, kaynak):
@@ -10357,9 +10398,17 @@ def gel_kopru_ozet(text: str) -> str:
     return hashlib.sha1(flat.encode("utf-8")).hexdigest()[:12]
 
 
+# "silmek yerine arşive taşı", "silinmeden", "silmeyin", "instead of deleting": işin silmemesini söyleyen sözler silme sayılmaz (25 Ara:
+# köprüden gelen "kayıtları silmek yerine arşive taşı" işi bu yüzden karta düştü). Gerçek silme sözü (başka bir yerde) yine yakalanır.
+GEL_KOPRU_SILME_DEGIL = re.compile(
+    r"\bsil(?:mek|me|inmek|inme)\s+yerine\b|\bsil(?:meden|meksizin|meyin|meyiniz|meyecek|memek|memeli|meyip|mesin|inmeden|inmesin|inmeyecek|inmemeli)\b|"
+    r"\bsilmeyi?\s+(?:birak|durdur|kaldir|engelle)\w*|\b(?:instead of|without|never|do not|don't)\s+delet\w*"
+)
+
+
 def gel_kopru_risk(text: str) -> str:
     """Tarifte riskli bir iş türü geçiyorsa adı (silme, ücretli servis, anahtar ya da şifre, program kurulumu, dışarıya veri); yoksa boş."""
-    folded = konular.bilgi_fold(text)
+    folded = GEL_KOPRU_SILME_DEGIL.sub(" ", konular.bilgi_fold(text))
     return next((name for name, pattern in GEL_KOPRU_RISK if re.search(pattern, folded)), "")
 
 
@@ -10462,6 +10511,26 @@ def gel_kopru_kartsiz(text: str) -> tuple[bool, str]:
     if count["son"] and count["son"] == gel_kopru_ozet(text):
         return False, "bu aynı tarif az önce başarısız oldu; değiştirmeden yeniden denemek boşa çağrı harcar."
     return True, ""
+
+
+def gel_vekil_uygun(text: str) -> tuple[bool, str, bool]:
+    """Vekil bu Geliştirici işine bakabilir mi? (evet mi, olmazsa kartta yazacak neden, tarifte silme sözü var mı). Kodla, model çağrısı yok.
+    Köprünün kartsız kuralının koruyucu yanları burada da geçerli (tarif boyu, hak, art arda başarısızlık, aynı tarif); "Onaysız" işareti
+    aranmaz çünkü vekili kullanıcı kendisi açtı. Silme dışındaki riskli türler (ücret, anahtar, kurulum, dışarıya veri) hep kullanıcıda kalır."""
+    if len(text) > GEL_KOPRU_TARIF_MAX:
+        return False, f"İş tarifi uzun ({GEL_KOPRU_TARIF_MAX} karakterden fazla); büyük işe sen bak.", False
+    risk = gel_kopru_risk(text)
+    if risk and risk != "silme":
+        return False, f"Tarifte {risk} işi geçiyor; bu tür işler sende kalır.", False
+    used, daily = gelen_oto_sayac()["cagri"], kopru_baglar()["gunluk"]
+    if used + GEL_KOPRU_CAGRI > daily or daily - used <= daily // GEL_KOPRU_YAVAS_BOLU:
+        return False, f"Bugünkü onaysız çağrı hakkının çoğu kullanıldı ({used}/{daily}); yeni işler sende bekler.", False
+    count = gel_kopru_sayac()
+    if count["art"] >= GEL_KOPRU_ART_ARDA:
+        return False, f"Son {count['art']} iş üst üste bitmedi; sebebine bakılana kadar yeni işler sende bekler.", False
+    if count["son"] and count["son"] == gel_kopru_ozet(text):
+        return False, "Bu aynı tarif az önce başarısız oldu; değiştirmeden yeniden denemek boşa çağrı harcar.", False
+    return True, "", risk == "silme"
 
 
 # ---- Bilgisayar işleri: Mac'teki Claude Code -------------------------------------------------------------
@@ -10909,6 +10978,7 @@ _yonet("uygulama.sef", "claude|gpt|gemini", _sef_motoru, ayricalik=True)
 _yonet("uygulama.sef_baslat", "ac|kapat", _sef_baslat, ayricalik=True)
 _yonet("uygulama.sef_nobet", "ac|kapat", _sef_nobet, ayricalik=True)
 _yonet("uygulama.acilis", "ac|kapat", _acilis_ayari)
+_yonet("uygulama.vekil", "ac|kapat", _sef_vekil, ayricalik=True)
 _yonet("uygulama.yedek", "claude|gpt|gemini, ac|kapat", _yedek_ayari, ayricalik=True)
 _yonet("uygulama.yuk", "Claude yükü dengeli|koru|cok_koru, proje", _yuk_ayari, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
@@ -11008,7 +11078,7 @@ def yonet_ayar_ozeti() -> str:
         f"dil {profile['dil']}, Resolve {onoff(resolve['acik'])}, köprü {onoff(kopru_ayar()['klasor'])}, "
         f"Claude'a bağlı proje {len(baglar['baglar'])} (sohbeti paylaşılan {len(baglar['sohbet'])}), onaysız günlük sınır {baglar['gunluk']}, "
         f"Geliştirici {onoff(gelistirici_ayar()['acik'])}, yayın kipi {gelistirici_ayar()['yayin']}, "
-        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}, "
+        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}, Şef vekili {onoff(sef_ayar().get('vekil'))}, "
         f"Claude iş yükü {yuk_oku()['genel']}"
     )
 
@@ -11025,7 +11095,8 @@ def yonet_calistir(action: dict[str, Any], kaynak: str = "moderator", onayli: bo
         if kaynak == "kopru" and not own_call and not entry.get("okuma") and (entry["ayricalik"] or not kopru_baglar()["ayar"]):
             needs_tap = True
         if (needs_tap or sorulsun or (entry["risk"] == "o" and not own_call)) and not onayli:
-            add_front_card("yonet", YONET_KART_AD, metin=text, degisiklik={"anahtar": name, "arg": args}, kaynak=kaynak)
+            card = add_front_card("yonet", YONET_KART_AD, metin=text, degisiklik={"anahtar": name, "arg": args}, kaynak=kaynak, okundu=bool(sorulsun))
+            vekil_planla(card)
             return f"• {text}: onayını bekliyorum."
         _YEREL.kendi_isi = kaynak == "moderator" and not onayli
         try:
@@ -11042,8 +11113,8 @@ def yonet_calistir(action: dict[str, Any], kaynak: str = "moderator", onayli: bo
         return f"• Yapamadım ({name}): {temiz_hata(exc)}"
 
 
-def front_yonet_uygula(card: dict[str, Any]) -> str:
-    """Onaylanan ayar kartı: yeniden doğrulayıp yapar; köprüden gelmişse sonucu köprüye de yazar.
+def front_yonet_uygula(card: dict[str, Any], kim: str = "") -> str:
+    """Onaylanan ayar kartı: yeniden doğrulayıp yapar; köprüden gelmişse sonucu köprüye de yazar. `kim`: onaylayan kullanıcı değilse (vekil).
     Başka bir iş sürüyorsa (MesgulHata) hiçbir şey yapılmaz, kart onay beklemeye döner ve hata yukarı gider."""
     kaynak = card.get("kaynak", "moderator")
     try:
@@ -11056,7 +11127,7 @@ def front_yonet_uygula(card: dict[str, Any]) -> str:
     set_front_card(card["id"], "yapildi")
     front_post(line)
     if kaynak == "kopru":
-        kopru_yaz("islem", "Onaylandı: ayar isteği", line, yer="")
+        kopru_yaz("islem", f"Onaylandı ({kim}): ayar isteği" if kim else "Onaylandı: ayar isteği", line, yer="")
         kopru_durum_yaz(zorla=True)
     return line
 
@@ -11195,6 +11266,7 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
                         konu=topic["id"],
                         oda=room,
                         cagri=cost,
+                        okundu=bool(sohbet_okundu),
                     )
                     remember_work_topic(topic["id"])
                     own = konular._ad_anahtar(room_name(topic["id"], room)) == SEF_EKIBI
@@ -11208,6 +11280,7 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
                         lines.append(f"▶ Kendim başlatıyorum: {card['baslik']} (en çok {cost} çağrı). Durdurmak için Durdur'a bas.")
                         lines.append(sef_duzen(topic["id"], room, task))
                         continue
+                    vekil_planla(card)  # vekil açıksa kartı kullanıcı yerine okur (arka planda, 1 çağrı)
                     if why:
                         lines.append(f"• {why}")
                     lines.append(f"• İşi {who or topic['name'] + ' ekibine'} vermek için onayını bekliyorum (en çok {cost} çağrı). Kartta Başlat'a bas ya da \"başlat\" de.")
@@ -11694,7 +11767,7 @@ SEF_NOBET_ATLA = ("kullanım limiti", "bağlantısı yok", "giriş yapılmamış
 
 def sef_arka_plan(func: Callable[..., None], *args: Any) -> None:
     """Model çağrısı iş akışını bekletmesin: kendi iş parçacığında. Testler bunu doğrudan çalıştırır."""
-    threading.Thread(target=func, args=args, daemon=True, name="sef-nobet").start()
+    threading.Thread(target=func, args=args, daemon=True, name=f"sef-{getattr(func, '__name__', 'is')}"[:40]).start()
 
 
 def sef_oda_nobet(oda: Oda, error: str, lines: list[str], tur: str = "hata") -> bool:
@@ -11851,6 +11924,196 @@ def acilis_loop() -> None:
         if RESTART.is_set():
             return
         time.sleep(ACILIS_TUR)
+
+
+# Şef'in vekili (0.100.0, kullanıcı 25 Ara'da sesle istedi: "Şef benden öyle şeyler için beklemesin", "karar benim yerime karar veren bir Claude
+# olsun"): kullanıcı açarsa (varsayılan KAPALI, açmak dokunuş ister) yeni açılan onay kartını güçlü yapay zekâ OKUR ve kullanıcı yerine
+# onaylar, sana bırakır ya da vazgeçer; gerekçesi kartın üstünde ve sohbette yazar. KAPSAM KODLA sınırlıdır, model değil: yalnız Geliştirici
+# işi (`gelistirici.baslat`) ve ekip işi (`gorev`) kartları; ayar, yetki, anahtar, ücret, kurulum, dışarıya veri, Mac ve kadro kartları hep
+# kullanıcıda. Silme sözü olan iş yalnız modelin ayrıca "KALICI SİLME: HAYIR" yazdığı ve hiçbir işaretin tersini söylemediği durumda geçer.
+# Karar başına 1 çağrı (günde VEKIL_GUNLUK), kart başına tek bakış, zamanlı turda ve sohbet okunan turda açılan kartta hiç. Modele yalnız kartın
+# kendisi gider (sohbet, belge, profil ASLA); onayladığı işin çağrıları kendi sınırlarından düşer (Şef günlük 100, onaysız günlük hak).
+# Geri alma: onaylanan iş Durdur ile kesilir, vekilin vazgeçtiği kart "Yeniden aç" ile beklemeye döner. Bu sınırları gevşetmek (kapsamı
+# genişletmek, varsayılanı açmak, kartsız açmak, silme/ücret/anahtar kartlarına bakmak, sınırları kaldırmak) "Dur ve sor" listesindedir.
+VEKIL_GUNLUK = 30
+VEKIL_BEKLE = 600  # saniye: başka bir iş sürüyorsa onayı en çok bu kadar bekler, sonra kartı kullanıcıya bırakır
+VEKIL_ADIM = 5
+VEKIL_ANAHTARLAR = ("gelistirici.baslat",)
+VEKIL_BAKILAN: set[str] = set()  # bu açılışta bakılan kartlar: aynı karta ikinci çağrı yok
+
+
+def vekil_not(karar: str, neden: str, **extra: Any) -> dict[str, Any]:
+    return {"karar": karar, "neden": " ".join(str(neden or "").split())[:konular.VEKIL_NEDEN_MAX], "z": time.time(), **extra}
+
+
+def vekil_tarif(card: dict[str, Any]) -> str:
+    change = card.get("degisiklik") if isinstance(card.get("degisiklik"), dict) else {}
+    return _satirli([str(a) for a in change.get("arg") or []])
+
+
+def vekil_kapsam(card: dict[str, Any]) -> tuple[str, str, bool]:
+    """Vekil bu karta bakabilir mi? ("uygun" | "sende": kullanıcıda kalır, nedeni kartta yazar | "disinda": kapsam dışı, sessiz;
+    neden; tarifte silme sözü var mı). Kodla."""
+    if card.get("durum") != "bekliyor" or card.get("vekil") or card.get("okundu") or front_card_eksik(card):
+        return "disinda", "", False
+    kind = card.get("tur")
+    if kind == "gorev":
+        cost = card.get("cagri") if isinstance(card.get("cagri"), int) and not isinstance(card.get("cagri"), bool) else SEF_IS_MAX + 1
+        if not _room_exists(card.get("konu", ""), card.get("oda", "")):
+            return "disinda", "", False
+        if cost > SEF_IS_MAX:
+            return "sende", f"{SEF_IS_MAX} çağrıdan büyük iş; sen bak.", False
+        if sef_ayar()["cagri"] + cost > SEF_GUNLUK:
+            return "sende", f"Bugünkü {SEF_GUNLUK} çağrılık sınır dolacak; sen bak.", False
+        return "uygun", "", False
+    change = card.get("degisiklik") if isinstance(card.get("degisiklik"), dict) else {}
+    if kind == "yonet" and change.get("anahtar") in VEKIL_ANAHTARLAR:
+        if not gelistirici_ayar()["acik"]:
+            return "sende", "Geliştirici kapalı; sen bak.", False
+        ok, why, silme = gel_vekil_uygun(vekil_tarif(card))
+        return ("uygun" if ok else "sende"), why, silme
+    return "disinda", "", False
+
+
+def vekil_yer(card: dict[str, Any]) -> str:
+    if card.get("tur") == "gorev":
+        return str(card.get("baslik") or "ekip işi")
+    return "Geliştirici işi: " + " ".join(vekil_tarif(card).split())[:80]
+
+
+def vekil_planla(card: dict[str, Any]) -> bool:
+    """Yeni açılan onay kartı için vekilin tek çağrısını arka planda başlatır. Başladıysa True. Hata akışı hiçbir zaman bozmaz."""
+    try:
+        state = sef_ayar()
+        if not state.get("vekil") or run_state.otomatik or not isinstance(card, dict) or card.get("id") in VEKIL_BAKILAN:
+            return False
+        kapsam, why, silme = vekil_kapsam(card)
+        if kapsam == "sende":
+            VEKIL_BAKILAN.add(card["id"])
+            front_card_alan(card["id"], vekil=vekil_not("birakti", why, bakmadi=True))
+            return False
+        if kapsam != "uygun":
+            return False
+        engine = front_engine()
+        if engine is None:
+            return False
+        with file_lock:
+            count = sef_ayar().get("vekil_cagri", 0)
+            if count >= VEKIL_GUNLUK:
+                front_card_alan(card["id"], vekil=vekil_not("birakti", f"Vekilin bugünkü {VEKIL_GUNLUK} çağrılık sınırı doldu; sen bak.", bakmadi=True))
+                VEKIL_BAKILAN.add(card["id"])
+                return False
+            sef_yaz(vekil_cagri=count + 1)  # çağrı başlarken sayılır, model hata verse de
+        if len(VEKIL_BAKILAN) > 500:
+            VEKIL_BAKILAN.clear()
+        VEKIL_BAKILAN.add(card["id"])
+        if card["tur"] == "gorev":
+            kind, ne_olur = "Ekip işi (odadaki yapay zekâlar sırayla çalışır)", (
+                f"Odadaki kişiler çalışır, en çok {card.get('cagri') or '?'} model çağrısı harcanır; sonuç odaya yazılır, kullanıcı Durdur ile keser."
+            )
+            origin, title, body = "Şef, kullanıcının sohbetteki isteğinden", card.get("baslik", ""), card.get("metin", "")
+        else:
+            kind, ne_olur = "Geliştirici işi (uygulamanın kendi kodunu değiştirir)", (
+                f"Geliştirici en çok {GEL_KOPRU_CAGRI} model çağrısı harcar, kendi testlerini ve denetimini koşar; yayın kipi: "
+                f"{gelistirici_ayar()['yayin']} (otomatik: testler geçerse sürüm herkese yayınlanır; elle: yayın kullanıcıda kalır). "
+                "Kullanıcı Durdur ile keser, yayınlanan sürüm geri alınabilir."
+            )
+            origin = (
+                "Claude köprüsü (kullanıcının kendi Claude projesi)" if card.get("kaynak") == "kopru" else "Şef, kullanıcının sohbetteki isteğinden"
+            )
+            title, body = "Geliştirici işi", vekil_tarif(card)
+        prompt = konular.vekil_istemi(kind, origin, title, body, ne_olur)
+        sef_arka_plan(vekil_calis, card["id"], engine, prompt, silme, count + 1)
+        return True
+    except Exception as exc:  # noqa: BLE001 - vekil hiçbir zaman kartı oluşturan akışı düşürmez
+        hata_kaydet("moderatör", f"Vekil başlatılamadı: {exc}")
+        return False
+
+
+def vekil_calis(card_id: str, engine: str, prompt: str, silme_sozu: bool, nth: int) -> None:
+    """Arka plan işi: tek model çağrısı; karar kapsam içinde uygulanır. Hata akışı durdurmaz, yeniden denenmez."""
+    try:
+        with CALL_LOCK:
+            CALLS["toplam"] += 1
+        result = call_model(engine, prompt, model_name_for(load_config(), engine, "guclu"))
+        record_usage("Şef vekili", engine, result, prompt)
+        if not result.ok:
+            hata_kaydet("moderatör", f"Vekil yanıt alamadı: {result.error}")
+            front_card_alan(card_id, vekil=vekil_not("birakti", "Vekil yanıt veremedi; karar sende.", bakmadi=True))
+            return
+        parsed = konular.vekil_ayikla(result.text)
+        if parsed is None:
+            hata_kaydet("moderatör", "Vekil beklenen biçimde yazmadı.")
+            front_card_alan(card_id, vekil=vekil_not("birakti", "Vekilin yanıtı anlaşılamadı; karar sende.", bakmadi=True))
+            return
+        decision, why = parsed["karar"], parsed["neden"]
+        if decision == "onayla" and (parsed["silme"] is True or (silme_sozu and parsed["silme"] is not False)):
+            decision, why = "birak", "Tarifte silme var ve geri alınamaz olmadığı kesin değil; karar sende."
+        card = next((c for c in front_cards() if c.get("id") == card_id), None)
+        if card is None or card.get("durum") != "bekliyor":
+            return  # kullanıcı bu arada kendisi karar verdi
+        where = vekil_yer(card)
+        if decision == "birak":
+            front_card_alan(card_id, vekil=vekil_not("birakti", why or "Emin olmadı; karar sende."))
+        elif decision == "reddet":
+            if claim_front_card(card_id, "vazgecildi") is not None:
+                front_card_alan(card_id, vekil=vekil_not("reddetti", why or "Gereksiz buldu."))
+                front_post(f"Vekil vazgeçti: {where}. {why} Yanlışsa kartta Yeniden aç'a bas.")
+        else:
+            vekil_uygula(card_id, why or "Uygun buldu.", nth)
+    except Exception as exc:  # noqa: BLE001 - arka plan işi hiçbir zaman süreci düşürmez
+        hata_kaydet("moderatör", f"Vekil çalışmadı: {exc}")
+
+
+def vekil_baslat(card: dict[str, Any]) -> tuple[str, str]:
+    """Onaylanan kartı kullanıcının dokunuşuyla aynı yoldan başlatır. ("basladi" | "basarisiz": onaylandı ama iş başlamadı, sebep ikincisinde |
+    "mesgul": iş sürüyor, kart beklemede kaldı | "yok": kart artık yok ya da kullanıcı karar verdi, ikincisi sebep)."""
+    if card["tur"] == "gorev":
+        if not _room_exists(card.get("konu", ""), card.get("oda", "")):
+            set_front_card(card["id"], "vazgecildi")
+            return "yok", ""
+        state, _ = front_is_baslat(card["id"])
+        if state in ("basladi", "sirada"):
+            sef_yaz(cagri=sef_ayar().get("cagri", 0) + int(card.get("cagri") or 0))
+            return "basladi", ""
+        return ("mesgul" if state == "mesgul" else "yok"), ""
+    claimed = claim_front_card(card["id"], "uygulaniyor")
+    if claimed is None:
+        return "yok", ""
+    before = gelen_oto_sayac()["cagri"]
+    try:
+        line = front_yonet_uygula(claimed, "vekil")
+    except MesgulHata:
+        return "mesgul", ""
+    if not line.startswith("✓"):
+        return "basarisiz", line.lstrip("• ")[:160]
+    if gelen_oto_sayac()["cagri"] == before:
+        gelen_oto_ekle(GEL_KOPRU_CAGRI)  # kullanıcı dokunmadan başlayan iş günlük onaysız hakkından düşer
+    return "basladi", ""
+
+
+def vekil_uygula(card_id: str, why: str, nth: int) -> None:
+    """Vekilin onayı: başka bir iş sürüyorsa en çok VEKIL_BEKLE saniye bekler (sonra kartı kullanıcıya bırakır)."""
+    deadline = time.monotonic() + VEKIL_BEKLE
+    while True:
+        card = next((c for c in front_cards() if c.get("id") == card_id), None)
+        if card is None or card.get("durum") != "bekliyor":
+            return  # kullanıcı bu arada kendisi karar verdi
+        if not run_state.snapshot()["running"]:
+            outcome, problem = vekil_baslat(card)
+            if outcome == "basladi":
+                front_card_alan(card_id, vekil=vekil_not("onayladi", why))
+                front_post(f"Vekil onayladı: {vekil_yer(card)}. {why} (1 çağrı, bugün {nth}/{VEKIL_GUNLUK}.) Yanlışsa Durdur'a bas.")
+                return
+            if outcome == "basarisiz":
+                front_card_alan(card_id, vekil=vekil_not("onayladi", f"{why} Ama iş başlamadı: {problem}"))
+                return
+            if outcome == "yok":
+                return
+        if time.monotonic() >= deadline:
+            front_card_alan(card_id, vekil=vekil_not("birakti", "Başka bir iş sürüyor; başlatmayı sana bıraktım.", bakmadi=True))
+            return
+        time.sleep(VEKIL_ADIM)
 
 
 def front_payload() -> dict[str, Any]:
@@ -20054,7 +20317,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def handle_front(self, body: Any) -> None:
         """Moderatör kartları: onayla (kredi harcayan iş başlar), vazgeç, yapıldı (ekran açıldı vb.)."""
-        if not isinstance(body, dict) or body.get("islem") not in ("onayla", "vazgec", "yapildi", "toplanti"):
+        if not isinstance(body, dict) or body.get("islem") not in ("onayla", "vazgec", "yapildi", "toplanti", "yeniden"):
             self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
             return
         if body["islem"] == "toplanti":  # elle toplantı: tür seçilir, kişiler sonra eklenir (ücretsiz)
@@ -20079,6 +20342,12 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "Kart bulunamadı."}, HTTPStatus.NOT_FOUND)
             return
         action = body["islem"]
+        if action == "yeniden":  # vekilin vazgeçtiği kartı geri açar
+            if front_yeniden(card["id"]):
+                self.send_json(front_payload())
+            else:
+                self.send_json({"error": "Bu kart yeniden açılamaz."}, HTTPStatus.BAD_REQUEST)
+            return
         if action in ("vazgec", "yapildi"):
             set_front_card(card["id"], "vazgecildi" if action == "vazgec" else "yapildi")
             self.send_json(front_payload())
