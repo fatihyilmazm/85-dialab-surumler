@@ -205,6 +205,15 @@
           <p id="meetNote" class="field-hint"></p>
         </section>
         <section id="chatPanel" class="chat-panel" aria-label="Ortak sohbet">
+          <div id="ustSekmeler" class="ust-sekmeler" role="tablist" aria-label="Sohbet katmanları" hidden>
+            <button id="ustSef" type="button" class="ust-sekme active" role="tab" aria-selected="true" title="Burada yalnız sen ve Şef konuşursun. Şef gerekirse işi arka plana verir. Her mesaj 1 çağrıdır.">
+              <b>Şef</b><small>sen ve Şef</small>
+            </button>
+            <button id="ustArka" type="button" class="ust-sekme" role="tab" aria-selected="false" title="Moderatör, ekip ve gelen işler burada çalışır. Burada yazarsan her şey eskisi gibi olur (Moderatör + ekip).">
+              <b>Arka plan</b><small id="ustArkaNot">ekip · gelen işler</small>
+            </button>
+          </div>
+          <div id="arkaSerit" class="arka-serit" aria-label="Arka planda şimdi" hidden></div>
           <div id="emptyState" class="empty-state">
             <div class="empty-mark">Y</div>
             <h2>İlk fikri sen at.</h2>

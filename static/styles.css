@@ -622,6 +622,31 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .arka-son[hidden] { display: none; }
 .arka-icerik { display: grid; gap: 16px; margin-top: 10px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .arka-icerik[hidden] { display: none; }
+/* Üst sohbet (0.98.0): Şef ve Arka plan sekmeleri, "Arka planda şimdi" şeridi, Şef sekmesindeki tek satırlık özetler */
+/* sayfa kayarken sekmeler üst çubuğun altında kalır (0.98.0); dar ekranda üst çubuk sarıp uzar, orada sabit tutulmaz */
+.ust-sekmeler { position: sticky; top: 60px; z-index: 3; display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 6px 0; background: var(--bg); }
+.ust-sekmeler[hidden] { display: none; }
+.ust-sekme { display: inline-flex; align-items: baseline; gap: 8px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.ust-sekme b { color: var(--text); font-size: 14px; font-weight: 650; }
+.ust-sekme:hover, .ust-sekme:focus-visible { background: rgba(255, 255, 255, 0.05); color: var(--text); }
+.ust-sekme.active { border-color: var(--claude); background: rgba(225, 155, 107, 0.1); color: var(--text); }
+.arka-serit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 0 14px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 13px; }
+.arka-serit[hidden] { display: none; }
+.arka-serit-ad { color: var(--text); }
+.arka-serit-oge { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.arka-serit-oge.dikkat { color: #e8b04a; }
+.arka-nokta { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: 0.7; }
+.arka-nokta.canli { background: var(--gpt); opacity: 1; }
+.ust-satir { margin: 0 0 0 46px; padding: 9px 12px; border: 1px dashed var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.02); color: var(--muted); font-size: 12.5px; }
+.ust-satir-ust { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; }
+.ust-ad { font-weight: 700; }
+.ust-baslik { color: var(--text); overflow-wrap: anywhere; }
+.ust-eylem { margin-left: auto; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.ust-eylem:hover, .ust-eylem:focus-visible { color: var(--text); }
+.ust-onizleme { margin: 6px 0 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .ust-sekmeler { position: static; } }
+.bar-free .ust-sekmeler { top: 0; }
+@media (max-width: 650px) { .ust-satir { margin-left: 0; } }
 .kod-gizli { margin-top: 8px; color: var(--muted); font-size: 12px; }
 .kod-gizli summary { cursor: pointer; }
 .kod-gizli summary:hover, .kod-gizli summary:focus-visible { color: var(--text); }

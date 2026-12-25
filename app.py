@@ -946,6 +946,57 @@ def sef_cagrildi(message: str, config: dict[str, Any]) -> bool:
     return any(mention_token(m.group(1)) == SEF_TOKEN for m in MENTION_ANY.finditer(message or ""))
 
 
+def ust_sohbet_uygun(konu: str | None, oda: str | None, config: dict[str, Any]) -> bool:
+    """Üst sohbet (0.98.0): moderatörlü projenin ANA odasında "Şef" ve "Arka plan" sekmeleri vardır. Alt odalar zaten arka odadır,
+    Şef'in kendi odası ve klasik projeler eskisi gibi kalır; adı "Şef" olan bir üyesi olan odada çağrı o üyeye gider (sef_cagrildi)."""
+    entry = topic_entry(konu)
+    if not entry or is_front(konu) or entry.get("kapi") or entry.get("yapi") != konular.YAPI_MODERATORLU:
+        return False
+    if not oda or oda != entry.get("ana_oda"):
+        return False
+    return not any(p["token"] == SEF_TOKEN for p in participants(config))
+
+
+def ust_ekip_tahmini(message: str, config: dict[str, Any]) -> int | None:
+    """Şef iş verirse odanın ekibinin en çok kaç çağrı harcayacağı (ücretsiz tahmin; yalnız maliyet satırı için)."""
+    try:
+        estimate = estimate_calls(message, config, cards=current_cards(), history_tail=read_history()[-CARD_CONTEXT_CHARS:])
+    except (RuntimeError, OSError, konular.TopicError, KeyError):
+        return None
+    moderated = bool(estimate["yonetici"]["acik"])
+    most = 1 + estimate["yonetici"]["en_cok"] if moderated else estimate["toplam"]
+    if moderated and estimate["sinir"]:
+        most = min(most, estimate["sinir"])
+    return int(most)
+
+
+def arka_plan_payload() -> dict[str, Any]:
+    """"Arka planda şimdi" şeridi (0.98.0): kodla derlenir, model çağırmaz, hiçbir şey yazmaz. Yalnız var olan sayaçlar:
+    çalışan işin durumu, Şef'in bekleyen kartları, bu projeye gelip onay bekleyen köprü görevleri ve bugünkü çağrı sayısı."""
+    konu, oda = ACTIVE["konu"], ACTIVE["oda"]
+    try:
+        eligible = ust_sohbet_uygun(konu, oda, load_effective_config())
+    except RuntimeError:
+        eligible = False
+    live = sirket_canli()
+    here = bool(live["calisiyor"] and live["konu"] == konu)
+    counts = sirket_sayac(live)
+    waiting = sum(1 for item in list(GELEN_BEKLEYEN) if item.get("islem") == "gorev" and item.get("proje") == konu)
+    asks = bool(here and live["onay"])
+    return {
+        "uygun": eligible,
+        "calisiyor": here,
+        "baska": bool(live["calisiyor"] and not here),
+        "satir": live["satir"] if here else "",
+        "kisiler": list(live["kisiler"]) if here else [],
+        "onay": asks,
+        "kart": int(live["kart"]),
+        "gelen": waiting,
+        "sana_kalan": int(live["kart"]) + waiting + (1 if asks else 0),
+        "cagri": counts["cagri"],
+    }
+
+
 # Sesli konuşmada kullanıcı kimle konuşacağını seçer (Claude, GPT, Gemini): o yapay zekâ bu odada
 # kapalı olsa da yalnız bu mesaj için tek çağrıyla yanıtlar ve yanıtı kısa, konuşur gibi yazar.
 SESLI_KURAL = (
@@ -19650,6 +19701,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/telsiz":
             self.send_json(telsiz_payload())
             return
+        if path == "/api/arka-plan":  # üst sohbet şeridi (0.98.0): salt okunur, model çağırmaz
+            self.send_json(arka_plan_payload())
+            return
         if path == "/api/sirket":
             query = parse_qs(urlparse(self.path).query)
             self.send_json(sirket_payload(query.get("canli", [""])[-1] == "1"))
@@ -20207,6 +20261,10 @@ class AppHandler(BaseHTTPRequestHandler):
                 if said is not None:
                     self.send_json({**front_payload(), **said}, HTTPStatus.ACCEPTED)
                     return
+            if body.get("ust") is True and ust_sohbet_uygun(ACTIVE["konu"], ACTIVE["oda"], config) and not sef_cagrildi(message, config):
+                # 0.98.0: üst sohbetin "Şef" sekmesinden yazılan mesaj @Şef yazılmış gibi gider (1 çağrı, odanın ekibi çalışmaz);
+                # sohbet dosyasına bu haliyle yazılır, sekmeler mesajı bu işaretten tanır
+                message = f"@Şef {message.strip()}"
             sef = not is_front(ACTIVE["konu"]) and sef_cagrildi(message, config)  # 0.85.0: bu odada @Şef
             kime = body.get("kime")
             if kime is not None and not sef:
@@ -20276,8 +20334,18 @@ class AppHandler(BaseHTTPRequestHandler):
             except RuntimeError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
-            if isinstance(message, str) and sef_cagrildi(message, config):  # odada @Şef: odanın ekibi çalışmaz, 1 çağrı
-                self.send_json({"kapi": True, "toplam": 1, "oturum": calls_so_far(), "motor": front_engine(), "oto": sef_ayar()["baslatir"]})
+            ust = bool(isinstance(body, dict) and body.get("ust") is True and ust_sohbet_uygun(ACTIVE["konu"], ACTIVE["oda"], config))
+            if isinstance(message, str) and (ust or sef_cagrildi(message, config)):  # odada @Şef (ya da üst sohbetin Şef sekmesi): odanın ekibi çalışmaz, 1 çağrı
+                self.send_json(
+                    {
+                        "kapi": True,
+                        "toplam": 1,
+                        "oturum": calls_so_far(),
+                        "motor": front_engine(),
+                        "oto": sef_ayar()["baslatir"],
+                        **({"ust": True, "ekip_en_cok": ust_ekip_tahmini(message, config)} if ust else {}),
+                    }
+                )
                 return
             self.send_json(
                 estimate_calls(

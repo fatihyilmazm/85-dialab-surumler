@@ -133,6 +133,11 @@ const ui = {
   sadeBar: document.querySelector("#sadeBar"),
   sadeNot: document.querySelector("#sadeNot"),
   sadeToggle: document.querySelector("#sadeToggle"),
+  ustSekmeler: document.querySelector("#ustSekmeler"),
+  ustSef: document.querySelector("#ustSef"),
+  ustArka: document.querySelector("#ustArka"),
+  ustArkaNot: document.querySelector("#ustArkaNot"),
+  arkaSerit: document.querySelector("#arkaSerit"),
   tierLabel: document.querySelector("#tierLabel"),
   projectPanel: document.querySelector("#projectPanel"),
   flowList: document.querySelector("#flowList"),
@@ -278,7 +283,7 @@ function arkaOdaGizlensin() {
 
 const messageWho = (message) => message.label || actorNames[message.actor] || message.actor;
 
-function buildMessageNode(message) {
+function buildMessageNode(message, secenek) {
   const node = ui.template.content.firstElementChild.cloneNode(true);
   node.classList.add(message.actor);
   if (message.label === MODERATOR_NAME || message.label === "Moderatör" || message.label === "Şef") node.classList.add("moderator");
@@ -307,7 +312,12 @@ function buildMessageNode(message) {
     if (typeof messageExtraActions === "function") messageExtraActions(message, node.querySelector(".message-meta"));
   }
   // Sade görünümde kod blokları ve kip adları ayrılır; özgün metin (message.text) değişmez, kopyalama ve okuma onu alır.
-  const shown = sadeSohbet ? ArkaOda.gorunen(message, { kod: !devTopicActive() }) : { metin: message.text, kodlar: [] };
+  let shown = sadeSohbet ? ArkaOda.gorunen(message, { kod: !devTopicActive() }) : { metin: message.text, kodlar: [] };
+  if (secenek && secenek.ust && message.actor === "fatih") {
+    // Şef sekmesinden yazdığın mesajın başına sohbet dosyasında @Şef eklenir; burada görünmez (kopyalama ve okuma özgün metni alır)
+    const acik = ArkaOda.ustMetin(message.text);
+    if (acik.trim()) shown = { metin: acik, kodlar: [] };
+  }
   node.querySelector(".message-text").textContent = shown.metin;
   foldLongMessage({ ...message, text: shown.metin }, node);
   if (shown.kodlar.length) node.querySelector(".bubble").append(buildTechnical(message, shown.kodlar));
@@ -379,8 +389,201 @@ function buildArkaOda(group) {
   return box;
 }
 
+// ---- Üst sohbet (0.98.0): moderatörlü odanın ana odasında "Şef" ve "Arka plan" sekmeleri ----
+// Şef sekmesinde yalnız sen ve Şef konuşursunuz: yazdığın @Şef yazmış gibi gider (1 çağrı, odanın ekibi çalışmaz), Şef gerekirse işi
+// arka plana verir. Moderatör, ekip ve köprüden gelen işler Arka plan sekmesinde yürür; orada yazarsan her şey eskisi gibi olur.
+// Yalnız görünüm ve yönlendirmedir: sohbet dosyası değişmez. Seçim tarayıcıda hatırlanır; sekme değiştirmek kredi harcamaz.
+const UST_KEY = "dialab.ustSekme";
+const ARKA_GORULEN_KEY = "dialab.arkaGorulen";
+const ARKA_GORULEN_EN_COK = 60;
+const MODERATOR_YER_TUTUCU = "Moderatöre yaz: ne yapmak istiyorsun? (@ad ile birine doğrudan sorabilirsin)";
+const UST_YER_TUTUCU = "Şef'e yaz: ne yapmak istiyorsun? Şef gerekirse işi arka plana verir…";
+let ustSekme = "sef";
+try {
+  if (window.localStorage.getItem(UST_KEY) === "arka") ustSekme = "arka";
+} catch {
+  /* tarayıcı saklamaya izin vermiyor: Şef sekmesi açılır */
+}
+let arkaPlan = null; // son /api/arka-plan yanıtı (şerit için)
+let arkaPlanZaman = 0;
+
+// Adı "Şef" olan bir üyesi olan odada çağrı o üyeye gider (sunucudaki kural): katman o odada yoktur.
+function sefAdliUyeVar() {
+  return Boolean(kadroState && Array.isArray(kadroState.uyeler) && kadroState.uyeler.some((member) => member.token === "sef"));
+}
+
+// Alt odalar zaten arka odadır, Şef'in kendi odası ve klasik projeler eskisi gibi kalır.
+function ustSohbetUygun() {
+  const topic = topicsState.konular.find((t) => t.id === topicsState.aktif.konu);
+  return Boolean(topic && topic.yapi === "moderatorlu" && topicsState.aktif.oda === topic.ana_oda && !isFrontActive() && !sefAdliUyeVar());
+}
+
+function ustAktif() {
+  return ustSekme === "sef" && ustSohbetUygun();
+}
+
+function arkaGorulenOku() {
+  try {
+    const kayit = JSON.parse(window.localStorage.getItem(ARKA_GORULEN_KEY) || "{}");
+    return kayit && typeof kayit === "object" && !Array.isArray(kayit) ? kayit : {};
+  } catch {
+    return {};
+  }
+}
+
+// Arka plan sekmesine en son baktığından beri yazılan mesaj sayısı. İlk görüşte ve sekme açıkken mevcut sayı "görülmüş" sayılır.
+function arkaYeni(sayi) {
+  const anahtar = `${topicsState.aktif.konu}/${topicsState.aktif.oda}`;
+  const kayit = arkaGorulenOku();
+  const gorulen = typeof kayit[anahtar] === "number" ? kayit[anahtar] : null;
+  const gorulduSay = ustSekme === "arka" || gorulen === null || gorulen > sayi;
+  if (gorulduSay && gorulen !== sayi) {
+    delete kayit[anahtar];
+    kayit[anahtar] = sayi;
+    for (const eski of Object.keys(kayit).slice(0, Math.max(0, Object.keys(kayit).length - ARKA_GORULEN_EN_COK))) delete kayit[eski];
+    try {
+      window.localStorage.setItem(ARKA_GORULEN_KEY, JSON.stringify(kayit));
+    } catch {
+      /* saklanamazsa "yeni" sayısı bu açılışta eksik kalır */
+    }
+  }
+  return gorulduSay ? 0 : sayi - gorulen;
+}
+
+function ustOge(etiket, sinif, metin, cevirme) {
+  const oge = document.createElement(etiket);
+  if (sinif) oge.className = sinif;
+  if (cevirme) oge.setAttribute("data-dil", "yok"); // ad, iş başlığı ve sayı model ya da köprü verisidir: çevrilmez
+  oge.textContent = metin;
+  return oge;
+}
+
+// "Arka planda şimdi" şeridi: kodla derlenir, model çağırmaz. Yalnız var olan sayaçlar; puan, yüzde ve sıralama yok.
+function renderArkaSerit() {
+  const goster = ustAktif();
+  ui.arkaSerit.hidden = !goster;
+  if (!goster) return;
+  const durum = arkaPlan || {};
+  const ogeler = [ustOge("b", "arka-serit-ad", "Arka planda şimdi")];
+  if (arkaPlan) {
+    const satir = ustOge("span", "arka-serit-oge", "");
+    const nokta = ustOge("i", `arka-nokta${durum.calisiyor ? " canli" : ""}`, "");
+    nokta.setAttribute("aria-hidden", "true");
+    satir.append(nokta);
+    if (durum.calisiyor && durum.onay) {
+      satir.append(ustOge("span", "", "Senden onay bekliyor"));
+    } else if (durum.calisiyor && Array.isArray(durum.kisiler) && durum.kisiler.length) {
+      satir.append(ustOge("span", "", durum.kisiler.join(", "), true), " ", ustOge("span", "", "yazıyor"));
+    } else if (durum.calisiyor) {
+      satir.append(ustOge("span", "", "Bir iş sürüyor"));
+    } else if (durum.baska) {
+      satir.append(ustOge("span", "", "Başka projede iş sürüyor"));
+    } else {
+      satir.append(ustOge("span", "", "Şu an arka planda iş yok."));
+    }
+    ogeler.push(satir);
+  }
+  const gelen = lastMessages.filter((message) => ArkaOda.kopruMu(message)).length;
+  if (gelen > 0) ogeler.push(ustOge("span", "arka-serit-oge", `Bu sohbette Claude'dan ${gelen} iş geldi`));
+  if (arkaPlan && durum.sana_kalan > 0) ogeler.push(ustOge("span", "arka-serit-oge dikkat", `Sana kalan: ${durum.sana_kalan} onay`));
+  if (arkaPlan && typeof durum.cagri === "number") ogeler.push(ustOge("span", "arka-serit-oge", `Bugün ${durum.cagri} çağrı`));
+  ui.arkaSerit.replaceChildren(...ogeler);
+}
+
+async function refreshArkaPlan() {
+  if (!ustAktif()) return;
+  try {
+    arkaPlan = await api("/api/arka-plan");
+  } catch {
+    return; // şerit eski kalır; sohbet etkilenmez
+  }
+  renderArkaSerit();
+}
+
+// Durum döngüsünden çağrılır: yalnız Şef sekmesi açıkken ve sayfa görünürken, iş sürerken 2 sn'de bir, değilse 5 sn'de bir sorar.
+function arkaPlanTik() {
+  if (document.hidden || !ustAktif()) return;
+  if (Date.now() - arkaPlanZaman < (running ? 2000 : 5000)) return;
+  arkaPlanZaman = Date.now();
+  refreshArkaPlan();
+}
+
+function renderUstSekmeler(parcalar) {
+  const uygun = ustSohbetUygun();
+  ui.ustSekmeler.hidden = !uygun;
+  if (uygun) ui.input.placeholder = ustSekme === "sef" ? UST_YER_TUTUCU : MODERATOR_YER_TUTUCU;
+  if (!uygun) {
+    ui.arkaSerit.hidden = true;
+    return;
+  }
+  for (const [dugme, ad] of [[ui.ustSef, "sef"], [ui.ustArka, "arka"]]) {
+    dugme.classList.toggle("active", ustSekme === ad);
+    dugme.setAttribute("aria-selected", ustSekme === ad ? "true" : "false");
+  }
+  const yeni = arkaYeni(parcalar.arka.length);
+  ui.ustArkaNot.textContent = yeni > 0 ? `ekip · gelen işler · ${yeni} yeni` : "ekip · gelen işler";
+  renderArkaSerit();
+}
+
+function ustSekmeSec(sekme) {
+  if ((sekme !== "sef" && sekme !== "arka") || sekme === ustSekme) return;
+  ustSekme = sekme;
+  try {
+    window.localStorage.setItem(UST_KEY, sekme);
+  } catch {
+    /* tarayıcı saklamaya izin vermiyor: bu açılışta geçerli kalır */
+  }
+  lastMessagesSignature = "";
+  renderMessages(lastMessages);
+  refreshCost();
+  if (sekme === "sef") {
+    arkaPlanZaman = Date.now();
+    refreshArkaPlan();
+  }
+  ui.input.focus();
+}
+
+ui.ustSef.addEventListener("click", () => ustSekmeSec("sef"));
+ui.ustArka.addEventListener("click", () => ustSekmeSec("arka"));
+
+// Şef sekmesinde tek satırlık özetler: gelen bir iş (ve arkasından arka planda yazılanlar) ya da Şef konuşmaları arasında arka planda
+// yazılanlar. Hiçbir mesaj gizlenmez: "Arka plan sekmesini aç" hepsini gösterir. Metinler textContent ile yazılır.
+function buildUstSatir(item) {
+  const kutu = document.createElement("section");
+  kutu.className = `ust-satir ${item.tur}`;
+  const ust = document.createElement("div");
+  ust.className = "ust-satir-ust";
+  if (item.tur === "kopru") {
+    ust.append(
+      ustOge("span", "ust-ok", "↳"),
+      ustOge("span", "ust-ad", "Claude'dan iş geldi:"),
+      ustOge("span", "ust-baslik", item.baslik, true),
+    );
+    if (item.say > 0) ust.append(ustOge("span", "ust-sayi", `${item.say} mesaj arka planda`));
+  } else {
+    ust.append(
+      ustOge("span", "ust-ad", "Arka planda"),
+      ustOge("span", "ust-baslik", item.adlar.join(", "), true),
+      ustOge("span", "ust-sayi", item.say === 1 ? "1 mesaj" : `${item.say} mesaj`),
+    );
+  }
+  const eylem = ustOge("button", "ust-eylem", "Arka plan sekmesini aç");
+  eylem.type = "button";
+  eylem.addEventListener("click", () => ustSekmeSec("arka"));
+  ust.append(eylem);
+  kutu.append(ust);
+  if (item.tur === "arka") {
+    const son = item.mesajlar[item.mesajlar.length - 1].mesaj;
+    const metin = shortText(ArkaOda.gorunen(son, { kod: !devTopicActive() }).metin, 220); // kod ve kip adları önizlemede de görünmez
+    const onizleme = ustOge("p", "ust-onizleme", metin ? `${messageWho(son)}: ${metin}` : messageWho(son), true);
+    kutu.append(onizleme);
+  }
+  return kutu;
+}
+
 function renderSadeBar(messages) {
-  const team = arkaOdaUygun();
+  const team = arkaOdaUygun() && !ustSohbetUygun(); // katmanlı odada ekip zaten Arka plan sekmesindedir
+
   const can = ArkaOda.farkVar(messages, { ekip: team, kod: !devTopicActive() });
   ui.sadeBar.hidden = !can;
   if (!can) return;
@@ -403,17 +606,36 @@ function renderMessages(messages) {
   lastMessages = messages;
   currentMessages = messages;
   renderBaslangic();
-  const hide = arkaOdaGizlensin();
-  const signature = messageSignature(messages) + (devTopicActive() ? "|gelistirme" : "") + (hide ? "|arka" : "") + (sadeSohbet ? "|sade" : "");
+  const katman = ustSohbetUygun();
+  const hide = katman ? false : arkaOdaGizlensin();
+  const signature =
+    messageSignature(messages) +
+    (devTopicActive() ? "|gelistirme" : "") +
+    (hide ? "|arka" : "") +
+    (sadeSohbet ? "|sade" : "") +
+    (katman ? `|katman:${ustSekme}` : "");
   if (signature === lastMessagesSignature) return;
   lastMessagesSignature = signature;
   ui.messages.replaceChildren();
   ui.emptyState.hidden = messages.length > 0;
-  ui.messages.classList.toggle("sade", hide);
+  ui.messages.classList.toggle("sade", katman ? ustSekme === "sef" : hide);
   renderSadeBar(messages);
 
-  for (const item of ArkaOda.grupla(messages, { gizle: hide, ad: messageWho })) {
-    ui.messages.append(item.tur === "arka" ? buildArkaOda(item) : buildMessageNode(item.mesaj));
+  if (katman) {
+    const parcalar = ArkaOda.katmanla(messages, { ad: messageWho });
+    renderUstSekmeler(parcalar);
+    if (ustSekme === "sef") {
+      for (const item of parcalar.ust) {
+        ui.messages.append(item.tur === "mesaj" ? buildMessageNode(item.mesaj, { ust: true }) : buildUstSatir(item));
+      }
+    } else {
+      for (const entry of parcalar.arka) ui.messages.append(buildMessageNode(entry.mesaj));
+    }
+  } else {
+    renderUstSekmeler({ arka: [] });
+    for (const item of ArkaOda.grupla(messages, { gizle: hide, ad: messageWho })) {
+      ui.messages.append(item.tur === "arka" ? buildArkaOda(item) : buildMessageNode(item.mesaj));
+    }
   }
   renderMeet();
   requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }));
@@ -566,6 +788,14 @@ function renderProjectCost(label) {
 
 function renderCost() {
   if (!lastEstimate) return;
+  if (lastEstimate.kapi && lastEstimate.ust && lastEstimate.motor) {
+    // Üst sohbetin Şef sekmesi: Şef 1 çağrı; iş verirse ekibin harcayacağı en çok kadar ek çağrı
+    const ekip = lastEstimate.ekip_en_cok ? ` · iş verirse ekip en çok ${lastEstimate.ekip_en_cok} çağrı daha` : "";
+    ui.costLine.textContent = `Şef: 1 çağrı${ekip} · Arka plan sekmesinden yazarsan eskisi gibi (Moderatör + ekip)${realCallsText()}`;
+    ui.costLine.classList.toggle("high", false);
+    ui.costLine.title = "Şef sekmesinden yazdığın mesajı yalnız Şef yanıtlar. İş gerekirse Şef arka plana görev verir; bunun için ekip ek çağrı harcar (kartta ya da Şef'in kendiliğinden başlatma ayarında yazar).";
+    return;
+  }
   if (lastEstimate.kapi) {
     ui.costLine.textContent = lastEstimate.motor
       ? lastEstimate.oto
@@ -623,7 +853,7 @@ function renderCost() {
 
 async function refreshCost() {
   try {
-    lastEstimate = await api("/api/tahmin", { method: "POST", body: JSON.stringify({ message: ui.input.value }) });
+    lastEstimate = await api("/api/tahmin", { method: "POST", body: JSON.stringify(ustAktif() ? { message: ui.input.value, ust: true } : { message: ui.input.value }) });
     callsSoFar = lastEstimate.oturum;
     callsDetail = lastEstimate.oturum_ayrinti || callsDetail;
     renderCost();
@@ -3526,6 +3756,7 @@ async function refreshStatus() {
     }
     if (running || wasRunning) await refreshChat();
     voiceOnMessages();
+    arkaPlanTik();
     if (wasRunning && !running) {
       refreshFront();
       // Rapor işi bittiyse toplantı odasının "bitti" durumu, Şef bir proje açtıysa o da gelsin.
@@ -3570,11 +3801,14 @@ ui.composer.addEventListener("submit", async (event) => {
   if (!message || ui.send.disabled) return;
   if (dictating) stopDictation();
   const kime = voiceOnSubmit(); // sesli konuşmada seçilen yapay zekâ (yoksa null)
+  const sefte = ustAktif(); // Şef sekmesi: mesaj @Şef yazılmış gibi Şef'e gider (sesli konuşmada seçilen yapay zekâ ve sesli toplantı önde gelir)
+  const arkadanSefe = !sefte && ustSohbetUygun() && ArkaOda.sefAnildi(message); // Arka plan'da @Şef yazdın: yanıt Şef sekmesinde gelir
   ui.send.disabled = true;
   try {
-    const body = kime ? { message, kime } : voice.sendDuzen ? { message, sesli_duzen: voice.sendDuzen } : { message };
+    const body = kime ? { message, kime } : voice.sendDuzen ? { message, sesli_duzen: voice.sendDuzen } : sefte ? { message, ust: true } : { message };
     const answer = await api("/api/send", { method: "POST", body: JSON.stringify(body) });
     ui.input.value = "";
+    if (arkadanSefe && !kime) ustSekmeSec("sef");
     resizeInput();
     refreshCost();
     await refreshStatus();
@@ -3744,12 +3978,16 @@ function makeSefChip() {
   sub.textContent = "sorun çözer";
   chip.append(makeDot("claude", "Ş"), name, sub);
   chip.title = "Şef: tek muhatabın. Bu odadan çağırırsan sorunu burada çözer, kadroyu düzeltir, gerekirse iş verir. Tıkla: mesaja @Şef ekle (yalnız Şef yanıtlar, 1 çağrı; odanın ekibi çalışmaz).";
-  chip.addEventListener("click", () => mentionInInput("Şef"));
+  chip.addEventListener("click", () => {
+    if (ustAktif()) ui.input.focus(); // Şef sekmesinde her mesaj zaten Şef'e gider
+    else mentionInInput("Şef");
+  });
   return chip;
 }
 
 function renderRoster(kadro) {
   kadroState = kadro;
+  if (lastMessagesSignature !== "") renderMessages(lastMessages); // adı "Şef" olan üye varsa katman kalkar (imza değişmedikçe bir şey çizilmez)
   setLevelInfo(kadro);
   if (kadro.calismalar && kadro.calismalar.length) {
     workModes = kadro.calismalar;
@@ -4984,7 +5222,7 @@ function renderProject(proje) {
     const parent = me.ust ? rooms.find((r) => r.id === me.ust) : null;
     ui.tierLabel.textContent = `${isMain ? "ANA ODA" : "ODA"} · Sen, Moderatör (${ENGINE_NAMES[me.moderator.motor] || me.moderator.motor})${team ? `, ${team}` : ""}${parent ? ` · üst oda: ${parent.ad}` : ""}`;
   }
-  ui.input.placeholder = "Moderatöre yaz: ne yapmak istiyorsun? (@ad ile birine doğrudan sorabilirsin)";
+  ui.input.placeholder = ustSohbetUygun() && ustSekme === "sef" ? UST_YER_TUTUCU : MODERATOR_YER_TUTUCU;
   const empty = document.querySelector("#emptyState");
   empty.querySelector("h2").textContent = isMain ? "Moderatöre ne yapmak istediğini yaz." : "Bu odanın toplantısı burada.";
   empty.querySelector("p").textContent = isMain
