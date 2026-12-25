@@ -7,7 +7,7 @@ const MOD = "@mod";
 const RAPOR = "@rapor";
 const NOTLAR = "@not";
 const TASIR_AD = { tum: "tam metin, öncekilerle", tek: "yalnız kendi metni", kararlar: "yalnız kararları" };
-const COLORS = { gpt: "#73d9a0", claude: "#e19b6b", gemini: "#86aef2", fatih: "#e6d6a7", oda: "#8f9b92" };
+const COLORS = { gpt: "#73d9a0", claude: "#e19b6b", gemini: "#86aef2", yerel: "#b79cf0", gemini_api: "#6fc7d6", groq: "#e6c35c", deepseek: "#e58fb0", fatih: "#e6d6a7", oda: "#8f9b92" };
 
 const mapUi = {
   button: document.querySelector("#mapButton"),

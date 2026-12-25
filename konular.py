@@ -843,8 +843,13 @@ KADRO_NEDEN_MAX = 200
 KADRO_ROL_MAX = 4000
 KADRO_KISILIK_MAX = 600  # kişilik (ton ve tavır) kısa kalsın: istemi şişirmez
 KADRO_MAX_UYE = 18  # 3 ana yapay zekâ + en çok 15 adlı üye (app.MAX_EXTRAS + 3)
-ENGINES = ("gpt", "claude", "gemini")
-_ENGINE_LABELS = {"gpt": "GPT", "claude": "Claude", "gemini": "Gemini"}
+# Kadroda bir kişiyi çalıştırabilen yapay zekâlar. İlk üçü ana üyelerdir (komut satırı araçları); sonrakiler 0.91.0'dan beri
+# HTTP ile çalışır: yerel model (Ollama) ve anahtarla Gemini API, Groq, DeepSeek. Hazır kadrolar ve Moderatör yalnız ilk üçünü kullanır.
+ENGINES = ("gpt", "claude", "gemini", "yerel", "gemini_api", "groq", "deepseek")
+_ENGINE_LABELS = {
+    "gpt": "GPT", "claude": "Claude", "gemini": "Gemini",
+    "yerel": "Yerel", "gemini_api": "Gemini API", "groq": "Groq", "deepseek": "DeepSeek",
+}
 
 
 def kadro_path(chat_file: Path) -> Path:
@@ -982,7 +987,7 @@ def kadro_oneri_duzelt(raw: Any, limit: int = 4) -> list[dict]:
         base, number = name, 1
         while True:
             key = "".join(re.findall(r"[a-z0-9]+", belge.fold(name)))
-            if key and key not in seen and key not in ("gpt", "claude", "gemini"):
+            if key and key not in seen and key not in ("gpt", "claude", "gemini", "yerel", "geminiapi", "groq", "deepseek"):
                 break
             number += 1
             name = f"{base[:KADRO_AD_MAX - 3]} {number}"
@@ -2697,6 +2702,11 @@ MODEL_ADLARI = {
     "claude": {"guclu": "opus", "dengeli": "sonnet", "hizli": "haiku"},
     "gpt": {"guclu": "gpt-6.3-astra", "dengeli": "gpt-6.2-sol", "hizli": "gpt-6-luna"},
     "gemini": {"guclu": "", "dengeli": "", "hizli": ""},
+    # 0.91.0: HTTP motorları. Yerel'de ad boş: indirilmiş model kullanılır. Adlar Aralık 2026 belgelerinden; Ayarlar'dan değişir.
+    "yerel": {"guclu": "", "dengeli": "", "hizli": ""},
+    "gemini_api": {"guclu": "gemini-3.8-flash", "dengeli": "gemini-3.8-flash", "hizli": "gemini-3.8-flash"},
+    "groq": {"guclu": "openai/gpt-oss-120b", "dengeli": "openai/gpt-oss-120b", "hizli": "openai/gpt-oss-20b"},
+    "deepseek": {"guclu": "deepseek-v4-pro", "dengeli": "deepseek-flash", "hizli": "deepseek-flash"},
 }
 # Model adı komuta ayrı bir argüman olarak gider; yine de "-" ile başlayan ya da boşluklu ad alınmaz.
 MODEL_AD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,59}$")
@@ -5417,9 +5427,14 @@ def ortam_dogrula(raw: Any) -> dict:
 
 # ---- ekip önizlemesi ve yeniden kullanma: onaydan önce kim ne yapar, kaç çağrı, hangi uyarı --------------
 # Hiçbiri model çağırmaz. Kadro ekranı ve Ortam taslağı aynı işlevleri kullanır.
-EKIP_MOTOR_AD = {"gpt": "GPT", "claude": "Claude", "gemini": "Gemini"}
-EKIP_TERCIH = ("claude", "gpt", "gemini")  # bağlı hesaplar arasında bu sırayla seçilir
-EKIP_UYDURMA = {"gpt": ("claude", "gemini"), "claude": ("gpt", "gemini"), "gemini": ("claude", "gpt")}
+EKIP_MOTOR_AD = dict(_ENGINE_LABELS)
+EKIP_TERCIH = ("claude", "gpt", "gemini", "yerel")  # bağlı hesaplar arasında bu sırayla seçilir (yerel en sonda: yalnız başka hesap yoksa)
+EKIP_UYDURMA = {
+    "gpt": ("claude", "gemini", "yerel"), "claude": ("gpt", "gemini", "yerel"), "gemini": ("claude", "gpt", "yerel"),
+    # API motorları hiçbir zaman KENDİLİĞİNDEN seçilmez (anahtarı kullanıcı girdi, işin metninin nereye gideceğini o seçer)
+    "yerel": ("claude", "gpt", "gemini"), "gemini_api": ("claude", "gpt", "gemini", "yerel"),
+    "groq": ("claude", "gpt", "gemini", "yerel"), "deepseek": ("claude", "gpt", "gemini", "yerel"),
+}
 EKIP_GOREV_MAX = 110
 EKIP_ORNEK_MESAJ = "Mahallemizde yeni açılan kitap kafe için tanıtım fikirleri istiyorum."
 EKIP_ORNEK_NOT = (
@@ -5436,7 +5451,7 @@ def ekip_erisim(info: Any) -> dict:
     if info.get("eski"):
         return {"ok": False, "neden": "eski araç"}
     if not info.get("available"):
-        return {"ok": False, "neden": "kurulu değil"}
+        return {"ok": False, "neden": info.get("neden") or "kurulu değil"}
     if info.get("giris") == "girisli":
         return {"ok": True, "neden": ""}
     if info.get("izliyor"):

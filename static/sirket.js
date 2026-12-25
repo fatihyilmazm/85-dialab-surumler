@@ -32,7 +32,7 @@
   const MIN_SCALE = 0.6; // çok büyük şirkette yazılar bundan küçülmez, tuval kayar
   const MAX_SCALE = 1.7; // küçük şirkette de bir yere kadar büyür
   const TREE_MIN_SCALE = 0.85; // ağaç geniştir: yazılar okunur kalsın, tuval yana kayar
-  const ENGINE = { gpt: "GPT", claude: "Claude", gemini: "Gemini" };
+  const ENGINE = { gpt: "GPT", claude: "Claude", gemini: "Gemini", yerel: "Yerel", gemini_api: "Gemini API", groq: "Groq", deepseek: "DeepSeek" };
 
   const sk = {
     open: false,

@@ -108,6 +108,11 @@ DISPLAY_NAMES = {
     "gpt": "GPT",
     "claude": "Claude",
     "gemini": "Gemini",
+    # HTTP ile çalışan motorlar (0.91.0): ana üye değil, yalnız kadroya eklenen kişiler ve (yerel) son yedek
+    "yerel": "Yerel",
+    "gemini_api": "Gemini API",
+    "groq": "Groq",
+    "deepseek": "DeepSeek",
 }
 DEFAULT_CONFIG: dict[str, Any] = {
     "rounds": 1,
@@ -210,9 +215,11 @@ MODEL_COMMANDS: dict[str, list[str]] = {
     "gemini": _command_from_env("gemini", GEMINI_AGY),
 }
 
-_ACTOR_ALT = "|".join(re.escape(name) for name in DISPLAY_NAMES.values())
-# Ek katılımcılar sohbet dosyasına "[Ad · Motor]" başlığıyla yazılır (ör. "[Diyalog ustası · Claude]").
-_EXTRA_HEADER = r"[^\[\]\n·]{1,30} · (?:GPT|Claude|Gemini)"
+_ACTOR_ALT = "|".join(re.escape(name) for key, name in DISPLAY_NAMES.items() if key == "fatih" or key in MODEL_ORDER)
+# Ek katılımcılar sohbet dosyasına "[Ad · Motor]" başlığıyla yazılır (ör. "[Diyalog ustası · Claude]"; 0.91.0'dan beri Yerel, Groq…).
+_EXTRA_HEADER = r"[^\[\]\n·]{1,30} · (?:" + "|".join(
+    re.escape(name) for name in sorted((n for k, n in DISPLAY_NAMES.items() if k != "fatih"), key=len, reverse=True)
+) + ")"
 _HEADER_ALT = f"{_ACTOR_ALT}|{_EXTRA_HEADER}"
 ACTOR_LINE = re.compile(rf"^\[({_HEADER_ALT})\]\s*$", re.MULTILINE)
 MAX_EXTRAS = 15
@@ -253,8 +260,8 @@ def _validate_extras(raw_extras: Any) -> list[dict[str, Any]]:
             raise ValueError(f"'{name}' adı zaten kullanılıyor; başka bir ad seçin.")
         reserved.add(token)
         engine = item.get("motor")
-        if engine not in MODEL_ORDER:
-            raise ValueError(f"'{name}' için yapay zekâ seçilmeli (GPT, Claude veya Gemini).")
+        if engine not in MODEL_ORDER + HTTP_MOTORLAR:
+            raise ValueError(f"'{name}' için yapay zekâ seçilmeli (GPT, Claude, Gemini, Yerel, Gemini API, Groq veya DeepSeek).")
         role = item.get("rol")
         if not isinstance(role, str) or not role.strip():
             raise ValueError(f"'{name}' rolü boş olamaz.")
@@ -805,7 +812,7 @@ def parse_history(text: str | None = None) -> list[dict[str, str]]:
             messages.append({"actor": reverse_names[header], "text": body})
         else:  # ek katılımcı: "Ad · Motor"
             label, _, engine = header.rpartition(" · ")
-            messages.append({"actor": engine.lower(), "label": label, "text": body})
+            messages.append({"actor": reverse_names.get(engine, engine.lower()), "label": label, "text": body})
     return messages
 
 
@@ -2024,6 +2031,8 @@ def command_availability() -> dict[str, dict[str, Any]]:
             "izliyor": float(state.get("izle_son") or 0) > now,
             "eski": model == "gemini" and Path(executable).name == "gemini",
         }
+    for motor in HTTP_MOTORLAR:  # yerel ve API motorları (0.91.0): araç değil; anahtar girildi mi / Ollama hazır mı
+        result[motor] = yz_erisim(motor)
     return result
 
 
@@ -2068,6 +2077,8 @@ def yedek_notu(model: str) -> str:
 def sade_hata(model: str, result: ModelResult) -> str:
     """Aracın ham hata metnini, ne yapılacağını söyleyen kısa bir cümleye çevirir (ekranda bu görünür).
     Ham metin `result.error`da kalır; Hata bildir raporu ve limit/bağlantı tanısı onu okur. Model çağırmaz."""
+    if model in HTTP_MOTORLAR:
+        return yz_sade_hata(model, result)
     ad = DISPLAY_NAMES.get(model, model)
     kind, detail = result.kind, result.error or ""
     low = detail.lower()
@@ -2576,6 +2587,8 @@ def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResu
     model_name verildiyse o modelle dener; araç hata verirse (model bu hesapta yoksa ya da
     adı eskidiyse) bir kez de model adı olmadan dener ki kullanıcı yanıtsız kalmasın.
     """
+    if model in HTTP_MOTORLAR:  # yerel (Ollama) ve API motorları komut satırı aracı değil, HTTP isteğidir (0.91.0)
+        return _call_http_model(model, prompt, model_name)
     scratch = tempfile.mkdtemp(prefix="yazi-odasi-")
     try:
         command = command_for(model, model_name)
@@ -2730,6 +2743,656 @@ def _call_model_in(
     return ModelResult(ok=True, text=answer)
 
 
+# ---- Yerel model (Ollama) ve API'li yapay zekâlar: Gemini API, Groq, DeepSeek (0.91.0) ----
+# İKİSİ DE yeni yol: modeller komut satırı aracı değil, düz HTTP isteğidir (`_call_http_model`). Kurallar:
+# - Varsayılan KAPALI. Yerel: Ollama kurulup açılmadıkça ve model indirilmedikçe hiçbir şey çalışmaz; indirme ve açma YALNIZ
+#   kullanıcının ekrandaki dokunuşuyla (`onay: true`), model adı yalnız `OLLAMA_KATALOG`tan. API'ler: anahtar girilmedikçe
+#   internete hiçbir şey gitmez.
+# - Yerel yalnız 127.0.0.1:11434'e konuşur (vekil yok); istem bu bilgisayardan çıkmaz (modeli Ollama internetten indirir,
+#   istem ve yanıt çıkmaz).
+# - API anahtarı yalnız DATA_DIR/arac_anahtar.json'da ("yz_<motor>", 0600) durur; istemciye (yalnız var/yok), modele, sohbete,
+#   köprüye, rapora ve Moderatör/Şef/köprü ayarına ASLA gitmez; yalnız motorun kendi https adresine gider (`YZ_TANIM`),
+#   yönlendirme izlenmez. Günlük çağrı tavanı (varsayılan 100) aşılırsa istek hiç gitmez.
+# - API motorları KENDİLİĞİNDEN devralmaz (limit_yedegi'ne girmez): işin metni kullanıcının seçmediği bir şirkete gitmesin.
+#   Yalnız kullanıcının kadroda o motorla eklediği kişiler çalışır. Yerel ise son yedektir (verisi bilgisayardan çıkmaz).
+# - Ek model çağrısı yok: her istek bir çağrıdır, sayaçta görünür.
+HTTP_MOTORLAR = ("yerel", "gemini_api", "groq", "deepseek")
+OLLAMA_ADRES = "http://127.0.0.1:11434"
+YZ_DOSYA = "yz.json"
+YZ_SAYAC_DOSYA = "yz_sayac.json"
+YZ_KILIT = threading.Lock()
+YZ_YANIT_MAX = 8_000_000
+YZ_TAVAN_VARSAYILAN = 100
+YZ_TAVAN_MAX = 2000
+YZ_KISA_ZAMAN = 20  # anahtar denemesi ve durum sorguları için (sn)
+YZ_TANIM: dict[str, dict[str, Any]] = {
+    "yerel": {"ad": "Yerel", "gorsel": True},
+    "gemini_api": {
+        "ad": "Gemini API", "host": "generativelanguage.googleapis.com", "taban": "/v1beta/openai", "gorsel": True,
+        "anahtar_sayfa": "https://aistudio.google.com/apikey",
+        "veri": "Ücretsiz planda yazdıkların Google tarafından ürün geliştirmede kullanılabilir ve gözden geçirenler görebilir; gizli işi ücretsiz anahtarla gönderme.",
+    },
+    "groq": {
+        "ad": "Groq", "host": "api.groq.com", "taban": "/openai/v1", "gorsel": False,
+        "anahtar_sayfa": "https://console.groq.com/keys",
+        "veri": "Çok hızlı, ücretsiz sınırlı (günde yaklaşık 1000 istek). İşin metni Groq'a (ABD) gider; ücretsiz kota ve model listesi sık değişir.",
+    },
+    "deepseek": {
+        "ad": "DeepSeek", "host": "api.deepseek.com", "taban": "", "gorsel": False,
+        "anahtar_sayfa": "https://platform.deepseek.com/api_keys",
+        "veri": "Ücretli (çok ucuz), önce hesabına bakiye yüklenir. DeepSeek Çin merkezlidir ve gizlilik şartı belirsizdir: gizli ya da kişisel işi bu motorla gönderme.",
+    },
+}
+YZ_HOSTLAR = tuple(t["host"] for t in YZ_TANIM.values() if t.get("host"))
+# Yerel modelin hazır listesi: model adı istekten gelmez, yalnız buradan seçilir (rastgele ad indirilmez).
+# `ram` en az bellek (GB), `gb` indirme boyutunun üst sınırı (Ollama sayfası, Aralık 2026).
+OLLAMA_KATALOG = (
+    {"id": "gemma4:26b", "ad": "Gemma 4 26B", "gb": 19.0, "ram": 32, "not": "En güçlüsü; büyük bellek ve disk ister."},
+    {"id": "qwen3.5:9b", "ad": "Qwen 3.5 9B", "gb": 7.6, "ram": 16, "not": "Dengeli; Türkçe testte bu boyutun iyilerinden."},
+    {"id": "gemma4:e4b", "ad": "Gemma 4 E4B", "gb": 9.5, "ram": 16, "not": "Dengeli; görüntü de görür."},
+    {"id": "qwen3.5:4b", "ad": "Qwen 3.5 4B", "gb": 4.0, "ram": 8, "not": "Hafif; basit işler için, zayıf."},
+)
+OLLAMA_ID = {m["id"]: m for m in OLLAMA_KATALOG}
+OLLAMA_DISK_PAYI = 5.0  # GB: model + bu kadar boş yer kalmalı
+OLLAMA_BAGLAM_MIN, OLLAMA_BAGLAM_MAX = 4096, 32768
+OLLAMA_UYGULAMALAR = ("/Applications/Ollama.app", "~/Applications/Ollama.app")
+OLLAMA_INDIR_SAYFA = "https://ollama.com/download/mac"
+OLLAMA_DURUM_ZAMAN = 3.0
+OLLAMA_DURUM = {"zaman": 0.0, "veri": None}
+OLLAMA_INDIR = {"calisiyor": False, "model": "", "toplam": 0, "tamam": 0, "durum": "", "hata": "", "bitti": False}
+OLLAMA_INDIR_KILIT = threading.Lock()
+OLLAMA_INDIR_DURDUR = threading.Event()
+
+
+def yz_anahtar_oku(motor: str) -> str:
+    """Kayıtlı API anahtarı ('' = yok); yalnız sunucuda kullanılır, hiçbir yanıta konmaz."""
+    if motor not in YZ_TANIM or not YZ_TANIM[motor].get("host"):
+        return ""
+    try:
+        raw = json.loads((DATA_DIR / ARAC_API_ANAHTAR_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    kayit = raw.get("yz_" + motor) if isinstance(raw, dict) else None
+    deger = kayit.get("anahtar") if isinstance(kayit, dict) else None
+    return deger if isinstance(deger, str) and ARAC_API_ANAHTAR_RE.fullmatch(deger) else ""
+
+
+def yz_anahtar_yaz(motor: Any, deger: Any) -> None:
+    if motor not in YZ_TANIM or not YZ_TANIM[motor].get("host"):
+        raise ValueError("Bu yapay zekâ anahtar istemez.")
+    if not isinstance(deger, str):
+        raise ValueError("Anahtar yazı olmalı (silmek için boş bırak).")
+    deger = deger.strip()
+    if deger and not ARAC_API_ANAHTAR_RE.fullmatch(deger):
+        raise ValueError("Anahtar 8-300 karakter olmalı; boşluk, satır sonu ve Türkçe harf içermez. Sitesinden kopyalayıp yapıştır.")
+    with ARAC_API_KILIT:
+        yol = DATA_DIR / ARAC_API_ANAHTAR_DOSYA
+        try:
+            raw = json.loads(yol.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        raw = raw if isinstance(raw, dict) else {}
+        if deger:
+            raw["yz_" + motor] = {"anahtar": deger}
+        else:
+            raw.pop("yz_" + motor, None)
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        gecici = yol.with_suffix(".tmp")
+        fd = os.open(gecici, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(raw, ensure_ascii=False))
+        os.chmod(gecici, 0o600)
+        gecici.replace(yol)
+
+
+def yz_ayar_oku() -> dict[str, Any]:
+    """{"tavan": {motor: n}, "yerel_model": ad, "yerel_yedek": bool}; dosya yoksa ya da bozuksa varsayılanlar (yazmaz)."""
+    try:
+        raw = json.loads((DATA_DIR / YZ_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    tavan_ham = raw.get("tavan") if isinstance(raw.get("tavan"), dict) else {}
+    tavan = {}
+    for motor in HTTP_MOTORLAR:
+        if not YZ_TANIM[motor].get("host"):
+            continue
+        n = tavan_ham.get(motor)
+        tavan[motor] = n if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= YZ_TAVAN_MAX else YZ_TAVAN_VARSAYILAN
+    yerel = raw.get("yerel") if isinstance(raw.get("yerel"), dict) else {}
+    ad = yerel.get("model")
+    yedek = yerel.get("yedek")
+    return {
+        "tavan": tavan,
+        "yerel_model": ad if isinstance(ad, str) and konular.MODEL_AD_RE.match(ad) else "",
+        "yerel_yedek": yedek if isinstance(yedek, bool) else True,  # varsayılan açık: yerel son yedektir, verisi bilgisayardan çıkmaz
+    }
+
+
+def yz_ayar_yaz(tavan: dict[str, int] | None = None, yerel_model: str | None = None, yerel_yedek: bool | None = None) -> None:
+    with YZ_KILIT:
+        mevcut = yz_ayar_oku()
+        if tavan:
+            mevcut["tavan"].update(tavan)
+        if yerel_model is not None:
+            mevcut["yerel_model"] = yerel_model
+        if yerel_yedek is not None:
+            mevcut["yerel_yedek"] = yerel_yedek
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(DATA_DIR / YZ_DOSYA, {
+            "tavan": mevcut["tavan"], "yerel": {"model": mevcut["yerel_model"], "yedek": mevcut["yerel_yedek"]},
+        })
+
+
+def _yz_sayac_ham() -> dict[str, Any]:
+    try:
+        raw = json.loads((DATA_DIR / YZ_SAYAC_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"gun": arac_bugun(), "sayac": {}}
+    if not isinstance(raw, dict) or raw.get("gun") != arac_bugun() or not isinstance(raw.get("sayac"), dict):
+        return {"gun": arac_bugun(), "sayac": {}}
+    return raw
+
+
+def yz_sayac(motor: str) -> int:
+    """Bugün bu API motoruna yollanan istek sayısı."""
+    deger = _yz_sayac_ham()["sayac"].get(motor)
+    return deger if isinstance(deger, int) and not isinstance(deger, bool) and deger >= 0 else 0
+
+
+def yz_say(motor: str, tavan: int) -> bool:
+    """İstek göndermeden önce sayar; tavan dolduysa False (istek hiç gitmez)."""
+    with YZ_KILIT:
+        ham = _yz_sayac_ham()
+        n = ham["sayac"].get(motor)
+        n = n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+        if n >= tavan:
+            return False
+        ham["sayac"][motor] = n + 1
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(DATA_DIR / YZ_SAYAC_DOSYA, ham)
+        return True
+
+
+def _yz_istek(yontem: str, url: str, baslik: dict[str, str], govde: bytes | None, zaman: float, yerel: bool) -> tuple[int, bytes]:
+    """Tek istek → (durum kodu, ham yanıt). Yönlendirme izlenmez; yerel istekte vekil kullanılmaz."""
+    parca = urlsplit(url)
+    if yerel:
+        if parca.scheme != "http" or parca.hostname not in ("127.0.0.1", "localhost"):
+            raise ValueError("Yerel istek yalnız bu bilgisayara gider.")
+    elif parca.scheme != "https" or parca.hostname not in YZ_HOSTLAR or parca.username or parca.password or parca.port not in (None, 443):
+        raise ValueError("Bu adrese istek gönderilmez.")
+    istek = urllib.request.Request(url, data=govde, method=yontem, headers={"User-Agent": "85-Dialab", **baslik})
+    isleyiciler: list[Any] = [ArcYonlendirmeYok()]
+    if yerel:
+        isleyiciler.append(urllib.request.ProxyHandler({}))
+    acici = urllib.request.build_opener(*isleyiciler)
+    try:
+        with acici.open(istek, timeout=zaman) as yanit:
+            return yanit.status, yanit.read(YZ_YANIT_MAX + 1)
+    except urllib.error.HTTPError as exc:
+        try:
+            return exc.code, exc.read(YZ_YANIT_MAX + 1)
+        except OSError:
+            return exc.code, b""
+
+
+def yz_http(yontem: str, url: str, baslik: dict[str, str], govde: bytes | None, zaman: float, yerel: bool) -> tuple[int, bytes, str]:
+    """`_yz_istek` ayrı iş parçacığında; Durdur'a ("cancel") ve süreye bakar. (kod, ham, sorun): sorun "" | "ag" | "zaman" | "iptal"."""
+    sonuc: dict[str, Any] = {}
+
+    def is_() -> None:
+        try:
+            sonuc["yanit"] = _yz_istek(yontem, url, baslik, govde, zaman, yerel)
+        except (OSError, TimeoutError, ValueError) as exc:  # URLError, bağlantı reddi, zaman aşımı
+            sonuc["hata"] = exc
+        except Exception as exc:  # noqa: BLE001 - istek hiçbir zaman uygulamayı düşürmesin
+            sonuc["hata"] = exc
+
+    kosan = threading.Thread(target=is_, daemon=True)
+    kosan.start()
+    bitis = time.time() + zaman + 5
+    while kosan.is_alive():
+        kosan.join(0.25)
+        if run_state.cancel_event.is_set():
+            return 0, b"", "iptal"
+        if time.time() > bitis:
+            return 0, b"", "zaman"
+    if "hata" in sonuc:
+        durum = "zaman" if isinstance(sonuc["hata"], (TimeoutError, socket.timeout)) else "ag"
+        return 0, b"", durum
+    kod, ham = sonuc["yanit"]
+    return kod, ham, ""
+
+
+def _yz_hata_metni(kod: int, ham: bytes, anahtar: str = "") -> str:
+    """Sağlayıcının hata cümlesi (kısa); anahtar geçmişse gizlenir."""
+    metin = ""
+    try:
+        veri = json.loads(ham[:20000]) if ham else None
+    except ValueError:
+        veri = None
+    if isinstance(veri, list) and veri:
+        veri = veri[0]
+    if isinstance(veri, dict):
+        hata = veri.get("error")
+        if isinstance(hata, dict):
+            metin = str(hata.get("message") or hata.get("status") or "")
+        elif isinstance(hata, str):
+            metin = hata
+        elif veri.get("message"):
+            metin = str(veri["message"])
+    if not metin and ham:
+        metin = ham[:300].decode("utf-8", errors="replace")
+    metin = re.sub(r"\s+", " ", metin).strip()
+    if anahtar:
+        metin = metin.replace(anahtar, "***")
+    return metin[:300]
+
+
+def _yz_resim_bloklari(resimler: list[Path]) -> list[tuple[str, str]]:
+    """[(medya türü, base64)]; okunamayan kare atlanır."""
+    bloklar = []
+    for yol in resimler:
+        try:
+            veri = yol.read_bytes()
+        except OSError:
+            continue
+        tur = "image/png" if yol.suffix.lower() == ".png" else "image/jpeg"
+        bloklar.append((tur, base64.b64encode(veri).decode("ascii")))
+    return bloklar
+
+
+def ollama_ram_gb() -> float | None:
+    """Bu bilgisayarın belleği (GB); okunamazsa None. Model çağırmaz."""
+    try:
+        if sys.platform == "darwin":
+            cikti = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL).stdout
+            return int(cikti.strip()) / 1e9
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1e9
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        return None
+
+
+def ollama_bos_disk_gb() -> float | None:
+    try:
+        return shutil.disk_usage(Path.home()).free / 1e9
+    except OSError:
+        return None
+
+
+def ollama_oneri(ram: float | None, disk: float | None) -> dict[str, Any] | None:
+    """Belleğe ve boş diske sığan en büyük hazır model; hiçbiri sığmazsa None. Bellek bilinmiyorsa en küçüğü."""
+    for model in OLLAMA_KATALOG:
+        if ram is None and model is not OLLAMA_KATALOG[-1]:
+            continue
+        if ram is not None and ram < model["ram"] - 0.5:  # 16 GB'lık Mac'in kullanılabilir belleği biraz altında çıkar
+            continue
+        if disk is not None and disk < model["gb"] + OLLAMA_DISK_PAYI:
+            continue
+        return model
+    return None
+
+
+def ollama_kurulu() -> bool:
+    return any(Path(os.path.expanduser(yol)).exists() for yol in OLLAMA_UYGULAMALAR) or shutil.which("ollama") is not None
+
+
+def ollama_durum(taze: bool = False) -> dict[str, Any]:
+    """{"kurulu", "calisiyor", "modeller": [ad]}; sunucuya kısa bir GET (model çağırmaz). Üç saniye önbellek."""
+    simdi = time.time()
+    if not taze and OLLAMA_DURUM["veri"] is not None and simdi - OLLAMA_DURUM["zaman"] < OLLAMA_DURUM_ZAMAN:
+        return dict(OLLAMA_DURUM["veri"])
+    modeller: list[str] = []
+    calisiyor = False
+    try:
+        kod, ham = _yz_istek("GET", OLLAMA_ADRES + "/api/tags", {}, None, 1.5, True)
+        if kod == 200:
+            calisiyor = True
+            veri = json.loads(ham[:YZ_YANIT_MAX] or b"{}")
+            for kayit in (veri.get("models") if isinstance(veri, dict) else None) or []:
+                ad = kayit.get("name") if isinstance(kayit, dict) else None
+                if isinstance(ad, str) and konular.MODEL_AD_RE.match(ad):
+                    modeller.append(ad)
+    except (OSError, TimeoutError, ValueError):
+        pass
+    veri = {"kurulu": calisiyor or ollama_kurulu(), "calisiyor": calisiyor, "modeller": modeller}
+    OLLAMA_DURUM.update(zaman=simdi, veri=veri)
+    return dict(veri)
+
+
+def ollama_model_sec(istenen: str, modeller: list[str]) -> str:
+    """Çağrıda kullanılacak indirilmiş model: modeller tablosundaki ad, kullanıcının seçtiği, ilk hazır katalog modeli, ilk indirilmiş."""
+    for aday in (istenen, yz_ayar_oku()["yerel_model"]):
+        if aday and aday in modeller:
+            return aday
+    for model in OLLAMA_KATALOG:
+        if model["id"] in modeller:
+            return model["id"]
+    return modeller[0] if modeller else ""
+
+
+def yz_hazir(motor: str) -> bool:
+    """Bu HTTP motoru şimdi çağrılabilir mi: yerel = sunucu açık ve model indirilmiş; API = anahtar girilmiş. Model çağırmaz."""
+    if motor == "yerel":
+        durum = ollama_durum()
+        return bool(durum["calisiyor"] and durum["modeller"])
+    return bool(yz_anahtar_oku(motor))
+
+
+def yz_erisim(motor: str) -> dict[str, Any]:
+    """command_availability ile aynı biçimde tek giriş (HTTP motorları için)."""
+    hazir = yz_hazir(motor)
+    return {
+        "available": hazir, "executable": "", "path": None, "arac": YZ_TANIM[motor]["ad"],
+        "giris": "girisli" if hazir else "yok", "reddedildi": False, "bakiliyor": False, "izliyor": False, "eski": False,
+        "neden": "" if hazir else ("Ollama kapalı ya da model indirilmemiş" if motor == "yerel" else "anahtar girilmemiş"),
+    }
+
+
+def _yz_bos(motor: str, sebep: str, ayrinti: str = "") -> ModelResult:
+    """Çağrı hiç yapılamadı (anahtar yok, tavan, Ollama kapalı, model yok): sayılmaz."""
+    return ModelResult(ok=False, kind="missing", error=f"YZ_{sebep}" + (f": {ayrinti}" if ayrinti else ""))
+
+
+def _call_http_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
+    """Yerel (Ollama) ya da API motorunu çağırır. Komut satırı aracı değil, tek HTTP isteği; durdurma ve süre aşımı
+    `yz_http`te. İstem tek kullanıcı mesajı olarak gider; görüntü (varsa) desteklenen motorlarda eklenir."""
+    tanim = YZ_TANIM[model]
+    ad = tanim["ad"]
+    image = pending_image()
+    frames = pending_video_frames()
+    resimler = ([image] if image is not None else []) + list(frames)
+    not_ = ""
+    if resimler and not tanim["gorsel"]:
+        what = "videonun karelerini" if frames else "paylaşılan ekranı"
+        not_ = f"{ad} görüntü almıyor; {what} görmeden yanıtladı."
+        resimler = []
+    bloklar = _yz_resim_bloklari(resimler)
+    if run_state.cancel_event.is_set():
+        return ModelResult(ok=False, kind="cancel", error=f"{ad} kullanıcı tarafından durduruldu.")
+
+    if model == "yerel":
+        durum = ollama_durum()
+        if not durum["calisiyor"]:
+            return _yz_bos(model, "OLLAMA_KAPALI")
+        secili = ollama_model_sec(model_name, durum["modeller"])
+        if not secili:
+            return _yz_bos(model, "MODEL_YOK")
+        tahmin = int(len(prompt) / 2.2) + 600  # Türkçe için temkinli: belirteç sayısı + yanıt payı
+        baglam = min(max(((tahmin + 2047) // 2048) * 2048, OLLAMA_BAGLAM_MIN), OLLAMA_BAGLAM_MAX)
+        mesaj: dict[str, Any] = {"role": "user", "content": prompt}
+        if bloklar:
+            mesaj["images"] = [veri for _, veri in bloklar]
+        govde: dict[str, Any] = {
+            "model": secili, "messages": [mesaj], "stream": False, "think": False,
+            "keep_alive": "10m", "options": {"num_ctx": baglam},
+        }
+        url, baslik, anahtar = OLLAMA_ADRES + "/api/chat", {"Content-Type": "application/json"}, ""
+        yerel = True
+    else:
+        anahtar = yz_anahtar_oku(model)
+        if not anahtar:
+            return _yz_bos(model, "ANAHTAR_YOK")
+        tavan = yz_ayar_oku()["tavan"][model]
+        if not yz_say(model, tavan):
+            return _yz_bos(model, "TAVAN", str(tavan))
+        secili = model_name or konular.model_adi(_model_adlari_tablosu(), model, "dengeli")
+        icerik: Any = prompt
+        if bloklar:
+            icerik = [{"type": "text", "text": prompt}] + [
+                {"type": "image_url", "image_url": {"url": f"data:{tur};base64,{veri}"}} for tur, veri in bloklar
+            ]
+        govde = {"model": secili, "messages": [{"role": "user", "content": icerik}], "stream": False}
+        url = f"https://{tanim['host']}{tanim['taban']}/chat/completions"
+        baslik = {"Content-Type": "application/json", "Authorization": f"Bearer {anahtar}"}
+        yerel = False
+
+    deneme = 0
+    while True:
+        deneme += 1
+        kod, ham, sorun = yz_http("POST", url, baslik, json.dumps(govde, ensure_ascii=False).encode("utf-8"), CLI_TIMEOUT_SECONDS, yerel)
+        if sorun == "iptal":
+            return ModelResult(ok=False, kind="cancel", error=f"{ad} kullanıcı tarafından durduruldu.")
+        if sorun == "zaman":
+            return ModelResult(ok=False, kind="timeout", error=f"{ad} {CLI_TIMEOUT_SECONDS} saniyede yanıt vermedi.")
+        if sorun == "ag":
+            return _yz_bos(model, "OLLAMA_KAPALI") if yerel else ModelResult(ok=False, kind="http", error=f"YZ_AG: {ad} sunucusuna ulaşılamadı.")
+        if kod == 400 and yerel and deneme == 1 and govde.get("think") is False and "think" in ham[:2000].decode("utf-8", "replace").lower():
+            govde.pop("think")  # bu model "think" alanını tanımıyor: onsuz bir kez daha
+            continue
+        break
+    if len(ham) > YZ_YANIT_MAX:
+        return ModelResult(ok=False, kind="http", error=f"YZ_BUYUK: {ad} yanıtı çok büyük.")
+    if kod != 200:
+        ayrinti = _yz_hata_metni(kod, ham, anahtar)
+        if yerel and kod == 404 and "not found" in ayrinti.lower():
+            durum_taze = ollama_durum(taze=True)
+            return _yz_bos(model, "MODEL_YOK" if not durum_taze["modeller"] else "MODEL_ADI", secili)
+        return ModelResult(ok=False, kind="http", error=f"YZ_HTTP_{kod}: {ayrinti}", model=secili)
+    try:
+        veri = json.loads(ham)
+        if yerel:
+            cevap = str((veri.get("message") or {}).get("content") or "")
+        else:
+            parca = veri["choices"][0]["message"].get("content")
+            cevap = "".join(p.get("text", "") for p in parca if isinstance(p, dict)) if isinstance(parca, list) else str(parca or "")
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError):
+        return ModelResult(ok=False, kind="http", error=f"YZ_BICIM: {ad} beklenmedik bir yanıt verdi.", model=secili)
+    cevap = re.sub(r"<think>.*?</think>", "", cevap, flags=re.DOTALL).strip()
+    if not cevap:
+        return ModelResult(ok=False, kind="empty", error=f"{ad} boş yanıt verdi.", model=secili)
+    return ModelResult(ok=True, text=cevap, note=not_, model=secili)
+
+
+def yz_sade_hata(model: str, result: ModelResult) -> str:
+    """HTTP motorlarının hata cümlesi (ne yapılacağını söyler); ham metin `result.error`da kalır."""
+    ad = YZ_TANIM[model]["ad"]
+    hata = result.error or ""
+    ayar = "Ayarlar › Başka yapay zekâlar"
+    if result.kind == "cancel":
+        return hata
+    if result.kind == "timeout":
+        return f"{ad} çok uzun süre yanıt vermedi. Mesajı yeniden gönder; iş büyükse daha küçük parçalara böl."
+    if hata.startswith("YZ_OLLAMA_KAPALI"):
+        return f"Yerel model sunucusu (Ollama) açık değil. {ayar}'da 'Ollama'yı aç'a bas; kurulu değilse oradan indir."
+    if hata.startswith("YZ_MODEL_YOK"):
+        return f"Yerel model henüz indirilmemiş. {ayar}'dan senin Mac'ine uyan modeli indir."
+    if hata.startswith("YZ_MODEL_ADI"):
+        return f"Yerel model adı Ollama'da bulunamadı. {ayar}'dan modeli yeniden seç ya da Ayarlar'daki model adını sil."
+    if hata.startswith("YZ_ANAHTAR_YOK"):
+        return f"{ad} için API anahtarı girilmemiş. {ayar}'dan anahtarı yapıştır."
+    if hata.startswith("YZ_TAVAN"):
+        return f"{ad} bugünkü çağrı tavanına ulaştı. {ayar}'dan tavanı yükseltebilir ya da yarın devam edebilirsin."
+    if hata.startswith("YZ_AG"):
+        return f"{ad} sunucusuna ulaşılamadı: internet bağlantına bak, sonra mesajı yeniden gönder."
+    kod = re.match(r"YZ_HTTP_(\d+)", hata)
+    if kod:
+        kod = int(kod.group(1))
+        if kod in (401, 403):
+            return f"{ad} anahtarı kabul etmedi. {ayar}'dan anahtarı yeniden yapıştır."
+        if kod == 402:
+            return f"{ad} hesabında bakiye yetersiz görünüyor; sitesinden bakiye yükle."
+        if kod == 429:
+            return f"{ad} istek sınırına takıldı (dakikalık ya da günlük). Biraz bekleyip yeniden dene; ücretsiz planların sınırı düşüktür."
+        if kod in (400, 404, 422):
+            return f"{ad} isteği kabul etmedi (model adı ya da istem büyüklüğü olabilir). Ayarlar'daki model adını kontrol et."
+        if kod >= 500:
+            return f"{ad} şu an yanıt vermiyor (sunucu hatası {kod}). Biraz sonra yeniden dene."
+    if result.kind == "empty":
+        return f"{ad} boş yanıt verdi. Mesajı yeniden gönder."
+    return f"{ad} şu an yanıt veremedi. Mesajı bir kez daha gönder; sürerse Hata bildir'e bas."
+
+
+def ollama_ac() -> dict[str, Any]:
+    """Ollama uygulamasını açar (kullanıcının dokunuşuyla; yalnız macOS). Sunucunun ayağa kalkması birkaç saniye sürer."""
+    if sys.platform != "darwin":
+        raise ValueError("Ollama'yı bu bilgisayarda kendin aç; sonra 'Yeniden bak'a bas.")
+    if not ollama_kurulu():
+        raise ValueError("Ollama bu Mac'te bulunamadı: önce indirip kur.")
+    try:
+        sonuc = subprocess.run(["open", "-a", "Ollama"], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"Ollama açılamadı: {temiz_hata(exc)}") from exc
+    if sonuc.returncode != 0:
+        raise ValueError("Ollama açılamadı. Uygulamalar klasöründen kendin aç.")
+    for _ in range(20):  # sunucu hazır olunca hemen döner
+        time.sleep(0.5)
+        if ollama_durum(taze=True)["calisiyor"]:
+            return {"mesaj": "Ollama açık."}
+    return {"mesaj": "Ollama açıldı; sunucunun hazır olması birkaç saniye sürebilir. 'Yeniden bak'a bas."}
+
+
+def _ollama_indir_isi(model_id: str) -> None:
+    govde = json.dumps({"model": model_id, "stream": True}).encode("utf-8")
+    istek = urllib.request.Request(OLLAMA_ADRES + "/api/pull", data=govde, method="POST", headers={"Content-Type": "application/json", "User-Agent": "85-Dialab"})
+    acici = urllib.request.build_opener(ArcYonlendirmeYok(), urllib.request.ProxyHandler({}))
+    hata = ""
+    try:
+        with acici.open(istek, timeout=300) as yanit:
+            for ham in yanit:
+                if OLLAMA_INDIR_DURDUR.is_set():
+                    hata = "Durduruldu."
+                    break
+                try:
+                    olay = json.loads(ham.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if not isinstance(olay, dict):
+                    continue
+                if olay.get("error"):
+                    hata = str(olay["error"])[:200]
+                    break
+                with OLLAMA_INDIR_KILIT:
+                    OLLAMA_INDIR["durum"] = str(olay.get("status") or "")[:80]
+                    if isinstance(olay.get("total"), int) and olay["total"] > 0:
+                        OLLAMA_INDIR["toplam"] = olay["total"]
+                        OLLAMA_INDIR["tamam"] = olay["completed"] if isinstance(olay.get("completed"), int) else 0
+    except urllib.error.HTTPError as exc:
+        hata = f"Ollama {exc.code} verdi; model adı ya da disk sorunu olabilir."
+    except (OSError, TimeoutError, ValueError) as exc:
+        hata = f"İndirme kesildi: {temiz_hata(exc)}"
+    taze = ollama_durum(taze=True)
+    with OLLAMA_INDIR_KILIT:
+        OLLAMA_INDIR["calisiyor"] = False
+        OLLAMA_INDIR["hata"] = hata
+        OLLAMA_INDIR["bitti"] = not hata and model_id in taze["modeller"]
+        if OLLAMA_INDIR["bitti"]:
+            OLLAMA_INDIR["durum"] = "Hazır."
+            if not yz_ayar_oku()["yerel_model"]:
+                yz_ayar_yaz(yerel_model=model_id)
+
+
+def ollama_indir_baslat(model_id: Any) -> None:
+    """Hazır listedeki bir modeli Ollama'ya indirtir (yalnız kullanıcının dokunuşuyla; ağı Ollama kullanır)."""
+    if not isinstance(model_id, str) or model_id not in OLLAMA_ID:
+        raise ValueError("Bu model hazır listede yok.")
+    if not ollama_durum(taze=True)["calisiyor"]:
+        raise ValueError("Önce Ollama'yı aç (sunucu çalışmıyor).")
+    boyut = OLLAMA_ID[model_id]["gb"]
+    disk = ollama_bos_disk_gb()
+    if disk is not None and disk < boyut + OLLAMA_DISK_PAYI:
+        raise ValueError(f"Diskte yer yetmiyor: {disk:.0f} GB boş, bu model için en az {boyut + OLLAMA_DISK_PAYI:.0f} GB gerekir.")
+    with OLLAMA_INDIR_KILIT:
+        if OLLAMA_INDIR["calisiyor"]:
+            raise ValueError("Bir indirme zaten sürüyor.")
+        OLLAMA_INDIR.update(calisiyor=True, model=model_id, toplam=0, tamam=0, durum="Başlıyor…", hata="", bitti=False)
+    OLLAMA_INDIR_DURDUR.clear()
+    threading.Thread(target=_ollama_indir_isi, args=(model_id,), daemon=True).start()
+
+
+def yz_durum() -> dict[str, Any]:
+    """Ayarlar ekranının tek okuması. API anahtarının kendisi HİÇBİR zaman gitmez (yalnız var/yok). Model çağırmaz."""
+    ayar = yz_ayar_oku()
+    durum = ollama_durum()
+    ram, disk = ollama_ram_gb(), ollama_bos_disk_gb()
+    oneri = ollama_oneri(ram, disk)
+    with OLLAMA_INDIR_KILIT:
+        indir = dict(OLLAMA_INDIR)
+    yerel = {
+        "ad": "Yerel", "kurulu": durum["kurulu"], "calisiyor": durum["calisiyor"], "modeller": durum["modeller"],
+        "secili": ollama_model_sec("", durum["modeller"]), "hazir": bool(durum["calisiyor"] and durum["modeller"]),
+        "yedek": ayar["yerel_yedek"],
+        "ram_gb": round(ram) if ram else None, "disk_gb": round(disk) if disk is not None else None,
+        "oneri": {"id": oneri["id"], "ad": oneri["ad"], "gb": oneri["gb"], "not": oneri["not"]} if oneri else None,
+        "katalog": [{"id": m["id"], "ad": m["ad"], "gb": m["gb"], "ram": m["ram"], "not": m["not"]} for m in OLLAMA_KATALOG],
+        "indir": indir, "indir_sayfa": OLLAMA_INDIR_SAYFA,
+    }
+    api = {}
+    for motor, tanim in YZ_TANIM.items():
+        if not tanim.get("host"):
+            continue
+        api[motor] = {
+            "ad": tanim["ad"], "anahtar": bool(yz_anahtar_oku(motor)), "bugun": yz_sayac(motor),
+            "tavan": ayar["tavan"][motor], "tavan_max": YZ_TAVAN_MAX, "sayfa": tanim["anahtar_sayfa"],
+            "veri": tanim["veri"], "gorsel": tanim["gorsel"],
+        }
+    return {"yerel": yerel, "api": api}
+
+
+def yz_islem(body: Any) -> dict[str, Any]:
+    """POST /api/yz: yalnız ekrandan. Anahtar, tavan, yerel kurulum ve indirme. Hiçbiri model çağırmaz."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    islem, motor = body.get("islem"), body.get("motor")
+    if islem == "anahtar":
+        yz_anahtar_yaz(motor, body.get("deger"))
+        return {**yz_durum(), "mesaj": "Anahtar kaydedildi." if body.get("deger", "").strip() else "Anahtar silindi."}
+    if islem == "tavan":
+        n = body.get("deger")
+        if motor not in YZ_TANIM or not YZ_TANIM[motor].get("host"):
+            raise ValueError("Bu yapay zekâda tavan yok.")
+        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= YZ_TAVAN_MAX:
+            raise ValueError(f"Tavan 1 ile {YZ_TAVAN_MAX} arasında bir sayı olmalı.")
+        yz_ayar_yaz(tavan={motor: n})
+        return yz_durum()
+    if islem == "dene":  # anahtar geçerli mi: model listesine bakar, çağrı sayılmaz ve ücret doğmaz
+        if motor == "yerel":
+            ollama_durum(taze=True)
+            return yz_durum()
+        if motor not in YZ_TANIM or not YZ_TANIM[motor].get("host"):
+            raise ValueError("Bu yapay zekâ anahtar istemez.")
+        anahtar = yz_anahtar_oku(motor)
+        if not anahtar:
+            raise ValueError("Önce anahtarı kaydet.")
+        tanim = YZ_TANIM[motor]
+        kod, ham, sorun = yz_http("GET", f"https://{tanim['host']}{tanim['taban']}/models", {"Authorization": f"Bearer {anahtar}"}, None, YZ_KISA_ZAMAN, False)
+        if sorun:
+            raise ValueError(f"{tanim['ad']} sunucusuna ulaşılamadı: internet bağlantına bak.")
+        if kod in (401, 403):
+            raise ValueError(f"{tanim['ad']} anahtarı kabul etmedi; yeniden kopyalayıp yapıştır.")
+        if kod != 200:
+            raise ValueError(f"{tanim['ad']} yanıt verdi ama anahtar doğrulanamadı (kod {kod}).")
+        return {**yz_durum(), "mesaj": f"{tanim['ad']} anahtarı geçerli."}
+    if islem == "ac":
+        if body.get("onay") is not True:
+            raise ValueError("Onay gerekir.")
+        return {**yz_durum(), **ollama_ac()}
+    if islem == "indir":
+        if body.get("onay") is not True:
+            raise ValueError("Onay gerekir.")
+        ollama_indir_baslat(body.get("model"))
+        return yz_durum()
+    if islem == "iptal":
+        OLLAMA_INDIR_DURDUR.set()
+        return yz_durum()
+    if islem == "model":
+        ad = body.get("model")
+        if not isinstance(ad, str) or ad not in ollama_durum(taze=True)["modeller"]:
+            raise ValueError("Bu model indirilmemiş.")
+        yz_ayar_yaz(yerel_model=ad)
+        return yz_durum()
+    if islem == "yedek":
+        if not isinstance(body.get("deger"), bool):
+            raise ValueError("Açık ya da kapalı olmalı.")
+        yz_ayar_yaz(yerel_yedek=body["deger"])
+        return yz_durum()
+    if islem == "bak":
+        ollama_durum(taze=True)
+        return yz_durum()
+    raise ValueError("Geçersiz istek.")
+
+
 # ---- Limit dolunca yedek model ----------------------------------------------------------------
 # Bir yapay zekânın (ör. Claude) planı ya da günlük kotası dolunca araç hata verir. Bu hata metninden
 # tanınır (ek çağrı harcanmaz: reddedilen çağrı kredi yemez). O yapay zekânın bütün rolleri (moderatör
@@ -2744,7 +3407,7 @@ LIMIT_TABAN = 60
 GIRIS_YENIDEN = 5 * 60  # giriş reddinden sonra bu kadar bekler, sıradaki gerçek çağrı eskisini yeniden dener (reddi bedavadır)
 NEDEN_CUMLE = {"limit": "limiti doldu", "giris": "girişi geçersiz görünüyor"}  # ekrandaki "X ... , Y yerine geçti." notu
 LIMIT_GERI_SURE = 15 * 60  # "eski düzene dönüldü" notu bu kadar görünür
-LIMIT_YEDEK_SIRA = ("claude", "gpt", "gemini")  # yedek seçilirken sıra (Gemini ücretsiz kota: sona)
+LIMIT_YEDEK_SIRA = ("claude", "gpt", "gemini", "yerel")  # yedek seçilirken sıra (Gemini ücretsiz kota: sona; yerel en son, verisi çıkmaz). API motorları devralmaz (0.91.0)
 LIMIT_UYARI = {"zaman": 0.0, "liste": []}
 
 
@@ -2803,6 +3466,8 @@ def giris_serbest(model: str) -> None:
 
 def yedek_izni(model: str) -> bool:
     """Ayarlar'da bu yapay zekâ "yedek olarak kullanılabilir" mi (0.90.0; varsayılan evet). Ayar okunamazsa evet: devir susmasın."""
+    if model == "yerel":  # yerelin kutusu yz.json'da durur (ayarlar.json'a anahtar eklenmedi)
+        return yz_ayar_oku()["yerel_yedek"]
     try:  # yalnız okur (dosya yoksa yazmaz): her model çağrısında çalışır
         with file_lock:
             raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
@@ -2930,7 +3595,7 @@ def onerilen_motor() -> str | None:
     except RuntimeError:
         chosen = ""
     # Seçilen her zaman sırada; öbürleri yalnız yedek olarak kapatılmadıysa (0.90.0)
-    order = list(dict.fromkeys(m for m in (chosen, "claude", "gpt", "gemini") if m in MODEL_ORDER and (m == chosen or yedek_izni(m))))
+    order = list(dict.fromkeys(m for m in (chosen, "claude", "gpt", "gemini", "yerel") if (m in MODEL_ORDER or m == "yerel") and (m == chosen or yedek_izni(m))))
     installed = [m for m in order if (available.get(m) or {}).get("available")]
     return next((m for m in installed if motor_hazir(available, m)), installed[0] if installed else None)
 
@@ -18137,6 +18802,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/yedek":
             self.send_json(yedek_payload())
             return
+        if path == "/api/yz":  # yerel model ve API'li yapay zekâlar (0.91.0): yalnız var/yok, anahtar hiçbir zaman gitmez
+            self.send_json(yz_durum())
+            return
         if path == "/api/ogrenilen":
             self.send_json(ogrenilen_durumu())
             return
@@ -18990,6 +19658,13 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/bilgisayar":
             try:
                 self.send_json(bilgisayar_islem(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/yz":
+            try:
+                self.send_json(yz_islem(body))
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
