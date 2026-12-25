@@ -678,7 +678,7 @@ def read_history() -> str:
 def read_notes() -> str:
     """Kullanıcının isteğe bağlı sabit notları (notlar.md); her çağrıya eklenir."""
     try:
-        return ctx().notes.read_text(encoding="utf-8").strip()[:NOTES_CHAR_LIMIT]
+        return konular.notlari_kisalt(ctx().notes.read_text(encoding="utf-8"), NOTES_CHAR_LIMIT)
     except (OSError, UnicodeDecodeError):
         return ""
 
@@ -5262,8 +5262,7 @@ def write_room_notes(items: list[tuple[str, str]]) -> None:
     log_event(room, {"tur": "not", "kim": ", ".join(who for who, _ in items), "metin": f"Notlara yazıldı ({name})."})
     if len(updated.strip()) > NOTES_CHAR_LIMIT:
         run_state.add_note(
-            f"Konunun notları {NOTES_CHAR_LIMIT} karakteri aştı; modellere yalnız baştaki {NOTES_CHAR_LIMIT} karakter gider. "
-            "Bağlam › Notlar'dan kısaltabilirsin."
+            f"Konunun notları {NOTES_CHAR_LIMIT} karakteri aştı; modellere baştan ve sondan birer parça gider, ortası atlanır."
         )
 
 

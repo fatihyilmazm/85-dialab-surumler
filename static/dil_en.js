@@ -3084,7 +3084,7 @@ window.DIL_EN = {
 "Klasör: {0}": "Folder: {0}",
 "Kodlayıcı hata kodu {0} ile kapandı: {1}": "Coder exited with error code {0}: {1}",
 "Kodlayıcı {0} dakikada bitiremedi.": "The coder couldn't finish in {0} minutes.",
-"Konunun notları {0} karakteri aştı; modellere yalnız baştaki {1} karakter gider. Bağlam › Notlar'dan kısaltabilirsin.": "The topic's notes exceed {0} characters; only the first {1} characters go to the models. You can shorten them from Context › Notes.",
+"Konunun notları {0} karakteri aştı; modellere baştan ve sondan birer parça gider, ortası atlanır.": "The topic's notes exceed {0} characters; the models get a piece from the start and one from the end, the middle is skipped.",
 "Konuşacaklar: {0}{1}.": "Will speak: {0}{1}.",
 "Korumalı dosya değişti: {0}": "Protected file changed: {0}",
 "Kota 0 ile {0} arasında bir sayı olmalı (0 = kota yok).": "Quota must be a number between 0 and {0} (0 = no quota).",

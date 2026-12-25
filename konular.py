@@ -4929,6 +4929,28 @@ def not_blogu_yaz(notlar: str, oda_adi: str, metin: str, zaman: str) -> str:
     return "\n\n".join(parts) + "\n"
 
 
+NOT_KISALT_ISARET = "[… notların ortası kısaltıldı: {0} karakter …]"
+
+
+def notlari_kisalt(notlar: str, sinir: int) -> str:
+    """Notlar sınırı aşarsa modele baştan (kullanıcının kendi notları) ve sondan (en yeni oda blokları) birer
+    parça gider; ortası satır sınırından kesilir ve atlanan miktar yazılır. Sınır içindeyse metne dokunulmaz."""
+    text = (notlar or "").strip()
+    if len(text) <= sinir:
+        return text
+    pay = max(sinir - 80, 0)  # işaret satırına yer
+    bas_n = pay * 2 // 5
+    son_n = pay - bas_n
+    bas = text[:bas_n]
+    if "\n" in bas and text[bas_n : bas_n + 1] != "\n":
+        bas = bas[: bas.rfind("\n")]
+    son = text[len(text) - son_n :] if son_n else ""
+    if son and text[len(text) - son_n - 1] != "\n" and "\n" in son:
+        son = son[son.find("\n") + 1 :]
+    atlanan = len(text) - len(bas) - len(son)
+    return f"{bas.rstrip()}\n\n{NOT_KISALT_ISARET.format(atlanan)}\n\n{son.lstrip()}".strip()
+
+
 def proje_yanlari_dogrula(raw: Any, oda_idleri: list[str], adlar: dict[str, str] | None = None) -> list[dict]:
     """Odalar arası yan oklar: {a, b, tur: sorarak|otomatik}. a'nın sonucu b'ye görev olur.
     adlar (oda kimliği -> görünen ad) verilirse hata iletisi reddedilen oku adlarıyla gösterir."""
