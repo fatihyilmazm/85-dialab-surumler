@@ -127,6 +127,7 @@ const ui = {
   usageEngines: document.querySelector("#usageEngines"),
   limitStrip: document.querySelector("#limitStrip"),
   usageTotals: document.querySelector("#usageTotals"),
+  usageAcilis: document.querySelector("#usageAcilis"),
   notifyOn: document.querySelector("#notifyOn"),
   modelNames: document.querySelector("#modelNames"),
   chatPanel: document.querySelector("#chatPanel"),
@@ -3685,8 +3686,23 @@ function renderUsageEngines(data) {
   }
 }
 
+// Açılış denetimi (0.99.0): çağrı başına istem boyutu, bugün ve son günlerin ortancası. Yalnız sayı; sunucu kodla ölçer, model çağırmaz.
+function renderUsageAcilis(info) {
+  const box = ui.usageAcilis;
+  if (!box) return;
+  if (!info || !info.cagri || !info.ort_orta) {
+    box.hidden = true;
+    return;
+  }
+  box.textContent = info.sapma
+    ? `Çağrı başına istem: bugün ${fmtNum(info.ort)} karakter, son günlerin ortancası ${fmtNum(info.ort_orta)}. Bugün aykırı büyüdü.`
+    : `Çağrı başına istem: bugün ${fmtNum(info.ort)} karakter, son günlerin ortancası ${fmtNum(info.ort_orta)}.`;
+  box.hidden = false;
+}
+
 function renderUsage(data) {
   renderUsageEngines(data);
+  renderUsageAcilis(data.acilis);
   ui.usageTable.replaceChildren();
   const rows = data.satirlar || [];
   if (!rows.length) {

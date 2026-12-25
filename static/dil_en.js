@@ -3127,6 +3127,8 @@ window.DIL_EN = {
 "Bu özet ücretsizdir (model çağrılmadı). Ayrıntılı rapor için {0} \"Raporla bitir\"i seçebilir.": "This summary is free (no model was called). For a detailed report, {0} can choose \"Finish with report\".",
 "Bugün henüz çağrı yok. Son 7 gün: {0} çağrı.": "No calls today yet. Last 7 days: {0} calls.",
 "Bugün {0} çağrı ({1} karakter gitti, {2} geldi). Son 7 gün: {3} çağrı.": "Today {0} calls ({1} characters sent, {2} received). Last 7 days: {3} calls.",
+"Çağrı başına istem: bugün {0} karakter, son günlerin ortancası {1}.": "Prompt size per call: {0} characters today, median of recent days {1}.",
+"Çağrı başına istem: bugün {0} karakter, son günlerin ortancası {1}. Bugün aykırı büyüdü.": "Prompt size per call: {0} characters today, median of recent days {1}. It grew unusually today.",
 "Daha fazla göster ({0})": "Show more ({0})",
 "Dal açılamadı: {0}": "Couldn't open branch: {0}",
 "Dal gönderilemedi: {0}": "Couldn't push branch: {0}",

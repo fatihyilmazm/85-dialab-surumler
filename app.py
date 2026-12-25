@@ -3932,9 +3932,12 @@ def record_usage(name: str, engine: str, result: ModelResult, prompt: str) -> No
 
 
 def usage_payload() -> dict[str, Any]:
+    today = time.strftime("%Y-%m-%d")
     with file_lock:
-        summary = konular.kullanim_ozet(KULLANIM_FILE, time.strftime("%Y-%m-%d"))
-    return {**summary, "oturum": calls_so_far(), "limit": limit_payload()}
+        summary = konular.kullanim_ozet(KULLANIM_FILE, today)
+        daily = konular.kullanim_gunluk(KULLANIM_FILE)
+    acilis = {**konular.acilis_durum(daily, today), "sapma": konular.acilis_sapma(daily, today) is not None}  # 0.99.0: yalnız sayılar
+    return {**summary, "oturum": calls_so_far(), "limit": limit_payload(), "acilis": acilis}
 
 
 def model_name_for(config: dict[str, Any], engine: str, level: str) -> str:
@@ -8487,7 +8490,17 @@ def sef_ayar() -> dict[str, Any]:
     spent = spent if isinstance(spent, int) and not isinstance(spent, bool) else 0
     watch = raw.get("nobet_cagri") if raw.get("gun") == today else 0  # 0.85.0: oda nöbetinin bugünkü çağrısı (eski dosyada yok = 0)
     watch = watch if isinstance(watch, int) and not isinstance(watch, bool) else 0
-    return {"baslatir": raw.get("baslatir") is True, "gun": today, "cagri": max(0, spent), "nobet": raw.get("nobet") is True, "nobet_cagri": max(0, watch)}
+    return {
+        "baslatir": raw.get("baslatir") is True,
+        "gun": today,
+        "cagri": max(0, spent),
+        "nobet": raw.get("nobet") is True,
+        "nobet_cagri": max(0, watch),
+        # 0.99.0: açılış denetimi (eski dosyada yok = açık; iki işaret son uyarı günü ve son özet haftası)
+        "acilis": raw.get("acilis") is not False,
+        "acilis_uyari": raw["acilis_uyari"] if isinstance(raw.get("acilis_uyari"), str) else "",
+        "acilis_hafta": raw["acilis_hafta"] if isinstance(raw.get("acilis_hafta"), str) else "",
+    }
 
 
 def sef_yaz(**degisen: Any) -> None:
@@ -9308,6 +9321,16 @@ def _sef_nobet(args, kaynak):
         else "Şef hata çıkınca odalara çağrı harcamadan yalnız kısa not yazsın"
     )
     return text, on, lambda: sef_yaz(nobet=on)
+
+
+def _acilis_ayari(args, kaynak):
+    on = _acik(args)
+    text = (
+        "Şef, istem boyutu ya da çağrı sayısı aykırı büyürse tek cümleyle haber versin ve pazar akşamı kısa bir özet yazsın (model çağırmaz)"
+        if on
+        else "Şef istem boyutu uyarısı ve haftalık özet yazmasın"
+    )
+    return text, False, lambda: sef_yaz(acilis=on)
 
 
 def _yedek_ayari(args, kaynak):
@@ -10885,6 +10908,7 @@ _yonet("uygulama.model", "claude|gpt|gemini, guclu|dengeli|hizli, ad", _model_ad
 _yonet("uygulama.sef", "claude|gpt|gemini", _sef_motoru, ayricalik=True)
 _yonet("uygulama.sef_baslat", "ac|kapat", _sef_baslat, ayricalik=True)
 _yonet("uygulama.sef_nobet", "ac|kapat", _sef_nobet, ayricalik=True)
+_yonet("uygulama.acilis", "ac|kapat", _acilis_ayari)
 _yonet("uygulama.yedek", "claude|gpt|gemini, ac|kapat", _yedek_ayari, ayricalik=True)
 _yonet("uygulama.yuk", "Claude yükü dengeli|koru|cok_koru, proje", _yuk_ayari, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
@@ -11726,6 +11750,107 @@ def sef_oda_nobet_calis(oda: Oda, engine: str, prompt: str, nth: int) -> None:
         hata_kaydet("moderatör", f"Oda nöbeti çalışmadı: {exc}")
     finally:
         SEF_NOBET["calisiyor"] = False
+
+
+# Açılış ve istem boyutu denetimi (0.99.0, kullanıcı 25 Ara'da MERKEZLAB'da sesle istedi: "bu ekran sürekli kontrol edilsin, bunu kontrol
+# eden bir mekanizma, bir ekip olsun", "çok aykırı bir durum olursa bildirsin", "ara sıra da bana hatırlatsın"; koordinatör kararı: kodla
+# ölç, aykırıda tek çağrılık yorum). Kullanım kaydından (`kullanim.json`: yeni dosya yok) günlük çağrı sayısı ve çağrı başına giden
+# karakter okunur; model ÇAĞIRMAZ. Bugün son günlerin ortancasından belirgin büyükse Şef'e tek cümle (günde en çok bir), pazar akşamı
+# haftalık kısa özet. Yorum (1 çağrı) yalnız Şef nöbeti AÇIKSA, aykırı günde ve nöbetin günlük sınırı içinde; yalnız sayılar ve kişi
+# adları gider, öğüt yazar, hiçbir şey çalıştırmaz. `YONET: uygulama.acilis | ac|kapat` ile susturulur (varsayılan açık, kartsız).
+ACILIS_TUR = 900  # sn: kodla bakış 15 dakikada bir
+
+
+def acilis_adim(simdi: float | None = None) -> str:
+    """Bir bakış: aykırı büyüme varsa Şef'e tek cümle, pazar akşamı haftalık özet. Yazılanları "uyari", "hafta" (ikisi "uyari+hafta") döner."""
+    if KULLANIM_FILE is None:
+        return ""
+    state = sef_ayar()
+    if not state["acilis"]:
+        return ""
+    simdi = time.time() if simdi is None else simdi
+    now = time.localtime(simdi)
+    today = time.strftime("%Y-%m-%d", now)
+    with file_lock:
+        gunluk = konular.kullanim_gunluk(KULLANIM_FILE)
+    wrote: list[str] = []
+    sapma = konular.acilis_sapma(gunluk, today)
+    if sapma and state["acilis_uyari"] != today:
+        sef_yaz(acilis_uyari=today)  # önce işaretle: yazı hata verse de aynı gün ikinci kez denenmez
+        wrote.append("uyari")
+        try:
+            front_post(konular.acilis_uyari_metni(sapma))
+        except (OSError, ValueError, RuntimeError, konular.TopicError) as exc:
+            hata_kaydet("moderatör", f"Açılış uyarısı yazılamadı: {exc}")
+        acilis_yorum_baslat(sapma, today)
+    # Haftalık özet: pazar 20:00'den sonra bu hafta için; hiç özet yazılmadıysa ilk pazarı bekler, kaçırılan pazar sonraki bakışta yazılır.
+    sunday_evening = now.tm_wday == 6 and now.tm_hour >= 20
+    due = time.strftime("%G-W%V", now) if sunday_evening else time.strftime("%G-W%V", time.localtime(simdi - 7 * 86400)) if state["acilis_hafta"] else ""
+    if due and state["acilis_hafta"] < due:
+        week = konular.acilis_hafta(gunluk, today)
+        if week:
+            sef_yaz(acilis_hafta=due)
+            wrote.append("hafta")
+            try:
+                front_post(konular.acilis_hafta_metni(week, konular.kullanim_kisiler(KULLANIM_FILE, today, 7)))
+            except (OSError, ValueError, RuntimeError, konular.TopicError) as exc:
+                hata_kaydet("moderatör", f"Haftalık özet yazılamadı: {exc}")
+    return "+".join(wrote)
+
+
+def acilis_yorum_baslat(sapma: dict[str, Any], gun: str) -> bool:
+    """Şef nöbeti açıksa ve sınırlar tutuyorsa Şef'in tek çağrısını arka planda başlatır (uyarı günde bir yazıldığı için günde en çok bir)."""
+    state = sef_ayar()
+    if not state.get("nobet") or run_state.otomatik or SEF_NOBET["calisiyor"] or state.get("nobet_cagri", 0) >= SEF_NOBET_GUNLUK:
+        return False
+    engine = front_engine()
+    if engine is None:
+        return False
+    with file_lock:
+        count = sef_ayar().get("nobet_cagri", 0)
+        if count >= SEF_NOBET_GUNLUK:
+            return False
+        sef_yaz(nobet_cagri=count + 1)  # çağrı başlarken sayılır, model hata verse de
+    SEF_NOBET["calisiyor"] = True
+    prompt = konular.acilis_istemi(sapma, konular.kullanim_kisiler(KULLANIM_FILE, gun, 1), front_state()["yapay_zeka"])
+    sef_arka_plan(acilis_yorum_calis, engine, prompt, count + 1)
+    return True
+
+
+def acilis_yorum_calis(engine: str, prompt: str, nth: int) -> None:
+    """Arka plan işi: tek model çağrısı; biçime uyan yanıt Şef sohbetine yazılır. Hata akışı durdurmaz, yeniden denenmez."""
+    try:
+        with CALL_LOCK:
+            CALLS["toplam"] += 1
+        result = call_model(engine, prompt, model_name_for(load_config(), engine, "dengeli"))
+        record_usage("Açılış denetimi", engine, result, prompt)
+        if not result.ok:
+            hata_kaydet("moderatör", f"Açılış denetimi yanıt alamadı: {result.error}")
+            return
+        parsed = konular.sef_nobet_ayikla(result.text)
+        if parsed is None:
+            hata_kaydet("moderatör", "Açılış denetimi beklenen biçimde yazmadı.")
+            return
+        front_post(
+            f"Bakıştım (1 çağrı; Şef nöbeti bugün {nth}/{SEF_NOBET_GUNLUK}).\nSorun: {parsed['sorun']}\nÇözüm: {parsed['cozum']}",
+            result.yapan or engine,
+        )
+    except Exception as exc:  # noqa: BLE001 - arka plan işi hiçbir zaman süreci düşürmez
+        hata_kaydet("moderatör", f"Açılış denetimi çalışmadı: {exc}")
+    finally:
+        SEF_NOBET["calisiyor"] = False
+
+
+def acilis_loop() -> None:
+    time.sleep(180)
+    while True:
+        try:
+            acilis_adim()
+        except Exception as exc:  # döngü hiç ölmesin
+            hata_kaydet("moderatör", f"Açılış denetimi: {exc}")
+        if RESTART.is_set():
+            return
+        time.sleep(ACILIS_TUR)
 
 
 def front_payload() -> dict[str, Any]:
@@ -21833,6 +21958,7 @@ def main() -> None:
     threading.Thread(target=zamanli_loop, daemon=True, name="zamanli-tur-dongusu").start()
     threading.Thread(target=gelen_loop, daemon=True, name="gelen-kutusu").start()
     threading.Thread(target=yedek_loop, daemon=True, name="yedek-dongusu").start()
+    threading.Thread(target=acilis_loop, daemon=True, name="acilis-denetimi").start()
     threading.Thread(target=premiere_sohbet_loop, daemon=True, name="premiere-sohbeti").start()
     global YOL_GENISLET
     YOL_GENISLET = True
