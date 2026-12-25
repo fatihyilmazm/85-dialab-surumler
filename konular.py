@@ -5745,7 +5745,32 @@ def gelistirme_notu_yenile(root: Path) -> bool:
 # Model aracı yalnız ayrı kopyada (kullanıcı verisinden uzakta) yazar. Yayından önce testleri model değil uygulama
 # koşar ve değişikliği denetler; kullanıcıya sorulacak bir şey bulursa yayın durur ("onay").
 GELISTIRICI_DEPO = "fatihyilmazm/yazi-odasi"
-GELISTIRICI_MOTORLAR = ("gpt", "claude")
+GELISTIRICI_MOTORLAR = ("gpt", "claude", "gemini")  # sıra devir sırasıdır; Gemini yalnız kullanıcı Geliştirici ayarından açarsa (0.90.0)
+
+# Gemini'ye (Google'ın ücretsiz planı) giden Geliştirici isteminde şifre, anahtar ya da jeton gibi görünen bir şey varsa
+# istem HİÇ gitmez (0.90.0). Yalnız belirli kalıplar: uzun rastgele metin sayılmaz (sürüm özetleri ve yollar yanlış alarm vermesin).
+GEMINI_GIZLI_KALIPLAR = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+        r"\bsk-[A-Za-z0-9_-]{16,}",
+        r"\bAIza[0-9A-Za-z_-]{20,}",
+        r"\bgh[pousr]_[A-Za-z0-9]{20,}",
+        r"\bgithub_pat_[A-Za-z0-9_]{20,}",
+        r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
+        r"\bAKIA[0-9A-Z]{16}\b",
+        r"\bBearer\s+[A-Za-z0-9._~+/=-]{20,}",
+        r"\b(?:api[_ -]?key|apikey|secret|token|password|passwd|parola|şifre|sifre|jeton|anahtar)\b\s*[:=]\s*[\"']?[^\s\"',;]{8,}",
+    )
+)
+
+
+def gemini_istem_gizli(prompt: str) -> str:
+    """Gemini'ye gidecek Geliştirici isteminde gizli bilgi gibi görünen bir şey varsa kısa nedeni, yoksa "" (model çağırmaz)."""
+    for pattern in GEMINI_GIZLI_KALIPLAR:
+        if pattern.search(prompt or ""):
+            return "şifre, anahtar ya da jeton gibi görünen bir metin"
+    return ""
 GELISTIRICI_YAYIN = ("elle", "otomatik")
 GELISTIRICI_KORUMALI = ("guncelle.py", "LICENSE", "AGENTS.md", "CLAUDE.md", "TEKNIK_ELEMAN.md", ".gitignore")
 GELISTIRICI_KORUMALI_KLASOR = (".claude/", ".github/")
