@@ -1694,6 +1694,31 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .sistem-akis.soluk { opacity: 0.12; }
 .sistem-sayi { fill: #e4e8e5; stroke: #131715; stroke-width: 4px; paint-order: stroke; font-size: 11px; font-weight: 700; pointer-events: none; }
 
+/* Sistem ekranının dört görünümü: Satırlar (yukarıdaki), Ağaç, Harita, Düğümler. Aynı veri, yalnız yerleşim değişir. */
+.sistem-gorunum { margin-left: 0; }
+.sistem-kutu { fill: #1b221e; stroke: #3a4a40; stroke-width: 1.4; }
+.sistem-dugum:hover .sistem-kutu, .sistem-dugum:focus-visible .sistem-kutu { fill: #232c27; }
+.sistem-dugum.sec .sistem-kutu { fill: rgba(183, 156, 255, 0.16); stroke: #b79cff; }
+.sistem-dugum.komsu .sistem-kutu { fill: rgba(79, 195, 199, 0.12); stroke: #4fc3c7; }
+.sistem-dugum.sen .sistem-kutu { stroke: #e8e3d4; }
+.sistem-dugum.sef .sistem-kutu { stroke: var(--claude); stroke-width: 2; }
+.sistem-dugum.proje .sistem-kutu { stroke: #7ec9a1; }
+.sistem-dugum.yol .sistem-kutu { stroke: #4fc3c7; }
+.sistem-dugum.kol .sistem-kutu { fill: #151b17; stroke-dasharray: 4 3; }
+.sistem-dugum.benzer .sekil { stroke: #e8b04a; stroke-dasharray: 3 2; }
+.sistem-dugum.benzer .sistem-kutu { stroke: #e8b04a; stroke-dasharray: 4 3; }
+.sistem-kart-zemin { fill: rgba(255, 255, 255, 0.025); stroke: #2c362f; stroke-width: 1; }
+.sistem-dal .dal.kesik { stroke-dasharray: 4 4; }
+.gorunum-agac .sistem-dal .dal, .gorunum-harita .sistem-dal .dal { stroke: #44564a; }
+.gorunum-harita .sistem-dal .dal { stroke-width: 1.2; opacity: 0.7; }
+.sistem-ad.harita { stroke: #131715; stroke-width: 4px; paint-order: stroke; font-size: 12px; }
+.sistem-ad.harita.sag { text-anchor: start; }
+.sistem-ad.harita.sol { text-anchor: end; }
+.sistem-ad.harita.orta { text-anchor: middle; }
+.sistem-sayi.orta { text-anchor: middle; }
+.sistem-etiket.oto rect { stroke: #8f7bd1; stroke-dasharray: 3 2; }
+.sistem-etiket.oto text { fill: #b7a8e6; }
+
 .sistem-mesaj { cursor: pointer; }
 .sistem-mesaj.sec { background: rgba(183, 156, 255, 0.12); }
 .sistem-zincir { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13.5px; }
