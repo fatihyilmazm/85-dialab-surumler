@@ -268,7 +268,8 @@
             <input id="docInput" type="file" accept=".pdf,.txt,.md,.markdown,.fountain" hidden />
             <button id="docAttach" class="attach-button" type="button">📎 Belge ekle</button>
             <input id="videoInput" type="file" accept="video/*" hidden />
-            <button id="videoAttach" class="attach-button" type="button" title="Bir video dosyası ver: kareleri ve konuşması bir sonraki mesajla Claude ve ChatGPT'ye gider. Video bu bilgisayardan çıkmaz, model çağırmaz. Bağlantıdaki (Instagram, YouTube) video izlenemez; önce indirip dosya olarak ver." hidden>🎞 Video</button>
+            <button id="videoAttach" class="attach-button" type="button" title="Bir video dosyası ver: kareleri ve konuşması bir sonraki mesajla Claude ve ChatGPT'ye gider. Video bu bilgisayardan çıkmaz, model çağırmaz. YouTube, TikTok ya da Instagram bağlantısı için bağlantıyı mesaj kutusuna yapıştır: 'Bağlantıdan izle' düğmesi çıkar." hidden>🎞 Video</button>
+            <button id="videoEkran" class="attach-button" type="button" title="Instagram, YouTube ya da TikTok videosunu kendi sekmende aç, buna bas; açılan pencerede o sekmeyi seç ve 'sekme sesini de paylaş'ı işaretle. Video oynarken kareler ve konuşma alınır (en çok 2 dakika). Yalnız seçtiğin sekme alınır, model çağırmaz." hidden>🖥 Sekmeden izlet</button>
             <button id="bringButton" class="attach-button" type="button" title="Başka bir yapay zekâdaki bilgilerini ve brief'ini getirmek için hazır prompt'u kopyalar. Model çağırmaz.">📋 Bilgilerimi getir</button>
             <button id="baglaButton" class="attach-button" type="button" aria-controls="baglaBox" aria-expanded="false" title="Projelerini kendi Claude'una ya da Codex'ine bağlar ve onlara yapıştıracağın kısa talimatı kopyalar. Model çağırmaz.">🔗 Bağla</button>
             <span id="baglaDurum" class="bagla-isik" role="img" hidden></span>
@@ -286,6 +287,17 @@
             <span id="docHint" class="doc-hint"></span>
           </div>
           <p id="videoNot" class="doc-warn" role="status" hidden></p>
+          <div id="videoLink" class="video-link" hidden>
+            <span id="videoLinkYazi" class="doc-hint"></span>
+            <button id="videoIndir" class="attach-button" type="button" title="Bu bağlantıdaki videoyu bu Mac'e indirir, kareleri ve konuşması bir sonraki mesajla Claude ve ChatGPT'ye gider; sonra dosya silinir. Yalnız senin dokunuşunla çalışır, model çağırmaz.">⬇ Bağlantıdan izle</button>
+            <button id="videoIndirIptal" class="attach-button" type="button" hidden>Durdur</button>
+            <button id="videoAracKaldir" class="attach-button" type="button" title="İndirme programını (yt-dlp) bu Mac'ten siler." hidden>yt-dlp'yi kaldır</button>
+          </div>
+          <div id="videoOnay" class="video-onay" role="group" hidden>
+            <p id="videoOnayYazi" class="doc-warn"></p>
+            <button id="videoOnayEvet" class="attach-button" type="button">Kur ve izle</button>
+            <button id="videoOnayHayir" class="attach-button" type="button">Vazgeç</button>
+          </div>
           <p id="docWarn" class="doc-warn" role="status" hidden></p>
           <div id="bringBox" class="bring-box" hidden>
             <p id="bringHint"></p>

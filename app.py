@@ -43,7 +43,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlparse, urlsplit
 
 import belge
 import guncelle
@@ -2228,6 +2228,296 @@ def video_room_block() -> str:
     if is_front(room.konu):
         return ""
     return konular.video_blok(konular.video_bilgi(KONULAR_DIR, room.konu, room.oda))
+
+
+# ---- Video bağlantısı (0.89.0): YouTube, TikTok, Instagram bağlantısındaki videoyu kullanıcının dokunuşuyla indirir ----
+# yt-dlp (açık kaynak, tek dosya) kullanıcının onayıyla bu Mac'e indirilir ve YALNIZ kullanıcının verdiği tek bağlantı için,
+# kullanıcının her dokunuşunda çalışır. Model, Şef, köprü, MCP ve `YONET:` bunu tetikleyemez: yalnız sayfanın düğmesi (`onay: true`).
+# İndirilen dosya bu bilgisayardan çıkmaz: sayfa onu sunucudan alıp 0.85.0'daki kare ve ses yolundan geçirir, sonra dosya silinir.
+VIDEO_ARAC_DIR = DATA_DIR / "video_arac"
+YTDLP_ILAN = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
+YTDLP_HOSTLAR = frozenset({"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
+YTDLP_VARLIK = {
+    ("darwin", "arm64"): "yt-dlp_macos", ("darwin", "x86_64"): "yt-dlp_macos",
+    ("linux", "x86_64"): "yt-dlp_linux", ("linux", "aarch64"): "yt-dlp_linux_aarch64",  # Linux yalnız testler için
+}
+YTDLP_KUR_MAX = 120 * 1024 * 1024
+YTDLP_INDIR_SN = 240
+YTDLP_TTL = 15 * 60  # indirilen dosya sayfa almazsa bu kadar sonra silinir
+YTDLP_UZANTILAR = (".mp4", ".m4v", ".mov", ".webm")
+YTDLP_MIME = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
+VIDEO_SITELER = {
+    "youtube.com": "youtube", "www.youtube.com": "youtube", "m.youtube.com": "youtube", "youtu.be": "youtube",
+    "tiktok.com": "tiktok", "www.tiktok.com": "tiktok", "m.tiktok.com": "tiktok", "vm.tiktok.com": "tiktok", "vt.tiktok.com": "tiktok",
+    "instagram.com": "instagram", "www.instagram.com": "instagram",
+}
+VIDEO_SITE_AD = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram"}
+_VIDEO_URL_YOL = re.compile(r"^/[A-Za-z0-9._~\-/@%+]*$")
+_VIDEO_URL_SORGU = re.compile(r"^[A-Za-z0-9._~\-=&%+,:@/]*$")
+YTDLP: dict[str, Any] = {
+    "lock": threading.Lock(), "durum": "bos", "mesaj": "", "z": 0.0, "dosya": None, "site": "", "surec": None, "iptal": False,
+}
+
+
+class _YonlendirmeYok(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:  # yönlendirmeyi kendimiz, izinli adreslerle izleriz
+        return None
+
+
+def video_baglanti_dogrula(adres: Any) -> tuple[str, str]:
+    """Yalnız YouTube, TikTok ve Instagram https adresleri geçer. Dönen: (temiz adres, site anahtarı). Aksi halde ValueError."""
+    if not isinstance(adres, str):
+        raise ValueError("Bağlantı geçersiz.")
+    adres = adres.strip()
+    if not adres or len(adres) > 300 or not adres.isascii() or re.search(r"[\s\x00-\x1f\x7f`'\"<>\\]", adres):
+        raise ValueError("Bağlantı geçersiz.")
+    parca = urlsplit(adres)
+    host = (parca.hostname or "").lower()
+    try:
+        port = parca.port
+    except ValueError:
+        port = -1
+    if parca.scheme != "https" or host not in VIDEO_SITELER or parca.username or parca.password or port is not None:
+        raise ValueError("Bu bağlantı desteklenmiyor: yalnız YouTube, TikTok ve Instagram (https) videoları.")
+    if len(parca.path) < 2 or not _VIDEO_URL_YOL.match(parca.path) or not _VIDEO_URL_SORGU.match(parca.query):
+        raise ValueError("Bu bağlantı bir video sayfası gibi görünmüyor.")
+    return f"https://{host}{parca.path}" + (f"?{parca.query}" if parca.query else ""), VIDEO_SITELER[host]
+
+
+def ytdlp_yol() -> Path | None:
+    """Kurulu yt-dlp dosyası (yoksa None). AI_CHAT_YTDLP_BIN yalnız testler içindir: sahte bir program gösterir."""
+    env = os.environ.get("AI_CHAT_YTDLP_BIN")
+    yol = Path(env) if env else VIDEO_ARAC_DIR / "yt-dlp"
+    return yol if yol.is_file() and os.access(yol, os.X_OK) else None
+
+
+def _ytdlp_varlik() -> str | None:
+    return YTDLP_VARLIK.get((platform.system().lower(), platform.machine().lower().replace("amd64", "x86_64")))
+
+
+def _ytdlp_ortam() -> dict[str, str]:
+    """Programa yalnız gerekli ortam değişkenleri geçer (ağ vekili, sertifika, ev klasörü); gizli anahtar geçmez."""
+    tut = (
+        "HOME", "TMPDIR", "LANG", "LC_ALL", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+        "http_proxy", "https_proxy", "no_proxy", "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    )
+    ortam = {k: os.environ[k] for k in tut if k in os.environ}
+    ortam["PATH"] = os.pathsep.join(["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"])
+    return ortam
+
+
+def _ytdlp_calistir(komut: list[str], sure: int, cwd: Path) -> tuple[int | None, str]:
+    """Programı kabuksuz, girdisiz, süreli çalıştırır; süre dolunca ya da iptalde süreç grubunu öldürür. Dönen: (çıkış kodu | None, çıktının sonu)."""
+    process = subprocess.Popen(
+        komut, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        env=_ytdlp_ortam(), cwd=str(cwd), start_new_session=True,
+    )
+    YTDLP["surec"] = process
+    try:
+        out, _ = process.communicate(timeout=sure)
+        return process.returncode, (out or "")[-2000:]
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
+        out, _ = process.communicate()
+        return None, (out or "")[-2000:]
+    finally:
+        YTDLP["surec"] = None
+
+
+def _ytdlp_http(adres: str, azami: int) -> tuple[bytes, str]:
+    """GitHub'dan https GET; yönlendirmeler elle, yalnız izinli adreslere izlenir. Dönen: (gövde, son adres)."""
+    opener = urllib.request.build_opener(_YonlendirmeYok)
+    for _ in range(5):
+        parca = urlsplit(adres)
+        try:
+            port = parca.port
+        except ValueError:
+            port = -1
+        if parca.scheme != "https" or (parca.hostname or "") not in YTDLP_HOSTLAR or port not in (None, 443):
+            raise ValueError("indirme adresi izinli değil")
+        try:
+            yanit = opener.open(urllib.request.Request(adres, headers={"User-Agent": "85-Dialab"}), timeout=30)
+        except urllib.error.HTTPError as exc:
+            yer = exc.headers.get("Location") if exc.headers else None
+            if exc.code in (301, 302, 303, 307, 308) and yer:
+                adres = urljoin(adres, yer)
+                continue
+            raise
+        with yanit:
+            veri = bytearray()
+            while True:
+                parca_veri = yanit.read(1024 * 1024)
+                if not parca_veri:
+                    return bytes(veri), adres
+                veri.extend(parca_veri)
+                if len(veri) > azami:
+                    raise ValueError("dosya beklenenden büyük")
+    raise ValueError("çok fazla yönlendirme")
+
+
+def _ytdlp_yaz(durum: str, mesaj: str = "", **ek: Any) -> None:
+    with YTDLP["lock"]:
+        YTDLP.update({"durum": durum, "mesaj": mesaj, "z": time.time(), **ek})
+
+
+def _ytdlp_kur_is() -> None:
+    """Sabit adresten yt-dlp'nin resmî tek dosyasını indirir, yayınlanan özetle doğrular ve çalıştığını sınar."""
+    varlik = _ytdlp_varlik()
+    try:
+        if not varlik:
+            raise ValueError("Bu bilgisayar için yt-dlp yok.")
+        ozetler, _ = _ytdlp_http(YTDLP_ILAN + "SHA2-256SUMS", 256 * 1024)
+        beklenen = ""
+        for satir in ozetler.decode("utf-8", "replace").splitlines():
+            parcalar = satir.split()
+            if len(parcalar) == 2 and parcalar[1].lstrip("*") == varlik:
+                beklenen = parcalar[0].lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", beklenen):
+            raise ValueError("özet listesinde dosya yok")
+        veri, _ = _ytdlp_http(YTDLP_ILAN + varlik, YTDLP_KUR_MAX)
+        if hashlib.sha256(veri).hexdigest() != beklenen:
+            raise ValueError("indirilen dosya yayınlanan özetle uyuşmadı")
+        VIDEO_ARAC_DIR.mkdir(parents=True, exist_ok=True)
+        gecici = VIDEO_ARAC_DIR / "yt-dlp.parca"
+        gecici.write_bytes(veri)
+        os.chmod(gecici, 0o755)
+        kod, cikti = _ytdlp_calistir([str(gecici), "--ignore-config", "--no-plugin-dirs", "--version"], 90, VIDEO_ARAC_DIR)
+        if kod != 0 or not re.fullmatch(r"[0-9][0-9.]*", cikti.strip().splitlines()[-1] if cikti.strip() else ""):
+            gecici.unlink(missing_ok=True)
+            raise ValueError("indirilen program bu bilgisayarda açılmadı")
+        os.replace(gecici, VIDEO_ARAC_DIR / "yt-dlp")
+        (VIDEO_ARAC_DIR / "surum.txt").write_text(cikti.strip().splitlines()[-1] + "\n", encoding="utf-8")
+        _ytdlp_yaz("bos", "yt-dlp kuruldu.")
+    except (ValueError, OSError, urllib.error.URLError, TimeoutError) as exc:
+        hata_kaydet("video", f"yt-dlp kurulamadı: {type(exc).__name__}")
+        _ytdlp_yaz("hata", "yt-dlp kurulamadı (internet ya da GitHub'a erişim). Sonra yeniden dene ya da 🖥 Sekmeden izlet'i kullan.")
+
+
+def _ytdlp_hata_cumlesi(kod: int | None, cikti: str, site: str) -> str:
+    """Programın ham hata metni ekrana çıkmaz: ne yapılacağını söyleyen tek cümle."""
+    metin = cikti.lower()
+    sekme = " 🖥 Sekmeden izlet'i dene."
+    if kod is None:
+        return "İndirme çok uzun sürdü, durduruldu." + sekme
+    if "login" in metin or "log in" in metin or (site == "instagram" and ("sign in" in metin or "cookies" in metin)):
+        return f"{VIDEO_SITE_AD.get(site, 'Site')} bu videoyu girişsiz vermedi." + sekme
+    if "not a bot" in metin or "javascript runtime" in metin or "n challenge" in metin or "nsig" in metin or "po token" in metin:
+        return "YouTube robot kontrolü yaptı ya da bu Mac'te Deno/Node yok." + sekme
+    if "private" in metin or "unavailable" in metin or "removed" in metin or "not available" in metin:
+        return "Video herkese açık değil ya da kaldırılmış."
+    if "larger than" in metin or "does not pass filter" in metin:
+        return "Video çok uzun (en çok 10 dk), çok büyük ya da canlı yayın." + sekme
+    if "unsupported url" in metin:
+        return "Bu bağlantı bir video sayfası gibi görünmüyor."
+    if "403" in metin or "429" in metin or "too many requests" in metin:
+        return "Site isteği reddetti. Biraz sonra dene." + sekme
+    return "Video indirilemedi." + sekme
+
+
+def _ytdlp_indir_is(adres: str, site: str) -> None:
+    yol = ytdlp_yol()
+    klasor = VIDEO_ARAC_DIR / "indirilen"
+    try:
+        if yol is None:
+            raise ValueError("yt-dlp kurulu değil.")
+        shutil.rmtree(klasor, ignore_errors=True)
+        klasor.mkdir(parents=True, exist_ok=True)
+        ortam_yol = _ytdlp_ortam()["PATH"]
+        komut = [
+            str(yol), "--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist", "--no-mtime", "--restrict-filenames",
+            "--no-warnings", "--no-progress", "--socket-timeout", "20", "--retries", "2", "--max-filesize", "150M",
+            "--match-filter", "!is_live & duration<=?600",
+            "-f", "b[height<=720][ext=mp4]/b[height<=720]/b[ext=mp4]/b",  # ffmpeg gerekmesin: sesli tek dosya
+        ]
+        if site == "youtube":
+            for runtime in ("deno", "node"):
+                bulunan = shutil.which(runtime, path=ortam_yol)
+                if bulunan:
+                    komut += ["--js-runtimes", f"{runtime}:{bulunan}"]
+                    break
+        komut += ["-o", str(klasor / "video.%(ext)s"), "--", adres]
+        kod, cikti = _ytdlp_calistir(komut, YTDLP_INDIR_SN, klasor)
+        if YTDLP["iptal"]:
+            raise ValueError("İndirme durduruldu.")
+        dosyalar = [d for d in klasor.glob("video.*") if d.suffix.lower() in YTDLP_UZANTILAR and d.is_file()]
+        if kod != 0 or not dosyalar:
+            hata_kaydet("video", f"yt-dlp {site}: çıkış {kod}: {re.sub(r'https?://[^ ]+', '<adres>', cikti.strip().splitlines()[-1] if cikti.strip() else '')[:200]}")
+            if kod == 0 and not dosyalar and not re.search(r"does not pass filter|larger than", cikti, re.IGNORECASE):
+                raise ValueError("Video tarayıcıda açılabilecek bir biçimde (mp4, webm) inmedi. 🖥 Sekmeden izlet'i dene.")
+            raise ValueError(_ytdlp_hata_cumlesi(kod, cikti, site))
+        dosya = max(dosyalar, key=lambda d: d.stat().st_size)
+        _ytdlp_yaz("hazir", "", dosya=str(dosya), site=site)
+    except (ValueError, OSError) as exc:
+        shutil.rmtree(klasor, ignore_errors=True)
+        _ytdlp_yaz("hata", str(exc) or "Video indirilemedi.", dosya=None, site=site)
+
+
+def video_baglanti_durum() -> dict[str, Any]:
+    """Sayfanın görüntüsü: yt-dlp kurulu mu, bir iş sürüyor mu, indirilmiş dosya hazır mı."""
+    with YTDLP["lock"]:
+        dosya = YTDLP["dosya"]
+        if YTDLP["durum"] == "hazir" and (not dosya or not Path(dosya).is_file() or time.time() - YTDLP["z"] > YTDLP_TTL):
+            if dosya:
+                shutil.rmtree(Path(dosya).parent, ignore_errors=True)
+            YTDLP.update({"durum": "bos", "mesaj": "", "dosya": None})
+        durum = {
+            "destek": _ytdlp_varlik() is not None, "kurulu": ytdlp_yol() is not None,
+            "durum": YTDLP["durum"], "mesaj": YTDLP["mesaj"], "site": YTDLP["site"],
+            "boyut": Path(YTDLP["dosya"]).stat().st_size if YTDLP["durum"] == "hazir" and YTDLP["dosya"] else 0,
+        }
+    surum = VIDEO_ARAC_DIR / "surum.txt"
+    durum["surum"] = surum.read_text(encoding="utf-8").strip()[:20] if durum["kurulu"] and surum.is_file() else ""
+    return durum
+
+
+def video_baglanti_islem(body: Any) -> dict[str, Any]:
+    """Sayfanın düğmeleri: kur, indir, iptal, kaldır, temizle. Kur, indir ve kaldır `onay: true` olmadan hiçbir şey yapmaz."""
+    if not isinstance(body, dict):
+        raise ValueError("İstek geçersiz.")
+    islem = body.get("islem")
+    if islem == "temizle":
+        with YTDLP["lock"]:
+            if YTDLP["durum"] in ("hazir", "hata"):
+                if YTDLP["dosya"]:
+                    shutil.rmtree(Path(YTDLP["dosya"]).parent, ignore_errors=True)
+                YTDLP.update({"durum": "bos", "mesaj": "", "dosya": None})
+        return video_baglanti_durum()
+    if islem == "iptal":
+        YTDLP["iptal"] = True
+        surec = YTDLP.get("surec")
+        if surec is not None:
+            try:
+                os.killpg(surec.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        return video_baglanti_durum()
+    if islem not in ("kur", "indir", "kaldir"):
+        raise ValueError("Bilinmeyen işlem.")
+    if body.get("onay") is not True:
+        raise ValueError("Onay gerekli: bu işlem yalnız senin dokunuşunla yapılır.")
+    adres = site = ""
+    if islem == "indir":
+        adres, site = video_baglanti_dogrula(body.get("url"))
+        if ytdlp_yol() is None:
+            raise ValueError("Önce yt-dlp kurulmalı.")
+    if islem == "kur" and not _ytdlp_varlik():
+        raise ValueError("Bu bilgisayar için yt-dlp yok.")
+    with YTDLP["lock"]:
+        if YTDLP["durum"] in ("kuruluyor", "iniyor"):
+            raise ValueError("Bir iş sürüyor; bitmesini bekle.")
+        if islem == "kaldir":
+            shutil.rmtree(VIDEO_ARAC_DIR, ignore_errors=True)
+            YTDLP.update({"durum": "bos", "mesaj": "", "dosya": None})
+        else:
+            YTDLP.update({"durum": "kuruluyor" if islem == "kur" else "iniyor", "mesaj": "", "z": time.time(), "dosya": None, "site": site, "iptal": False})
+    if islem == "kur":
+        threading.Thread(target=_ytdlp_kur_is, daemon=True).start()
+    elif islem == "indir":
+        threading.Thread(target=_ytdlp_indir_is, args=(adres, site), daemon=True).start()
+    return video_baglanti_durum()
 
 
 def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResult:
@@ -17782,6 +18072,12 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/video":
             self.send_json(video_durum())
             return
+        if path == "/api/video/baglanti":
+            self.send_json(video_baglanti_durum())
+            return
+        if path == "/api/video/indirilen":
+            self.send_video_indirilen()
+            return
         if path == "/api/ses/olay":
             try:
                 since = int(parse_qs(urlparse(self.path).query).get("son", ["0"])[0])
@@ -18137,6 +18433,34 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         self.send_json({"ok": True, **video_durum()})
 
+    def handle_video_baglanti(self) -> None:
+        """Bağlantıdaki videoyu indir (yt-dlp): kur, indir, iptal, kaldır, temizle. Yalnız sayfanın düğmeleri; `onay: true` şart."""
+        try:
+            body = self.read_json()
+            self.send_json({"ok": True, **video_baglanti_islem(body)})
+        except (ValueError, json.JSONDecodeError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+
+    def send_video_indirilen(self) -> None:
+        """İndirilen videoyu sayfaya verir (yalnız bu bilgisayar; sayfa karelerini ve sesini kendisi alır, sonra `temizle` der)."""
+        with YTDLP["lock"]:
+            dosya = Path(YTDLP["dosya"]) if YTDLP["durum"] == "hazir" and YTDLP["dosya"] else None
+        if dosya is None or not dosya.is_file() or dosya.parent != VIDEO_ARAC_DIR / "indirilen":
+            self.send_json({"error": "Hazır bir video yok."}, HTTPStatus.NOT_FOUND)
+            return
+        boyut = dosya.stat().st_size
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", YTDLP_MIME.get(dosya.suffix.lower(), "application/octet-stream"))
+        self.send_header("Content-Length", str(boyut))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with dosya.open("rb") as handle:
+            while True:
+                parca = handle.read(1024 * 1024)
+                if not parca:
+                    break
+                self.wfile.write(parca)
+
     def handle_voice_audio(self) -> None:
         """Yerel ses tanıma: tarayıcının yolladığı ses parçası (16 kHz, tek kanal, 16 bit; ham gövde)."""
         try:
@@ -18184,6 +18508,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/video":
             self.handle_video()
+            return
+        if path == "/api/video/baglanti":
+            self.handle_video_baglanti()
             return
         if path == "/api/ses/veri":
             self.handle_voice_audio()
