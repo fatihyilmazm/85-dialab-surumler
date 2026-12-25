@@ -3,6 +3,8 @@
 // model indirir. app.js'ten sonra yüklenir; onun api(), asSay() işlevlerini kullanır. Katı CSP: satır içi betik ve stil yok.
 // Anahtar sunucuya yazılır ve kutu hemen boşaltılır; sunucu anahtarı hiçbir zaman geri göndermez (yalnız var/yok).
 // Ollama'yı açmak ve model indirmek yalnız düğmeye dokununca (`onay: true`) olur; model adı yalnız sunucudaki hazır listeden seçilir.
+// Tek dokunuşla kurulum (0.101.0): kartta ne ineceği, kaç GB olduğu, hangi işlere gideceği ve nasıl kaldırılacağı yazar; kurulum yalnız
+// "Kur" düğmesine dokununca (`onay: true`) başlar, kaldırma da yalnız iki dokunuşla. Kartın sentezini sunucu (`yerel.kur`) yazar.
 (() => {
   "use strict";
 
@@ -20,6 +22,15 @@
     cubuk: $("#yzIndirCubuk"),
     iptal: $("#yzIndirIptal"),
     yedek: $("#yzYerelYedek"),
+    kurKart: $("#yzKurKart"),
+    kurListe: $("#yzKurListe"),
+    kurDugme: $("#yzKurDugme"),
+    kurIptal: $("#yzKurIptal"),
+    kurCubuk: $("#yzKurCubuk"),
+    kurNot: $("#yzKurNot"),
+    teknik: $("#yzTeknik"),
+    kaldirSatir: $("#yzKaldirSatir"),
+    kaldir: $("#yzKaldir"),
     api: $("#yzApiListe"),
     mesaj: $("#yzMesaj"),
   };
@@ -28,6 +39,9 @@
   let veri = null;
   let yoklama = 0;
   let listeImza = "";
+  let kurImza = "";
+  let kurCalisiyordu = false;
+  let kaldirZamani = 0;
   const bloklar = {};
 
   function say(text, error = false) {
@@ -40,8 +54,22 @@
     return typeof DIL !== "undefined" && DIL.t ? DIL.t(text, ...values) : text.replace(/\{(\d+)\}/g, (_, i) => values[Number(i)]);
   }
 
+  // Sunucunun yazdığı cümleler (kart metni, hata, aşama) kalıp eşleşmesiyle de çevrilir; bulamazsa olduğu gibi kalır.
+  function ceviri(text) {
+    return typeof DIL !== "undefined" && DIL.cevir ? DIL.cevir(String(text || "")) : String(text || "");
+  }
+
   function gb(bytes) {
     return (Number(bytes) / 1e9).toFixed(1);
+  }
+
+  function boyut(bytes) {
+    const n = Number(bytes) || 0;
+    return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+  }
+
+  function sayi(n) {
+    return String(Math.round(Number(n) * 10) / 10);
   }
 
   async function istek(govde) {
@@ -116,6 +144,87 @@
     return satir(baslik, oneri + bilgi + buyuk, sag).row;
   }
 
+  // ---- Tek dokunuşla kurulum -----------------------------------------------------------------------------------------------------
+  function kurListeYaz(plan) {
+    const imza = JSON.stringify(plan);
+    if (imza === kurImza) return;
+    kurImza = imza;
+    const maddeler = [];
+    const ekle = (yazi, alt) => {
+      const li = document.createElement("li");
+      li.textContent = yazi;
+      if (alt && alt.length) {
+        const ul = document.createElement("ul");
+        for (const a of alt) {
+          const ali = document.createElement("li");
+          ali.textContent = a;
+          ul.append(ali);
+        }
+        li.append(ul);
+      }
+      maddeler.push(li);
+    };
+    if (plan.model) {
+      if (!plan.program.var) ekle(t("İner: Ollama programı, yaklaşık 0,2 GB (üst sınır {0} GB; resmî sürüm, Dialab'ın kendi klasörüne).", sayi(plan.program.gb)));
+      if (!plan.model.var) ekle(t("İner: {0} modeli, {1} GB.", plan.model.ad, sayi(plan.model.gb)));
+      if (plan.toplam_gb > 0) {
+        ekle(t("Toplam en çok {0} GB; en az {1} GB boş disk gerekir (şu an {2} GB boş).", sayi(plan.toplam_gb), sayi(plan.gerekli_gb), plan.disk_gb == null ? "?" : plan.disk_gb));
+      } else {
+        ekle(t("İnecek bir şey yok: {0} bu Mac'te var; yalnız denenir ve bekçi işlerine bağlanır.", plan.model.ad));
+      }
+    }
+    ekle(t("Şu işlere gider:"), plan.isler.map((x) => ceviri(x)));
+    ekle(ceviri(plan.gitmez));
+    ekle(ceviri(plan.nereye));
+    ekle(ceviri(plan.kredi));
+    if (plan.agir && plan.agir.length) ekle(t("Bu programlar açıkken ({0}) bu işler yerel modele gitmez; onların belleği kapılmaz.", plan.agir.join(", ")));
+    ekle(ceviri(plan.kaldir));
+    el.kurListe.replaceChildren(...maddeler);
+  }
+
+  function kurAsamaYazisi(d, indir) {
+    if (d.asama === "program" && d.toplam) return t("Program indiriliyor: {0} / {1} ({2}%)", boyut(d.tamam), boyut(d.toplam), Math.round((d.tamam / d.toplam) * 100));
+    if (d.asama === "model" && indir && indir.toplam) return t("Model indiriliyor: {0} / {1} ({2}%)", boyut(indir.tamam), boyut(indir.toplam), Math.round((indir.tamam / indir.toplam) * 100));
+    return d.mesaj ? ceviri(d.mesaj) : "";
+  }
+
+  function kurCiz(y) {
+    const plan = y.kur;
+    const d = y.kur_durum;
+    const kurulu = Boolean(y.kurulum);
+    const calisiyor = Boolean(d.calisiyor);
+    // Kart yalnız Dialab henüz kurmadıysa (ya da kurulum sürüyor / durduysa) görünür; kurulunca yerini kaldırma satırı alır.
+    el.kurKart.hidden = kurulu && !calisiyor && !d.hata;
+    el.kaldirSatir.hidden = !kurulu || calisiyor;
+    el.teknik.checked = Boolean(y.teknik);
+    el.teknik.disabled = !kurulu && !y.calisiyor && !y.teknik;
+    if (!el.kurKart.hidden) {
+      kurListeYaz(plan);
+      const bos = !plan.model || plan.toplam_gb <= 0;
+      let yazi = bos ? t("Hazırla ve dene") : t("Kur ve indir (en çok {0} GB)", sayi(plan.toplam_gb));
+      if (calisiyor) yazi = t("Kuruluyor…");
+      else if (d.hata) yazi = t("Yeniden dene");
+      el.kurDugme.textContent = yazi;
+      el.kurDugme.disabled = calisiyor || !plan.uygun || Boolean(y.indir.calisiyor && !calisiyor);
+      el.kurIptal.hidden = !calisiyor;
+      el.kurCubuk.hidden = !calisiyor;
+      const asamaYuzde = d.asama === "model" ? y.indir : d;
+      el.kurCubuk.value = asamaYuzde && asamaYuzde.toplam ? Math.round((asamaYuzde.tamam / asamaYuzde.toplam) * 100) : 0;
+      if (calisiyor) el.kurNot.textContent = kurAsamaYazisi(d, y.indir);
+      else if (d.hata) el.kurNot.textContent = t("Kurulum durdu: {0}", ceviri(d.hata));
+      else if (!plan.uygun) el.kurNot.textContent = ceviri(plan.neden);
+      else el.kurNot.textContent = "";
+      el.kurNot.classList.toggle("bad", Boolean(d.hata) || (!plan.uygun && !calisiyor));
+    }
+    if (kurCalisiyordu && !calisiyor && kurulu) say(t("Yerel model hazır, denendi ve bekçi işlerine bağlandı."));
+    kurCalisiyordu = calisiyor;
+  }
+
+  function kaldirSifirla() {
+    kaldirZamani = 0;
+    el.kaldir.textContent = t("Yerel modeli kaldır");
+  }
+
   function yerelCiz(y) {
     yerelDurumYaz(y);
     const imza = JSON.stringify([y.modeller, y.secili, y.calisiyor, y.indir.calisiyor, y.oneri && y.oneri.id, y.ram_gb, y.disk_gb]);
@@ -144,6 +253,7 @@
       el.iptal.hidden = !i.calisiyor;
     }
     el.yedek.checked = Boolean(y.yedek);
+    kurCiz(y);
   }
 
   // ---- Bulut yapay zekâlar --------------------------------------------------------------------------------------------------------
@@ -229,7 +339,7 @@
     bulutCiz(veri.api);
     // İndirme sürerken durumu sık yokla; bitince dur.
     clearTimeout(yoklama);
-    if (veri.yerel.indir.calisiyor && $("[data-sec='yz']") && !$("[data-sec='yz']").hidden) yoklama = setTimeout(yenile, YOKLAMA_MS);
+    if ((veri.yerel.indir.calisiyor || veri.yerel.kur_durum.calisiyor) && $("[data-sec='yz']") && !$("[data-sec='yz']").hidden) yoklama = setTimeout(yenile, YOKLAMA_MS);
   }
 
   async function yenile() {
@@ -244,6 +354,24 @@
   el.ac.addEventListener("click", () => yap({ islem: "ac", onay: true }, "Ollama açılıyor…"));
   el.bak.addEventListener("click", () => yap({ islem: "bak" }));
   el.iptal.addEventListener("click", () => yap({ islem: "iptal" }, "İndirme durduruluyor…"));
+  el.kurDugme.addEventListener("click", () => yap({ islem: "kur", onay: true }, "Kurulum başladı."));
+  el.kurIptal.addEventListener("click", () => yap({ islem: "iptal" }, "Kurulum durduruluyor…"));
+  el.teknik.addEventListener("change", async () => {
+    const acik = el.teknik.checked;
+    if (!(await yap({ islem: "teknik", deger: acik }))) el.teknik.checked = !acik;
+  });
+  // Silme iki dokunuşla: ilk dokunuş düğmeyi "emin misin"e çevirir, 6 sn içinde ikinci dokunuş siler.
+  el.kaldir.addEventListener("click", async () => {
+    const simdi = Date.now();
+    if (!kaldirZamani || simdi - kaldirZamani > 6000) {
+      kaldirZamani = simdi;
+      el.kaldir.textContent = t("Silmek için yeniden dokun");
+      setTimeout(() => { if (kaldirZamani === simdi) kaldirSifirla(); }, 6000);
+      return;
+    }
+    kaldirSifirla();
+    await yap({ islem: "kaldir", onay: true }, "Yerel model kaldırıldı.");
+  });
   el.yedek.addEventListener("change", async () => {
     const acik = el.yedek.checked;
     if (!(await yap({ islem: "yedek", deger: acik }))) el.yedek.checked = !acik;

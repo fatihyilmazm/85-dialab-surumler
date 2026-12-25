@@ -1090,6 +1090,19 @@
 
             <h3>Yerel model (Ollama)</h3>
             <p class="field-hint">İnternetsiz, ücretsiz ve gizli: yazdıkların bu Mac'ten çıkmaz. Bulutlardan zayıftır (Türkçede yaklaşık 20 puan geride), basit işler ve yedek olarak iyidir. Ollama programı ve modeller bu Mac'te yer tutar; kurulumu sen başlatırsın.</p>
+            <div id="yzKurKart" class="as-row as-col" hidden>
+              <div>
+                <b>Tek dokunuşla kur</b>
+                <small>Dialab Ollama'yı ve bu Mac'in belleğine uygun küçük bir modeli kendisi indirir, dener ve açar. Ne ineceği, kaç GB olduğu ve hangi işlere gideceği aşağıda yazıyor; sen yalnız bir kez dokunursun.</small>
+              </div>
+              <ul id="yzKurListe" class="as-liste"></ul>
+              <span class="version-actions">
+                <button id="yzKurDugme" type="button" class="update-now"></button>
+                <button id="yzKurIptal" type="button" class="ghost-button small" hidden>Kurulumu durdur</button>
+              </span>
+              <meter id="yzKurCubuk" min="0" max="100" value="0" aria-label="Kurulum ilerlemesi" hidden></meter>
+              <small id="yzKurNot" class="as-note" role="status"></small>
+            </div>
             <div class="as-row">
               <div><b>Ollama</b><small id="yzOllamaDurum" class="as-note" role="status"></small></div>
               <span class="version-actions">
@@ -1108,6 +1121,14 @@
               <div><b>Başkasının yerine geçebilsin</b><small>Claude, GPT ve Gemini'nin hiçbiri kullanılamıyorsa (limit ya da giriş) iş son çare olarak yerel modele geçer. Cevap kalitesi düşer ama iş durmaz. İşin metni bu Mac'ten çıkmaz.</small></div>
               <input id="yzYerelYedek" class="as-switch" type="checkbox" />
             </label>
+            <label class="as-row">
+              <div><b>Bekçi işleri yerel modele gitsin</b><small>Telsiz nöbetçisi, Şef'in oda nöbeti ve açılış denetimi yorumu bu Mac'teki modelle çalışır; kredi harcamaz. Moderatör, Şef'in sohbeti, ekip ve Geliştirici hiçbir zaman bu modele gitmez. Montaj ya da renk programı açıkken bu işler yerel modele gitmez.</small></div>
+              <input id="yzTeknik" class="as-switch" type="checkbox" />
+            </label>
+            <div id="yzKaldirSatir" class="as-row" hidden>
+              <div><b>Yerel modeli kaldır</b><small id="yzKaldirNot">Dialab'ın indirdiği programı ve modeli bu Mac'ten siler; kendi kurduğun Ollama'ya ve modellerine dokunmaz. İstersen sonra yeniden kurarsın.</small></div>
+              <button id="yzKaldir" type="button" class="ghost-button small">Yerel modeli kaldır</button>
+            </div>
 
             <h3>Bulut yapay zekâlar (anahtarla)</h3>
             <p class="field-hint">Anahtar yalnız bu Mac'te durur, ekranda geri gösterilmez ve yalnız o şirketin kendi adresine gider. Anahtar girmezsen internete hiçbir şey gitmez. Bu yapay zekâlar kimsenin yerine kendiliğinden geçmez: yalnız sen bir kişiye seçince çalışırlar, çünkü işin metni o şirkete gider.</p>

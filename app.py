@@ -2916,6 +2916,50 @@ OLLAMA_INDIR = {"calisiyor": False, "model": "", "toplam": 0, "tamam": 0, "durum
 OLLAMA_INDIR_KILIT = threading.Lock()
 OLLAMA_INDIR_DURDUR = threading.Event()
 
+# ---- Yerel modeli tek dokunuşla kur (0.101.0, kullanıcı 25 Ara'da MERKEZLAB'da sesle istedi: "yerel yapay zekaya yaptırsak", "otomatik
+# oluştursun, ben onunla niye uğraşayım"; koordinatör kartın yazılmasını iste: ne iner, kaç GB, hangi işlere gider, nasıl kaldırılır) ----
+# Ayarlar › Başka yapay zekâlar'daki kartta TEK onaylı dokunuş (`onay: true`): Ollama programı (kurulu değilse) + küçük bir model iner,
+# sunucu açılır, model sınanır, "bekçi" işlerine bağlanır. Sayfanın düğmesinden başka yol YOK: Şef, köprü, MCP, `YONET:` ve model kuramaz.
+# Kurallar: (1) Yönetici şifresi istemez: program yalnız GitHub'daki resmî Ollama sürümünden (`ollama-darwin.tgz`), yayınlanan
+# `sha256sum.txt` özetiyle doğrulanarak, güvenli açılarak Dialab'ın KENDİ klasörüne (`DATA_DIR/yerel_model/`) kurulur; Uygulamalar
+# klasörüne, PATH'e, oturum açılışına ve başka hiçbir yere dokunulmaz. (2) Model adı yalnız `OLLAMA_KATALOG`tan; bellek ve diske göre
+# seçilir (belleğin yarısını geçmeyen en güçlü model: montaj programlarına yer kalsın). (3) Sunucu yalnız 127.0.0.1'de, bulut kapalı
+# (`OLLAMA_NO_CLOUD`), kendiliğinden başlayan kayıt yok: Dialab açılınca (yalnız kurulum kaydı varsa) açılır, kapanınca kapanır.
+# (4) Yerel iş yalnız üç dar "bekçi" işine gider (Telsiz Nöbetçisi, Şef oda nöbeti, açılış denetimi yorumu: kısa teşhis cümleleri, sohbet ve
+# belge gitmez, hiçbir şey çalıştırmazlar); Moderatör, Şef'in sohbeti, ekibin yazdığı metinler ve Geliştirici GİTMEZ. Resolve, Premiere,
+# Final Cut, After Effects ya da Blender açıkken bu işler yerele gönderilmez. Anahtar `yz.json` `yerel.teknik` (kurulumla açılır, ekrandan kapanır).
+# (5) Kaldırma yalnız Dialab'ın kurduğunu siler (klasör; kullanıcının kendi Ollama'sında yalnız Dialab'ın indirdiği model). Çağrı sayısı ve
+# kredi etkilenmez (yerel çağrı kredi harcamaz; günlük sınırlar yine sayar). Gerçek Mac'te, gerçek GitHub'dan ve gerçek Ollama'yla DENENMEDİ.
+OLLAMA_KUR: dict[str, Any] = {"calisiyor": False, "asama": "", "toplam": 0, "tamam": 0, "mesaj": "", "hata": "", "bitti": False}
+OLLAMA_KUR_KILIT = threading.Lock()
+OLLAMA_KUR_DURDUR = threading.Event()
+OLLAMA_SUREC: dict[str, Any] = {"p": None}
+OLLAMA_SUREC_KILIT = threading.RLock()
+OLLAMA_ILAN = "https://github.com/ollama/ollama/releases/latest/download/"
+OLLAMA_PROGRAM_VARLIK = "ollama-darwin.tgz"
+OLLAMA_OZET_VARLIK = "sha256sum.txt"
+OLLAMA_PROGRAM_GB = 1.0  # kartta yazan üst sınır (GB); indirme bundan büyükse durur
+OLLAMA_PROGRAM_MAX = 1024**3
+OLLAMA_PROGRAM_ACIK_MAX = 3 * 1024**3
+OLLAMA_PROGRAM_UYE_MAX = 5000
+OLLAMA_ACILIS_BEKLE = 30  # sn: sunucunun ayağa kalkmasını beklediği süre
+OLLAMA_SINAMA_SN = 240  # sn: ilk yükleme dahil sınama çağrısı
+YEREL_KLASOR = "yerel_model"
+YEREL_ISLER = (
+    "Telsiz nöbetçisi: takılan mesajın kısa teşhisi.",
+    "Şef'in oda nöbeti: bir odada sorun çıkınca kısa not.",
+    "Şef'in açılış denetimi yorumu: istem boyutu aykırı büyürse kısa öğüt.",
+)
+YEREL_GITMEZ = "Moderatör, Şef'in sohbeti, ekibin yazdığı metinler ve Geliştirici yerel modele GİTMEZ; Kadro'da sen seçmedikçe."
+YEREL_NEREYE = "Yönetici şifresi istemez. Program GitHub'daki resmî Ollama sürümünden indirilir, yayınlanan özetle doğrulanır ve Dialab'ın kendi klasörüne konur; Uygulamalar klasörüne dokunulmaz, Mac açılınca kendiliğinden bir şey çalışmaz."
+YEREL_KREDI = "Kredi harcamaz: yerel çağrılar bu Mac'te çalışır. Çağrı sayısı ve günlük sınırlar değişmez."
+YEREL_KALDIR = "Nasıl kaldırılır: kurulunca bu ekranda \"Yerel modeli kaldır\" düğmesi çıkar; Dialab'ın kurduğu programı ve modeli siler (kendi kurduğun Ollama'ya dokunmaz)."
+AGIR_UYGULAMALAR = ("DaVinci Resolve", "Premiere Pro", "Final Cut Pro", "After Effects", "Blender")
+_AGIR_KALIPLAR = ("davinci resolve", "premiere pro", "final cut pro", "after effects", "blender.app")
+AGIR_ONBELLEK: dict[str, Any] = {"zaman": 0.0, "deger": False}
+AGIR_ONBELLEK_SN = 20
+YEREL_ACMA = {"calisiyor": False}
+
 
 def yz_anahtar_oku(motor: str) -> str:
     """Kayıtlı API anahtarı ('' = yok); yalnız sunucuda kullanılır, hiçbir yanıta konmaz."""
@@ -2975,14 +3019,31 @@ def yz_ayar_oku() -> dict[str, Any]:
     yerel = raw.get("yerel") if isinstance(raw.get("yerel"), dict) else {}
     ad = yerel.get("model")
     yedek = yerel.get("yedek")
+    teknik = yerel.get("teknik")
+    kurulum = None
+    ham_kurulum = yerel.get("kurulum")
+    if isinstance(ham_kurulum, dict) and ham_kurulum.get("program") in ("dialab", "harici"):  # 0.101.0: tek dokunuşla kurulumun kaydı
+        modeller = ham_kurulum.get("modeller")
+        zaman = ham_kurulum.get("zaman")
+        kurulum = {
+            "program": ham_kurulum["program"],
+            "modeller": [m for m in modeller if isinstance(m, str) and konular.MODEL_AD_RE.match(m)][:8] if isinstance(modeller, list) else [],
+            "zaman": zaman if isinstance(zaman, int) and not isinstance(zaman, bool) and zaman >= 0 else 0,
+        }
     return {
         "tavan": tavan,
         "yerel_model": ad if isinstance(ad, str) and konular.MODEL_AD_RE.match(ad) else "",
         "yerel_yedek": yedek if isinstance(yedek, bool) else True,  # varsayılan açık: yerel son yedektir, verisi bilgisayardan çıkmaz
+        "teknik": teknik if isinstance(teknik, bool) else False,  # bekçi işleri yerele gitsin mi: kurulumla açılır, varsayılan kapalı
+        "kurulum": kurulum,
     }
 
 
-def yz_ayar_yaz(tavan: dict[str, int] | None = None, yerel_model: str | None = None, yerel_yedek: bool | None = None) -> None:
+def yz_ayar_yaz(
+    tavan: dict[str, int] | None = None, yerel_model: str | None = None, yerel_yedek: bool | None = None,
+    teknik: bool | None = None, kurulum: dict[str, Any] | None = None,
+) -> None:
+    """Verilen alanları yazar, ötekilere dokunmaz. `kurulum={}` kaydı siler."""
     with YZ_KILIT:
         mevcut = yz_ayar_oku()
         if tavan:
@@ -2991,10 +3052,17 @@ def yz_ayar_yaz(tavan: dict[str, int] | None = None, yerel_model: str | None = N
             mevcut["yerel_model"] = yerel_model
         if yerel_yedek is not None:
             mevcut["yerel_yedek"] = yerel_yedek
+        if teknik is not None:
+            mevcut["teknik"] = teknik
+        if kurulum is not None:
+            mevcut["kurulum"] = kurulum or None
+        yerel = {"model": mevcut["yerel_model"], "yedek": mevcut["yerel_yedek"]}
+        if mevcut["teknik"]:
+            yerel["teknik"] = True
+        if mevcut["kurulum"]:
+            yerel["kurulum"] = mevcut["kurulum"]
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(DATA_DIR / YZ_DOSYA, {
-            "tavan": mevcut["tavan"], "yerel": {"model": mevcut["yerel_model"], "yedek": mevcut["yerel_yedek"]},
-        })
+        atomic_write_json(DATA_DIR / YZ_DOSYA, {"tavan": mevcut["tavan"], "yerel": yerel})
 
 
 def _yz_sayac_ham() -> dict[str, Any]:
@@ -3147,8 +3215,24 @@ def ollama_oneri(ram: float | None, disk: float | None) -> dict[str, Any] | None
     return None
 
 
+def yerel_dir() -> Path:
+    """Dialab'ın kurduğu yerel model klasörü (program, modeller, günlük). Yedeğe girmez."""
+    return DATA_DIR / YEREL_KLASOR
+
+
+def ollama_program_yolu() -> Path | None:
+    """Dialab'ın kendi klasörüne kurduğu `ollama` programı (yoksa None)."""
+    kok = yerel_dir() / "program"
+    adaylar = [kok / "ollama", *sorted(kok.glob("*/ollama"))] if kok.is_dir() else []
+    return next((a for a in adaylar if a.is_file() and os.access(a, os.X_OK)), None)
+
+
 def ollama_kurulu() -> bool:
-    return any(Path(os.path.expanduser(yol)).exists() for yol in OLLAMA_UYGULAMALAR) or shutil.which("ollama") is not None
+    return (
+        any(Path(os.path.expanduser(yol)).exists() for yol in OLLAMA_UYGULAMALAR)
+        or shutil.which("ollama") is not None
+        or ollama_program_yolu() is not None
+    )
 
 
 def ollama_durum(taze: bool = False) -> dict[str, Any]:
@@ -3227,6 +3311,9 @@ def _call_http_model(model: str, prompt: str, model_name: str = "") -> ModelResu
 
     if model == "yerel":
         durum = ollama_durum()
+        if not durum["calisiyor"] and _yerel_dialab_kurulu():  # tek dokunuşla kurulan sunucu kapanmışsa yeniden açılır (başka durumda açılmaz)
+            ollama_sunucu_ac(ollama_program_yolu(), yerel_dir() / "modeller")  # type: ignore[arg-type]
+            durum = ollama_durum(taze=True)
         if not durum["calisiyor"]:
             return _yz_bos(model, "OLLAMA_KAPALI")
         secili = ollama_model_sec(model_name, durum["modeller"])
@@ -3338,7 +3425,13 @@ def yz_sade_hata(model: str, result: ModelResult) -> str:
 
 
 def ollama_ac() -> dict[str, Any]:
-    """Ollama uygulamasını açar (kullanıcının dokunuşuyla; yalnız macOS). Sunucunun ayağa kalkması birkaç saniye sürer."""
+    """Ollama'yı açar (kullanıcının dokunuşuyla). Dialab'ın kendi kurduğu program varsa sunucuyu onunla, yoksa (yalnız macOS) Ollama
+    uygulamasını açar. Sunucunun ayağa kalkması birkaç saniye sürer."""
+    program = ollama_program_yolu()
+    if program is not None:
+        if ollama_sunucu_ac(program, yerel_dir() / "modeller"):
+            return {"mesaj": "Ollama açık."}
+        raise ValueError("Ollama açılamadı. Birkaç saniye sonra yeniden dene; sürerse Hata bildir'e bas.")
     if sys.platform != "darwin":
         raise ValueError("Ollama'yı bu bilgisayarda kendin aç; sonra 'Yeniden bak'a bas.")
     if not ollama_kurulu():
@@ -3354,6 +3447,540 @@ def ollama_ac() -> dict[str, Any]:
         if ollama_durum(taze=True)["calisiyor"]:
             return {"mesaj": "Ollama açık."}
     return {"mesaj": "Ollama açıldı; sunucunun hazır olması birkaç saniye sürebilir. 'Yeniden bak'a bas."}
+
+
+# ---- Yerel modeli tek dokunuşla kur: plan, program, sunucu, akış, kaldırma (0.101.0) ----
+def _yerel_platform_sorunu() -> str:
+    """Programı Dialab'ın indirebilmesi için gerekenler ('' = uygun). Yalnız Mac; Ollama macOS 14 (Sonoma) ve üstünü ister."""
+    if sys.platform != "darwin":
+        return "Tek dokunuşla kurulum yalnız Mac'te çalışır."
+    try:
+        ana = int(platform.mac_ver()[0].split(".")[0])
+    except (ValueError, IndexError):
+        return ""  # sürüm okunamadı: denenir, program açılmazsa sınama bunu söyler
+    return "Ollama için macOS 14 (Sonoma) ya da yenisi gerekir." if ana < 14 else ""
+
+
+def yerel_kur_modeli(ram: float | None, disk: float | None, program_var: bool) -> dict[str, Any] | None:
+    """Tek dokunuşla inecek model: belleğin yarısını geçmeyen en güçlü hazır model (montaj ve renk programlarına yer kalsın),
+    diske sığmıyorsa bir küçüğü. Belleği kataloğun en küçüğüne bile yetmeyen Mac'te None. Bellek bilinmiyorsa en küçüğü."""
+    en_kucuk = OLLAMA_KATALOG[-1]
+    if ram is None:
+        return en_kucuk
+    if ram < en_kucuk["ram"] - 0.5:
+        return None
+    adaylar = [m for m in OLLAMA_KATALOG if m["ram"] <= ram / 2 + 0.5] or [en_kucuk]  # katalog büyükten küçüğe dizili
+    for model in adaylar:
+        if disk is None or disk >= model["gb"] + (0 if program_var else OLLAMA_PROGRAM_GB) + OLLAMA_DISK_PAYI:
+            return model
+    return adaylar[-1]
+
+
+def yerel_kur_plani() -> dict[str, Any]:
+    """Kartta yazan her şey: ne iner, kaç GB, hangi işlere gider, nasıl kaldırılır. Ağa çıkmaz, model çağırmaz."""
+    ram, disk = ollama_ram_gb(), ollama_bos_disk_gb()
+    durum = ollama_durum()
+    program_var = bool(durum["calisiyor"] or ollama_kurulu())
+    model = yerel_kur_modeli(ram, disk, program_var)
+    sorun = ""
+    if model is None:
+        sorun = f"Bu Mac'in belleği ({round(ram or 0)} GB) yerel model için az; en az {OLLAMA_KATALOG[-1]['ram']} GB gerekir."
+    elif not program_var:
+        sorun = _yerel_platform_sorunu()
+    model_var = bool(model and model["id"] in durum["modeller"])
+    program_gb = 0.0 if program_var else OLLAMA_PROGRAM_GB
+    model_gb = 0.0 if (model is None or model_var) else float(model["gb"])
+    toplam = program_gb + model_gb
+    gerekli = toplam + (OLLAMA_DISK_PAYI if toplam else 0.0)
+    if not sorun and disk is not None and toplam and disk < gerekli:
+        sorun = f"Diskte yer yetmiyor: {disk:.0f} GB boş, en az {gerekli:.0f} GB gerekir."
+    return {
+        "uygun": not sorun, "neden": sorun,
+        "program": {"var": program_var, "gb": program_gb},
+        "model": ({"id": model["id"], "ad": model["ad"], "gb": float(model["gb"]), "var": model_var} if model else None),
+        "toplam_gb": toplam, "gerekli_gb": gerekli,
+        "ram_gb": round(ram) if ram else None, "disk_gb": round(disk) if disk is not None else None,
+        "isler": list(YEREL_ISLER), "gitmez": YEREL_GITMEZ, "nereye": YEREL_NEREYE, "kredi": YEREL_KREDI, "kaldir": YEREL_KALDIR,
+        "agir": list(AGIR_UYGULAMALAR),
+    }
+
+
+def _github_adres_izinli(adres: str) -> bool:
+    """Yalnız GitHub'ın kendi adresleri, https, kullanıcı bilgisi ve özel port olmadan."""
+    try:
+        parca = urlsplit(adres)
+        port = parca.port
+    except ValueError:
+        return False
+    return parca.scheme == "https" and (parca.hostname or "") in YTDLP_HOSTLAR and not parca.username and not parca.password and port in (None, 443)
+
+
+def _dosyaya_indir(adres: str, hedef: Path, azami: int, ilerle: Callable[[int, int], None] | None = None) -> str:
+    """GitHub'dan https GET, gövde doğrudan dosyaya (bellekte tutulmaz) yazılır ve SHA-256'sı akarken hesaplanır. Yönlendirmeler elle,
+    yalnız izinli adreslere izlenir. Hata ya da Durdur'da yarım dosya silinir. Dönen: SHA-256 (onaltılık)."""
+    acici = urllib.request.build_opener(_YonlendirmeYok)
+    hedef.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(5):
+        if not _github_adres_izinli(adres):
+            raise ValueError("indirme adresi izinli değil")
+        try:
+            yanit = acici.open(urllib.request.Request(adres, headers={"User-Agent": "85-Dialab"}), timeout=30)
+        except urllib.error.HTTPError as exc:
+            yer = exc.headers.get("Location") if exc.headers else None
+            if exc.code in (301, 302, 303, 307, 308) and yer:
+                adres = urljoin(adres, yer)
+                continue
+            raise
+        ozet = hashlib.sha256()
+        try:
+            toplam = int((getattr(yanit, "headers", None) or {}).get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            toplam = 0
+        okunan = 0
+        try:
+            with yanit, open(hedef, "wb") as dosya:
+                while True:
+                    if OLLAMA_KUR_DURDUR.is_set():
+                        raise ValueError("Durduruldu.")
+                    parca = yanit.read(1024 * 1024)
+                    if not parca:
+                        break
+                    okunan += len(parca)
+                    if okunan > azami:
+                        raise ValueError("dosya beklenenden büyük")
+                    ozet.update(parca)
+                    dosya.write(parca)
+                    if ilerle:
+                        ilerle(okunan, toplam or okunan)
+        except BaseException:
+            hedef.unlink(missing_ok=True)
+            raise
+        return ozet.hexdigest()
+    raise ValueError("çok fazla yönlendirme")
+
+
+def _ollama_ozet_bul(metin: str, dosya: str) -> str:
+    """`sha256sum.txt` satırlarından (`<özet>  ./ad`, `<özet> *ad`, `<özet>  ad`) dosyanın SHA-256'sı; yoksa ''."""
+    for satir in metin.splitlines():
+        parcalar = satir.split()
+        if len(parcalar) == 2 and parcalar[1].lstrip("*").rsplit("/", 1)[-1] == dosya and re.fullmatch(r"[0-9a-fA-F]{64}", parcalar[0]):
+            return parcalar[0].lower()
+    return ""
+
+
+def _tgz_guvenli_ac(arsiv: Path, hedef: Path) -> None:
+    """.tgz'yi `hedef` klasörüne açar; yalnız düz dosya, klasör ve klasör içinde kalan göreli bağ kabul edilir (mutlak ya da `..` içeren
+    yol, sert bağ, aygıt, boru reddedilir; üye sayısı ve açık boyut sınırlıdır). Hata olursa `hedef` hiç kalmaz."""
+    shutil.rmtree(hedef, ignore_errors=True)
+    try:
+        with tarfile.open(arsiv, "r:gz") as tar:
+            uyeler = []
+            for uye in tar:
+                uyeler.append(uye)
+                if len(uyeler) > OLLAMA_PROGRAM_UYE_MAX:
+                    raise ValueError("arşiv beklenenden kalabalık")
+            toplam = 0
+            for uye in uyeler:
+                ad = uye.name[2:] if uye.name.startswith("./") else uye.name
+                parcalar = [p for p in ad.split("/") if p not in ("", ".")]
+                if not parcalar or ad.startswith("/") or ".." in parcalar or "\x00" in ad:
+                    raise ValueError("arşivde güvenli olmayan bir yol var")
+                if uye.isreg():
+                    toplam += uye.size
+                    if toplam > OLLAMA_PROGRAM_ACIK_MAX:
+                        raise ValueError("arşiv açılınca beklenenden büyük")
+                elif uye.issym():
+                    cozulen = os.path.normpath(os.path.join(os.path.dirname("/".join(parcalar)), uye.linkname))
+                    if os.path.isabs(uye.linkname) or cozulen.split(os.sep)[0] == ".." or cozulen == "..":
+                        raise ValueError("arşivde dışarıya giden bir bağ var")
+                elif not uye.isdir():
+                    raise ValueError("arşivde beklenmeyen bir dosya türü var")
+            hedef.mkdir(parents=True)
+            for uye in uyeler:
+                ad = uye.name[2:] if uye.name.startswith("./") else uye.name
+                yol = hedef.joinpath(*[p for p in ad.split("/") if p not in ("", ".")])
+                if uye.isdir():
+                    yol.mkdir(parents=True, exist_ok=True)
+                    continue
+                yol.parent.mkdir(parents=True, exist_ok=True)
+                if uye.issym():
+                    os.symlink(uye.linkname, yol)
+                    continue
+                kaynak = tar.extractfile(uye)
+                if kaynak is None:
+                    raise ValueError("arşivde okunamayan bir dosya var")
+                with kaynak, open(yol, "xb") as dosya:  # "x": var olan dosya ya da bağın üstüne yazmaz
+                    shutil.copyfileobj(kaynak, dosya)
+                os.chmod(yol, 0o755 if uye.mode & 0o111 else 0o644)
+    except (OSError, tarfile.TarError, EOFError) as exc:
+        shutil.rmtree(hedef, ignore_errors=True)
+        raise ValueError(f"program arşivi açılamadı ({type(exc).__name__})") from exc
+    except BaseException:
+        shutil.rmtree(hedef, ignore_errors=True)
+        raise
+
+
+def _kisa_calistir(komut: list[str], sure: int, cwd: Path) -> tuple[int | None, str]:
+    """Kabuksuz, girdisiz, süreli çalıştırır (yt-dlp yolundaki `_ytdlp_calistir`in paylaşılan durumu kullanmayan karşılığı)."""
+    surec = subprocess.Popen(
+        komut, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        env=_ytdlp_ortam(), cwd=str(cwd), start_new_session=True,
+    )
+    try:
+        cikti, _ = surec.communicate(timeout=sure)
+        return surec.returncode, (cikti or "")[-2000:]
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(surec.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            surec.kill()
+        cikti, _ = surec.communicate()
+        return None, (cikti or "")[-2000:]
+
+
+def _yerel_program_kur(ilerle: Callable[[int, int], None]) -> Path:
+    """Resmî `ollama-darwin.tgz`yi indirir, yayınlanan SHA-256 ile doğrular, güvenli açar, `--version` ile sınar ve `yerel_model/program/`a
+    koyar. Çalışan eski program varsa yalnız yenisi sınanınca değişir. Hata olursa arkada hiçbir şey kalmaz. ValueError: sade cümle."""
+    klasor = yerel_dir()
+    klasor.mkdir(parents=True, exist_ok=True)
+    arsiv, yeni, kalici = klasor / "program.tgz.parca", klasor / "program.yeni", klasor / "program"
+    try:
+        ozetler, _ = _ytdlp_http(OLLAMA_ILAN + OLLAMA_OZET_VARLIK, 512 * 1024)
+        beklenen = _ollama_ozet_bul(ozetler.decode("utf-8", "replace"), OLLAMA_PROGRAM_VARLIK)
+        if not beklenen:
+            raise ValueError("yayınlanan özet listesinde program dosyası yok")
+        if _dosyaya_indir(OLLAMA_ILAN + OLLAMA_PROGRAM_VARLIK, arsiv, OLLAMA_PROGRAM_MAX, ilerle) != beklenen:
+            raise ValueError("indirilen dosya yayınlanan özetle uyuşmadı")
+        if OLLAMA_KUR_DURDUR.is_set():
+            raise ValueError("Durduruldu.")
+        _tgz_guvenli_ac(arsiv, yeni)
+        program = next((a for a in (yeni / "ollama", *sorted(yeni.glob("*/ollama"))) if a.is_file()), None)
+        if program is None:
+            raise ValueError("arşivde ollama programı yok")
+        os.chmod(program, 0o755)
+        kod, cikti = _kisa_calistir([str(program), "--version"], 60, klasor)
+        if kod != 0 or not re.search(r"\d+\.\d+\.\d+", cikti):
+            raise ValueError("indirilen program bu bilgisayarda açılmadı")
+        _yerel_sunucu_durdur()  # eski program çalışıyorsa yenisine geçmeden önce kapanır
+        shutil.rmtree(kalici, ignore_errors=True)
+        os.replace(yeni, kalici)
+    except BaseException:
+        shutil.rmtree(yeni, ignore_errors=True)
+        raise
+    finally:
+        arsiv.unlink(missing_ok=True)
+    yol = ollama_program_yolu()
+    if yol is None:
+        raise ValueError("program kuruldu ama bulunamadı")
+    return yol
+
+
+def _surec_bizim_mi(pid: int, program: Path) -> bool:
+    """`pid` gerçekten Dialab'ın kurduğu programın sunucusu mu (komut satırı programın yolunu içerir)? Başkasının sürecine dokunulmaz."""
+    try:
+        cikti = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return str(program) in cikti
+
+
+def ollama_sunucu_ac(program: Path, modeller: Path | None = None) -> bool:
+    """`ollama serve`ü arka planda açar (yalnız 127.0.0.1, bulut kapalı, tek model, tek istek); açık bir sunucu varsa dokunmaz. Sunucu
+    ayağa kalkınca True; hemen ölürse ya da süre dolarsa False. Süreç kimliği `sunucu.pid`e yazılır (kapatırken doğrulanır)."""
+    with OLLAMA_SUREC_KILIT:
+        if ollama_durum(taze=True)["calisiyor"]:
+            return True
+        klasor = yerel_dir()
+        klasor.mkdir(parents=True, exist_ok=True)
+        ortam = _ytdlp_ortam()
+        ortam.update(
+            OLLAMA_HOST=urlsplit(OLLAMA_ADRES).netloc, OLLAMA_NO_CLOUD="1", OLLAMA_MAX_LOADED_MODELS="1", OLLAMA_NUM_PARALLEL="1",
+        )
+        if modeller is not None:
+            modeller.mkdir(parents=True, exist_ok=True)
+            ortam["OLLAMA_MODELS"] = str(modeller)
+        gunluk = klasor / "sunucu.log"
+        try:
+            if gunluk.exists() and gunluk.stat().st_size > 1024 * 1024:
+                gunluk.unlink()
+            with open(gunluk, "ab") as kayit:
+                surec = subprocess.Popen(
+                    [str(program), "serve"], stdin=subprocess.DEVNULL, stdout=kayit, stderr=subprocess.STDOUT, env=ortam, cwd=str(klasor),
+                    start_new_session=True,
+                )
+        except OSError:
+            return False
+        OLLAMA_SUREC["p"] = surec
+        (klasor / "sunucu.pid").write_text(str(surec.pid), encoding="utf-8")
+        bitis = time.time() + OLLAMA_ACILIS_BEKLE
+        while time.time() < bitis:
+            if surec.poll() is not None:
+                OLLAMA_SUREC["p"] = None
+                (klasor / "sunucu.pid").unlink(missing_ok=True)
+                return False
+            if ollama_durum(taze=True)["calisiyor"]:
+                return True
+            time.sleep(0.25)
+    _yerel_sunucu_durdur()
+    return False
+
+
+def _yerel_sunucu_durdur() -> None:
+    """Dialab'ın açtığı sunucuyu kapatır: bu açılışta başlattığı süreç, ya da önceki açılıştan kalan ve `sunucu.pid`teki süreç (yalnız komut
+    satırı Dialab'ın programıysa). Başka bir Ollama'ya (kullanıcının uygulaması) dokunmaz."""
+    with OLLAMA_SUREC_KILIT:
+        surec = OLLAMA_SUREC.get("p")
+        OLLAMA_SUREC["p"] = None
+        pid_yolu = yerel_dir() / "sunucu.pid"
+        pid = surec.pid if surec is not None and surec.poll() is None else None
+        if pid is None and pid_yolu.exists():
+            try:
+                aday = int(pid_yolu.read_text(encoding="utf-8").strip())
+            except (OSError, ValueError):
+                aday = 0
+            program = ollama_program_yolu()
+            if aday > 1 and program is not None and _surec_bizim_mi(aday, program):
+                pid = aday
+        if pid is not None:
+            for sinyal, bekle in ((signal.SIGTERM, 6.0), (signal.SIGKILL, 3.0)):
+                try:
+                    os.killpg(pid, sinyal)
+                except ProcessLookupError:
+                    break
+                except PermissionError:
+                    try:
+                        os.kill(pid, sinyal)
+                    except OSError:
+                        break
+                bitis = time.time() + bekle
+                while time.time() < bitis:
+                    if surec is not None and surec.poll() is not None:
+                        break
+                    if surec is None:
+                        try:
+                            os.kill(pid, 0)
+                        except OSError:
+                            break
+                    time.sleep(0.1)
+                else:
+                    continue
+                break
+        if surec is not None:
+            try:
+                surec.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        pid_yolu.unlink(missing_ok=True)
+        OLLAMA_DURUM["veri"] = None
+
+
+def _yerel_dialab_kurulu() -> bool:
+    """Kullanıcı tek dokunuşla kurdu (kayıt var) ve program yerinde mi."""
+    kayit = yz_ayar_oku()["kurulum"]
+    return bool(kayit and kayit["program"] == "dialab" and ollama_program_yolu() is not None)
+
+
+def ollama_acilista() -> None:
+    """Dialab açılınca (yalnız tek dokunuşla kurulum kaydı varsa) yerel sunucuyu açar; Dialab kapanınca kapanır. Başka hiçbir durumda
+    kendiliğinden bir şey başlatmaz."""
+    try:
+        if _yerel_dialab_kurulu():
+            ollama_sunucu_ac(ollama_program_yolu(), yerel_dir() / "modeller")  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001 - açılış hiçbir zaman düşmesin
+        hata_kaydet("yerel model", f"Yerel model sunucusu açılmadı: {type(exc).__name__}")
+    finally:
+        YEREL_ACMA["calisiyor"] = False
+
+
+def _yerel_arka_planda_ac() -> None:
+    """Kurulu ama kapanmış sunucuyu arka planda yeniden açar (işi bekletmez; o iş bu kez her zamanki yapay zekâya gider)."""
+    if YEREL_ACMA["calisiyor"]:
+        return
+    YEREL_ACMA["calisiyor"] = True
+    threading.Thread(target=ollama_acilista, daemon=True, name="yerel-model-ac").start()
+
+
+def _surec_listesi() -> str:
+    try:
+        return subprocess.run(["ps", "-axo", "comm="], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _agir_listede_var(metin: str) -> bool:
+    kucuk = metin.lower()
+    return any(kalip in kucuk for kalip in _AGIR_KALIPLAR)
+
+
+def yerel_agir_uygulama() -> bool:
+    """Resolve, Premiere, Final Cut, After Effects ya da Blender açık mı (yalnız Mac; süreç adlarına bakar, 20 sn önbellek)."""
+    if sys.platform != "darwin":
+        return False
+    simdi = time.time()
+    if simdi - AGIR_ONBELLEK["zaman"] < AGIR_ONBELLEK_SN:
+        return bool(AGIR_ONBELLEK["deger"])
+    deger = _agir_listede_var(_surec_listesi())
+    AGIR_ONBELLEK.update(zaman=simdi, deger=deger)
+    return deger
+
+
+def teknik_motor() -> str | None:
+    """"Bekçi" işlerinin (Telsiz Nöbetçisi, Şef oda nöbeti, açılış denetimi yorumu) yapay zekâsı: kullanıcı tek dokunuşla kurulumu yaptıysa
+    ve anahtar açıksa, yerel model hazırsa ve montaj/renk programı açık değilse yerel; aksi halde Şef'in her zamanki yapay zekâsı
+    (`front_engine`). Başka hiçbir iş bunu çağırmaz. Model çağırmaz."""
+    olagan = front_engine()
+    try:
+        if yz_ayar_oku()["teknik"]:
+            if yz_hazir("yerel"):
+                if not yerel_agir_uygulama():
+                    return "yerel"
+            elif _yerel_dialab_kurulu():
+                _yerel_arka_planda_ac()  # sunucu kapanmışsa yeniden aç; bu iş eskisi gibi gider
+    except Exception:  # noqa: BLE001 - yönlendirme hiçbir zaman işi düşürmesin
+        pass
+    return olagan
+
+
+class _KurDurdu(Exception):
+    """Kullanıcı Durdur'a bastı."""
+
+
+def _kur_yaz(**kw: Any) -> None:
+    with OLLAMA_KUR_KILIT:
+        OLLAMA_KUR.update(kw)
+
+
+def _kur_kontrol() -> None:
+    if OLLAMA_KUR_DURDUR.is_set():
+        raise _KurDurdu()
+
+
+def _yerel_sina(model_id: str) -> None:
+    """Kısa bir yerel sohbet: model gerçekten yanıt veriyor mu. Dialab'ın çağrı sayacına girmez, ağa çıkmaz. ValueError: sade cümle."""
+    govde: dict[str, Any] = {
+        "model": model_id, "messages": [{"role": "user", "content": "Yalnız 'tamam' yaz."}], "stream": False, "think": False,
+        "keep_alive": "2m", "options": {"num_ctx": 2048, "num_predict": 128},
+    }
+    for deneme in (1, 2):
+        try:
+            kod, ham = _yz_istek("POST", OLLAMA_ADRES + "/api/chat", {"Content-Type": "application/json"}, json.dumps(govde).encode("utf-8"), OLLAMA_SINAMA_SN, True)
+        except (OSError, TimeoutError, ValueError) as exc:
+            raise ValueError(f"Model denemesi yapılamadı ({type(exc).__name__}).") from exc
+        if kod == 400 and deneme == 1 and "think" in ham[:2000].decode("utf-8", "replace").lower():
+            govde.pop("think")
+            continue
+        break
+    if kod != 200:
+        raise ValueError(f"Model denemeye yanıt vermedi (kod {kod}).")
+    try:
+        cevap = str((json.loads(ham).get("message") or {}).get("content") or "").strip()
+    except (ValueError, AttributeError):
+        cevap = ""
+    if not cevap:
+        raise ValueError("Model denemede boş yanıt verdi.")
+
+
+def _yerel_kur_isi(model_id: str) -> None:
+    """Arka plan işi: program (gerekirse) → sunucu → model → sınama → kayıt. Her adım, yapılmışsa atlanır (hata sonrası yeniden basınca
+    kaldığı yerden sürer). Hata ya da Durdur'da hiçbir "işlere bağla" kaydı yazılmaz."""
+    mesaj_hata = ""
+    try:
+        _kur_yaz(asama="program", mesaj="Program hazırlanıyor…", toplam=0, tamam=0)
+        if not (ollama_durum(taze=True)["calisiyor"] or ollama_kurulu()):
+            _kur_yaz(mesaj="Program indiriliyor…")
+            _yerel_program_kur(lambda tamam, toplam: _kur_yaz(tamam=tamam, toplam=toplam))
+        _kur_kontrol()
+        program = ollama_program_yolu()
+        kaynak = "dialab" if program is not None else "harici"
+        _kur_yaz(asama="sunucu", mesaj="Sunucu açılıyor…", toplam=0, tamam=0)
+        if not ollama_durum(taze=True)["calisiyor"]:
+            if program is not None:
+                if not ollama_sunucu_ac(program, yerel_dir() / "modeller"):
+                    raise ValueError("Ollama sunucusu açılmadı. Birkaç saniye sonra yeniden dene; sürerse Hata bildir'e bas.")
+            else:
+                ollama_ac()
+                if not ollama_durum(taze=True)["calisiyor"]:
+                    raise ValueError("Ollama sunucusu açılmadı. Ollama'yı kendin açıp yeniden dene.")
+        _kur_kontrol()
+        indirildi = False
+        if model_id not in ollama_durum(taze=True)["modeller"]:
+            _kur_yaz(asama="model", mesaj="Model indiriliyor…", toplam=0, tamam=0)
+            with OLLAMA_INDIR_KILIT:
+                OLLAMA_INDIR.update(calisiyor=True, model=model_id, toplam=0, tamam=0, durum="Başlıyor…", hata="", bitti=False)
+            _ollama_indir_isi(model_id)  # bu iş parçacığında, bitene kadar
+            with OLLAMA_INDIR_KILIT:
+                indir_hata, indir_bitti = OLLAMA_INDIR["hata"], OLLAMA_INDIR["bitti"]
+            if not indir_bitti:
+                if OLLAMA_KUR_DURDUR.is_set():
+                    raise _KurDurdu()
+                raise ValueError(f"Model indirilemedi: {indir_hata or 'bilinmeyen sorun'}")
+            indirildi = True
+        _kur_kontrol()
+        _kur_yaz(asama="dene", mesaj="Model deneniyor…", toplam=0, tamam=0)
+        _yerel_sina(model_id)
+        onceki = yz_ayar_oku()["kurulum"]
+        modeller = list(dict.fromkeys((onceki["modeller"] if onceki else []) + ([model_id] if indirildi else [])))
+        yz_ayar_yaz(yerel_model=model_id, teknik=True, kurulum={"program": kaynak, "modeller": modeller, "zaman": int(time.time())})
+        _kur_yaz(asama="bitti", bitti=True, mesaj="Hazır.")
+    except _KurDurdu:
+        mesaj_hata = "Durduruldu."
+    except ValueError as exc:
+        mesaj_hata = "Durduruldu." if OLLAMA_KUR_DURDUR.is_set() else str(exc)
+        if mesaj_hata != "Durduruldu.":
+            hata_kaydet("yerel model", f"Kurulum durdu: {mesaj_hata}")
+    except (OSError, urllib.error.URLError, TimeoutError) as exc:
+        mesaj_hata = "İnternet ya da disk sorunu yüzünden kurulum durdu. Bağlantına bak ve yeniden bas."
+        hata_kaydet("yerel model", f"Kurulum durdu: {type(exc).__name__}")
+    except Exception as exc:  # noqa: BLE001 - arka plan işi hiçbir zaman süreci düşürmez
+        mesaj_hata = "Kurulum beklenmedik bir yerde durdu. Yeniden bas; sürerse Hata bildir'e bas."
+        hata_kaydet("yerel model", f"Kurulum çöktü: {type(exc).__name__}")
+    finally:
+        with OLLAMA_KUR_KILIT:
+            OLLAMA_KUR["calisiyor"] = False
+            if mesaj_hata:
+                OLLAMA_KUR.update(hata=mesaj_hata, bitti=False, mesaj="")
+
+
+def yerel_kur_baslat() -> None:
+    """Kartın tek dokunuşu: planı çıkarır, uygunsa arka plan işini başlatır. Yalnız `yz_islem`den ve yalnız `onay: true` ile çağrılır."""
+    plan = yerel_kur_plani()
+    if not plan["uygun"]:
+        raise ValueError(plan["neden"])
+    with OLLAMA_KUR_KILIT:
+        if OLLAMA_KUR["calisiyor"] or OLLAMA_INDIR["calisiyor"]:
+            raise ValueError("Bir kurulum ya da indirme zaten sürüyor.")
+        OLLAMA_KUR.update(calisiyor=True, asama="program", toplam=0, tamam=0, mesaj="Başlıyor…", hata="", bitti=False)
+    OLLAMA_KUR_DURDUR.clear()
+    OLLAMA_INDIR_DURDUR.clear()
+    threading.Thread(target=_yerel_kur_isi, args=(plan["model"]["id"],), daemon=True, name="yerel-model-kur").start()
+
+
+def yerel_kaldir() -> str:
+    """Dialab'ın kurduğunu kaldırır: sunucuyu kapatır, `yerel_model/` klasörünü siler, bekçi işlerini yerelden ayırır. Kullanıcının kendi
+    Ollama'sında yalnız Dialab'ın indirdiği modeller silinir; programa dokunulmaz. ValueError: sade cümle."""
+    with OLLAMA_KUR_KILIT:
+        if OLLAMA_KUR["calisiyor"] or OLLAMA_INDIR["calisiyor"]:
+            raise ValueError("Kurulum ya da indirme sürerken kaldırılamaz; önce durdur.")
+    klasor = yerel_dir()
+    if klasor.is_symlink() or (klasor.exists() and klasor.resolve().parent != DATA_DIR.resolve()):
+        raise ValueError("Yerel model klasörü beklenen yerde değil; güvenlik için silinmedi.")
+    kayit = yz_ayar_oku()["kurulum"]
+    if kayit and kayit["program"] == "harici":
+        for ad in kayit["modeller"]:
+            try:
+                _yz_istek("DELETE", OLLAMA_ADRES + "/api/delete", {"Content-Type": "application/json"}, json.dumps({"model": ad}).encode("utf-8"), 30, True)
+            except (OSError, TimeoutError, ValueError):
+                pass  # Ollama kapalıysa model orada kalır; kayıt yine de silinir
+    _yerel_sunucu_durdur()
+    if klasor.exists():
+        shutil.rmtree(klasor)
+    secili = yz_ayar_oku()["yerel_model"]
+    temizle = bool(kayit) and (kayit["program"] == "dialab" or secili in kayit["modeller"])  # type: ignore[index]
+    yz_ayar_yaz(teknik=False, kurulum={}, yerel_model="" if temizle else secili)
+    OLLAMA_DURUM["veri"] = None
+    with OLLAMA_KUR_KILIT:
+        OLLAMA_KUR.update(asama="", mesaj="", hata="", bitti=False, toplam=0, tamam=0)
+    return "Yerel model kaldırıldı."
 
 
 def _ollama_indir_isi(model_id: str) -> None:
@@ -3422,6 +4049,8 @@ def yz_durum() -> dict[str, Any]:
     oneri = ollama_oneri(ram, disk)
     with OLLAMA_INDIR_KILIT:
         indir = dict(OLLAMA_INDIR)
+    with OLLAMA_KUR_KILIT:
+        kur_durum = dict(OLLAMA_KUR)
     yerel = {
         "ad": "Yerel", "kurulu": durum["kurulu"], "calisiyor": durum["calisiyor"], "modeller": durum["modeller"],
         "secili": ollama_model_sec("", durum["modeller"]), "hazir": bool(durum["calisiyor"] and durum["modeller"]),
@@ -3430,6 +4059,9 @@ def yz_durum() -> dict[str, Any]:
         "oneri": {"id": oneri["id"], "ad": oneri["ad"], "gb": oneri["gb"], "not": oneri["not"]} if oneri else None,
         "katalog": [{"id": m["id"], "ad": m["ad"], "gb": m["gb"], "ram": m["ram"], "not": m["not"]} for m in OLLAMA_KATALOG],
         "indir": indir, "indir_sayfa": OLLAMA_INDIR_SAYFA,
+        # 0.101.0: tek dokunuşla kurulum kartı (plan), akışın durumu, kurulum kaydı ve bekçi işleri anahtarı
+        "kur": yerel_kur_plani(), "kur_durum": kur_durum, "kurulum": ayar["kurulum"], "teknik": ayar["teknik"],
+        "agir_acik": yerel_agir_uygulama(),
     }
     api = {}
     for motor, tanim in YZ_TANIM.items():
@@ -3486,8 +4118,24 @@ def yz_islem(body: Any) -> dict[str, Any]:
             raise ValueError("Onay gerekir.")
         ollama_indir_baslat(body.get("model"))
         return yz_durum()
+    if islem == "kur":
+        if body.get("onay") is not True:
+            raise ValueError("Onay gerekir.")
+        yerel_kur_baslat()
+        return yz_durum()
+    if islem == "kaldir":
+        if body.get("onay") is not True:
+            raise ValueError("Onay gerekir.")
+        mesaj = yerel_kaldir()
+        return {**yz_durum(), "mesaj": mesaj}
+    if islem == "teknik":
+        if not isinstance(body.get("deger"), bool):
+            raise ValueError("Açık ya da kapalı olmalı.")
+        yz_ayar_yaz(teknik=body["deger"])
+        return yz_durum()
     if islem == "iptal":
         OLLAMA_INDIR_DURDUR.set()
+        OLLAMA_KUR_DURDUR.set()
         return yz_durum()
     if islem == "model":
         ad = body.get("model")
@@ -11781,7 +12429,7 @@ def sef_oda_nobet(oda: Oda, error: str, lines: list[str], tur: str = "hata") -> 
         return False
     if any(word in low for word in SEF_NOBET_ATLA):
         return False
-    engine = front_engine()
+    engine = teknik_motor()  # bekçi işi: kurulduysa ve anahtar açıksa yerel model (0.101.0)
     if engine is None:
         return False
     with file_lock:
@@ -11878,7 +12526,7 @@ def acilis_yorum_baslat(sapma: dict[str, Any], gun: str) -> bool:
     state = sef_ayar()
     if not state.get("nobet") or run_state.otomatik or SEF_NOBET["calisiyor"] or state.get("nobet_cagri", 0) >= SEF_NOBET_GUNLUK:
         return False
-    engine = front_engine()
+    engine = teknik_motor()  # bekçi işi: kurulduysa ve anahtar açıksa yerel model (0.101.0)
     if engine is None:
         return False
     with file_lock:
@@ -19376,7 +20024,7 @@ def telsiz_nobetci(rows: list[dict[str, Any]], state: dict[str, Any], folder: Pa
         elif pending is None:
             pending = row
     if pending is not None and not TELSIZ_NOBETCI["calisiyor"] and telsiz_gunluk(state["nobetci"], simdi) < TELSIZ_NOBETCI_GUNLUK:
-        engine = front_engine()
+        engine = teknik_motor()  # bekçi işi: kurulduysa ve anahtar açıksa yerel model (0.101.0)
         if engine is None:
             notes[pending["no"]] = {"durum": "hata", "t": simdi, "neden": "Bağlı yapay zekâ yok."}
         else:
@@ -22315,6 +22963,7 @@ def main() -> None:
     threading.Thread(target=gelen_loop, daemon=True, name="gelen-kutusu").start()
     threading.Thread(target=yedek_loop, daemon=True, name="yedek-dongusu").start()
     threading.Thread(target=acilis_loop, daemon=True, name="acilis-denetimi").start()
+    threading.Thread(target=ollama_acilista, daemon=True, name="yerel-model-acilis").start()  # yalnız tek dokunuşla kurulum kaydı varsa bir şey açar
     threading.Thread(target=premiere_sohbet_loop, daemon=True, name="premiere-sohbeti").start()
     global YOL_GENISLET
     YOL_GENISLET = True
@@ -22335,6 +22984,8 @@ def main() -> None:
     finally:
         run_state.request_cancel()
         SES.stop()
+        if not RESTART.is_set():  # güncelleme yeniden başlatmasında sunucu açık kalır, yeni açılış onu devralır
+            _yerel_sunucu_durdur()
         server.server_close()
         signal.signal(signal.SIGTERM, previous_sigterm)
     if RESTART.is_set():
