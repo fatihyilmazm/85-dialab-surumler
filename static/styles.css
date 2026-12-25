@@ -1587,6 +1587,101 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 @keyframes telsiz-akis { to { stroke-dashoffset: -26; } }
 @media (prefers-reduced-motion: reduce) { .telsiz-ok.acik { animation: none; } }
 
+/* Sistem ağacı (0.97.0): solda ağaç, sağda kimin kime hangi yoldan yazdığı. Yalnız bakmak için; görünüm sınıflarla, satır içi stil yok. */
+.settings-panel.sistem-panel { width: min(1280px, 100%); }
+.sistem-panel [hidden] { display: none; }
+.sistem-ozet { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.sistem-ozet .dikkat { color: #e8b04a; font-weight: 600; }
+.sistem-uyarilar { display: grid; gap: 6px; margin: 0 0 10px; }
+.sistem-uyari { padding: 8px 12px; border: 1px solid #e8b04a; border-radius: 10px; background: rgba(232, 176, 74, 0.08); color: var(--text); font: inherit; font-size: 13px; line-height: 1.45; text-align: left; cursor: pointer; }
+.sistem-uyari:hover { background: rgba(232, 176, 74, 0.16); }
+.sistem-uyari { display: grid; gap: 2px; }
+.sistem-uyari-ad { color: #e8b04a; font-weight: 600; }
+.sistem-govde { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; align-items: start; }
+.sistem-canvas { max-height: 620px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: #131715; }
+.sistem-svg { display: block; max-width: none; }
+.sistem-yan { display: grid; gap: 10px; position: sticky; top: 0; }
+.sistem-kart { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 13px; line-height: 1.45; }
+.sistem-kart h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.sistem-kart p { margin: 0; }
+.sistem-kart .eyebrow { margin: 0; }
+.sistem-liste { display: grid; gap: 4px; margin: 0; padding: 0 0 0 16px; }
+.sistem-ayrinti { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; }
+.sistem-ayrinti dt { color: var(--muted); }
+.sistem-ayrinti dd { margin: 0; overflow-wrap: anywhere; }
+.sistem-not { color: var(--muted); font-size: 12.5px; }
+.sistem-kart .ghost-button { justify-self: start; }
+
+.sistem-dal .dal { fill: none; stroke: #3a4a40; stroke-width: 1.5; }
+.sistem-dugum { cursor: pointer; outline: none; }
+.sistem-satir-zemin { fill: transparent; }
+.sistem-dugum:hover .sistem-satir-zemin, .sistem-dugum:focus-visible .sistem-satir-zemin { fill: rgba(255, 255, 255, 0.05); }
+.sistem-dugum.sec .sistem-satir-zemin { fill: rgba(183, 156, 255, 0.14); }
+.sistem-dugum.komsu .sistem-satir-zemin { fill: rgba(79, 195, 199, 0.09); }
+.sistem-dugum .sekil { fill: #222b25; stroke: #8f9b92; stroke-width: 2; }
+.sistem-dugum.sen .sekil { fill: #e8e3d4; stroke: #e8e3d4; }
+.sistem-dugum.sef .sekil { fill: #2f3a32; stroke: var(--claude); stroke-width: 2.5; }
+.sistem-dugum.proje .sekil { stroke: #7ec9a1; }
+.sistem-dugum.oda .sekil { stroke: #9fb3a6; }
+.sistem-dugum.claude .sekil { stroke: #e0a46a; }
+.sistem-dugum.kisi .sekil { stroke: #e8e3d4; }
+.sistem-dugum.yol .sekil { stroke: #4fc3c7; }
+.sistem-dugum.kol .sekil, .sistem-dugum.bos .sekil { fill: #3a4a40; stroke: none; }
+.sistem-ad { fill: #e4e8e5; font-size: 13px; font-weight: 600; pointer-events: none; }
+.sistem-dugum.kol .sistem-ad { fill: var(--muted); font-size: 11.5px; letter-spacing: 0.04em; text-transform: uppercase; }
+.sistem-dugum.oda .sistem-ad { font-weight: 500; }
+.sistem-dugum.bos .sistem-ad { fill: var(--muted); font-weight: 400; font-style: italic; }
+.sistem-alt { fill: #8f9b92; font-size: 12px; pointer-events: none; }
+.sistem-etiket rect { fill: #222b25; stroke: #3a4a40; stroke-width: 1; }
+.sistem-etiket text { fill: #b7c0b9; font-size: 11px; font-weight: 600; pointer-events: none; }
+.sistem-etiket.telsiz rect { stroke: #b79cff; }
+.sistem-etiket.telsiz text { fill: #cdbcff; }
+.sistem-etiket.kopru rect { stroke: #4fc3c7; }
+.sistem-etiket.kopru text { fill: #8fdde0; }
+.sistem-etiket.acik rect { stroke: #5f8f73; }
+.sistem-etiket.acik text { fill: #8fc4a4; }
+.sistem-etiket.dikkat rect { stroke: #e8b04a; }
+.sistem-etiket.dikkat text { fill: #e8b04a; }
+.sistem-etiket.sessiz text { fill: #8f9b92; }
+.sistem-etiket.durum-ilgileniyor rect { stroke: var(--gpt); }
+.sistem-etiket.durum-bekliyor rect { stroke: #e8b04a; }
+.sistem-etiket.durum-tikandi rect { stroke: var(--danger); }
+.sistem-etiket.durum-yanit rect { stroke: #5f8f73; }
+.sistem-etiket.durum-bilgi rect { stroke: var(--gemini); }
+.sistem-iz { stroke: #3a4a40; stroke-width: 1; stroke-dasharray: 2 4; }
+.sistem-port { fill: #131715; stroke: #8f9b92; stroke-width: 1.5; }
+
+.sistem-akis { cursor: pointer; }
+.sistem-akis .cizgi { fill: none; stroke: #8f9b92; stroke-width: 2; opacity: 0.5; }
+.sistem-akis .ok { fill: #8f9b92; opacity: 0.6; }
+.sistem-akis .tutamak { fill: none; stroke: transparent; stroke-width: 12; }
+.sistem-akis.kanal-telsiz .cizgi { stroke: #b79cff; }
+.sistem-akis.kanal-telsiz .ok { fill: #b79cff; }
+.sistem-akis.kanal-kopru .cizgi { stroke: #4fc3c7; }
+.sistem-akis.kanal-kopru .ok { fill: #4fc3c7; }
+.sistem-akis.durum-tikandi .cizgi { stroke: var(--danger); stroke-width: 2.6; }
+.sistem-akis.durum-tikandi .ok { fill: var(--danger); }
+.sistem-akis.acik .cizgi { opacity: 1; stroke-width: 2.6; stroke-dasharray: 7 6; animation: telsiz-akis 1s linear infinite; }
+.sistem-akis.acik .ok { opacity: 1; }
+.sistem-akis:hover .cizgi { opacity: 1; stroke-width: 3; }
+.sistem-akis.sec .cizgi { opacity: 1; stroke-width: 3.6; }
+.sistem-akis.sec .ok { opacity: 1; }
+.sistem-akis.soluk { opacity: 0.12; }
+.sistem-sayi { fill: #e4e8e5; stroke: #131715; stroke-width: 4px; paint-order: stroke; font-size: 11px; font-weight: 700; pointer-events: none; }
+
+.sistem-mesaj { cursor: pointer; }
+.sistem-mesaj.sec { background: rgba(183, 156, 255, 0.12); }
+.sistem-zincir { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13.5px; }
+.sistem-ok-yazi { color: var(--muted); }
+.sistem-kanal { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.sistem-kanal.kanal-telsiz { border-color: #b79cff; color: #cdbcff; }
+.sistem-kanal.kanal-kopru { border-color: #4fc3c7; color: #8fdde0; }
+.sistem-durak { color: #e8b04a; font-size: 12px; font-weight: 600; }
+.sistem-ley.telsiz { border-color: #b79cff; color: #cdbcff; }
+.sistem-ley.kopru { border-color: #4fc3c7; color: #8fdde0; }
+@media (max-width: 980px) { .sistem-govde { grid-template-columns: minmax(0, 1fr); } .sistem-yan { position: static; } }
+@media (prefers-reduced-motion: reduce) { .sistem-akis.acik .cizgi { animation: none; } }
+
 /* Başka yapay zekâlar (0.91.0) */
 .as-sec[data-sec="yz"] h3 { margin: 22px 0 6px; font-size: 14px; }
 .as-sec[data-sec="yz"] h4 { margin: 18px 0 4px; font-size: 13.5px; }

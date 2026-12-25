@@ -6793,6 +6793,7 @@ const SCREEN_OPENERS = {
   kadro: () => openKadro(false),
   harita: () => document.querySelector("#mapButton").click(),
   sirket: () => document.querySelector("#sirketButton").click(),
+  sistem: () => document.querySelector("#sistemButton").click(),
   verim: () => document.querySelector("#verimButton").click(),
   yol: () => openYol(false),
   kartlar: () => openCards(),

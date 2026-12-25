@@ -16707,7 +16707,7 @@ Dosya adı: küçük harf, rakam, tire ya da nokta; .md ile biter (örnek: renk-
 - Oda: boşsa projenin ana odası. oda_ac için yeni odanın adı; Üst: satırı üst oda (boşsa ana oda).
 - Kime: boşsa odadaki ekip çalışır (yönetici kimin konuşacağını seçer). Bir kişi yazarsan yalnız o konuşur, çağrı en az olur.
 - Yanıt: evet (varsayılan) ise ekibin yanıtı bir üst klasöre -yanit.md olarak yazılır; içindeki "Görev: dosya-adı" satırı eşleştirir.
-- Kimden: isteğe bağlı çağrı adın (küçük harf, tire; boşsa "claude"). Her görev telsiz defterine de (telsiz/ klasörü, telsiz/NASIL.md) numara alır;
+- Kimden: çağrı adın, yani hangi claude.ai projesisin (küçük harf, tire). Yazmazsan "claude" görünür ve Sistem ekranında kimin yazdığı bilinmez. Her görev telsiz defterine de (telsiz/ klasörü, telsiz/NASIL.md) numara alır;
   ALDIM ve odanın cevabı orada görünür, süre sayılır.
 - proje_ac için Proje: satırı yeni projenin adıdır, metin gerekmez. Açılan proje sana kendiliğinden bağlanır.
   Kullanıcı "Claude oda ve proje açabilsin" demişse kartsız açılır, demediyse onay kartı çıkar.
@@ -17698,6 +17698,9 @@ Alıcı (Claude, Codex ya da bir Dialab odası) cevabını AYRI bir dosyaya yaza
 Basamaklar (cevap gelmedikçe): 10 sn ALDIM gecikti, 60 sn kontrol, 3 dk teşhis, 10 dk yükselt. ALDIM geldikten sonra cevap süresi (varsayılan 2 dk) dolunca gecikti, 1 dk sonra teşhis, 8 dk sonra yükselt; İLERLEME gelmeye devam ettikçe süre yeniden sayılır.
 Anlık özet `OZET.md` dosyasındadır: tek cümle, "Senden beklenen" (kullanıcıya sorulan, cevap bekleyen), "Kimde ne bekliyor", "Kim ne iş yapar" (rol kartları), kimin son izi ne zaman. Merkez gibi uzaktan yöneten bir Claude önce bu dosyayı okur; Dialab açıkken yarım dakikada bir tazelenir.
 Rol kartı: `YONET: telsiz.rol | çağrı adı | rol metni | insan` (insan yalnız kişi içindir). Merkezin ya da başkasının mesajı da aynı biçimde bu klasöre yazılır; Telsiz ekranındaki haritada görünür.
+
+Kısa haber ya da kaynak göstermek (Claude projesinden Claude projesine): tür `bilgi`, gövde TEK satır: ne olduğu ve nerede durduğu (örnek: "Renk planı hazır: klasör/plan.md"). Kimseyi uyandırmaz, ama Dialab'ın Sistem ekranında kimin kime yazdığı görünür.
+Doğrudan alıcının çağrı adına yaz; başka bir projeyi aracı yapma. Gönderen adın (kimden) hangi projeysen odur.
 
 Bildirimler (Dialab açıkken, model çağırmadan): tıkanan mesaj için Şef sohbetine TEK özet uyarı (en çok 15 dakikada bir, mesaj başına değil) ve akşam 21:00'den sonra günlük rapor (`RAPOR.md`, gövde yok).
 Nöbetçi (kapalı gelir, kullanıcı kartla açar): teşhis basamağına takılan mesaj için bir model SORUN, ÇÖZÜM, KİM diye üç kısa satır yazar (günde en çok 20 çağrı; modele yalnız konu satırı gider, hiçbir işi başlatmaz). Notlar ekranda, `OZET.md`'de ve `cozumler.md` çözüm defterindedir; aynı alıcıda aynı yerde yeniden takılınca defterdeki not modelsiz gösterilir.
@@ -18981,6 +18984,431 @@ def telsiz_payload() -> dict[str, Any]:
 
 
 
+# ---- Sistem ağacı (0.97.0, kullanıcı 25 Ara'da MERKEZLAB'da sesle istedi: "bir ağaç kur… ne nereden hangi şeylerle… Claude arayüzündeki projelerimin
+# arasındaki iletişimi de oradan görebileyim") ----
+# SALT OKUNUR: yalnız GET /api/sistem. Hiçbir şey yazmaz (ALDIM, görev, defter, ayar), model çağırmaz, ağa çıkmaz. Dialab'ın yapısını (Şirket verisi),
+# köprü ayarlarını, telsiz defterini (şimdiki dosyalar ve arsiv/) ve gelen kutusunun BAŞLIK satırlarını okur. Yalnız ad, sayı ve durum gider:
+# mesaj gövdesi, konu satırı, görev başlığı ve metni ASLA. Yollar: "telsiz" (defterdeki mesajlar) ve "köprü" (gelen kutusuna bırakılan görevler).
+SISTEM_ONBELLEK_SN = 15  # Dialab yapısı ve köprü kayıtları bu kadar saniyede bir yeniden okunur (ekran 5 sn'de bir sorar)
+SISTEM_ARSIV_MAX = 150  # arsiv/ klasöründen en yeni bu kadar dosya
+SISTEM_KOPRU_MAX = 40  # gelen/, islendi/, reddedildi/ klasörlerinin her birinden en yeni bu kadar görev başlığı
+SISTEM_AKTARMA_SN = 1800  # "olası aktarma": bir ad iş aldıktan sonra bu süre içinde başkasına iş yazdıysa
+SISTEM_AKTARMA_MAX = 8
+SISTEM_YOL_MAX = 14
+SISTEM_AKIS_MAX = 120
+SISTEM_KILIT = threading.Lock()
+SISTEM_ONBELLEK: dict[str, Any] = {"t": 0.0, "dialab": None, "son_kopru": {}}
+SISTEM_BASLIK_ONBELLEK: dict[str, Any] = {}
+SISTEM_ARSIV_ONBELLEK: dict[str, Any] = {}
+SISTEM_TELSIZ_GOREV_RE = re.compile(r"^(?:\d{8}-\d{6}-)?telsiz-")
+
+
+def sistem_dialab() -> dict[str, Any]:
+    """Dialab'ın kendi yapısı (Şef, projeler, odalar, kişiler) ve köprüdeki son kayıtlar: Şirket verisinden, 15 sn önbellekli."""
+    now = time.time()
+    with SISTEM_KILIT:
+        if SISTEM_ONBELLEK["dialab"] is not None and 0 <= now - SISTEM_ONBELLEK["t"] < SISTEM_ONBELLEK_SN:
+            return {"dialab": SISTEM_ONBELLEK["dialab"], "son_kopru": SISTEM_ONBELLEK["son_kopru"]}
+    data = sirket_payload()
+    dialab = {
+        "sef": {"ad": data["sef"]["ad"], "motor": data["sef"]["motor"]},
+        "projeler": [
+            {
+                "id": p["id"], "ad": p["ad"], "gelistirme": p["gelistirme"],
+                "odalar": [
+                    {
+                        "id": r["id"], "ad": r["ad"], "ust": r["ust"], "cozuldu": r["cozuldu"],
+                        "kisiler": [{"ad": k["ad"], "motor": k["motor"], "acik": k["acik"]} for k in r["kisiler"]],
+                    }
+                    for r in p["odalar"]
+                ],
+            }
+            for p in data["projeler"]
+        ],
+    }
+    last = gelen_son()
+    with SISTEM_KILIT:
+        SISTEM_ONBELLEK.update(t=now, dialab=dialab, son_kopru=last)
+    return {"dialab": dialab, "son_kopru": last}
+
+
+def sistem_proje_bul(projeler: list[dict[str, Any]], proje: str) -> dict[str, Any] | None:
+    want = konular._ad_anahtar(str(proje).replace("(Geliştirme odası)", ""))
+    if not want:
+        return None
+    return next((p for p in projeler if konular._ad_anahtar(p["ad"]) == want), None)
+
+
+def sistem_hedef_satiri(projeler: list[dict[str, Any]], proje: str, oda: str = "") -> str:
+    """Proje ve oda adından ağaçtaki satır anahtarı: "o:<proje>/<oda>" ya da "p:<proje>"; bulunamazsa boş."""
+    found = sistem_proje_bul(projeler, proje)
+    if found is None:
+        return ""
+    want = konular._ad_anahtar(oda)
+    if want:
+        room = next((r for r in found["odalar"] if konular._ad_anahtar(r["ad"]) == want), None)
+        if room is not None:
+            return f"o:{found['id']}/{room['id']}"
+    return f"p:{found['id']}"
+
+
+def sistem_ad_satiri(ad: str, adlar: dict[str, dict[str, str]], insanlar: set[str], projeler: list[dict[str, Any]]) -> str:
+    """Çağrı adının ağaçtaki yeri: Dialab odasına/projesine bağlıysa onun satırı, kişi kartı varsa "h:", yoksa Claude tarafı "c:"."""
+    bound = adlar.get(ad)
+    if bound:
+        key = sistem_hedef_satiri(projeler, bound["proje"], bound["oda"])
+        if key:
+            return key
+    return f"h:{ad}" if ad in insanlar else f"c:{ad}"
+
+
+def sistem_etiket(projeler: list[dict[str, Any]], key: str) -> str:
+    """Satır anahtarından okunur ad: "Proje › Oda" (aynı oda adı iki projede olabilir, hep proje ile birlikte)."""
+    if key.startswith("o:"):
+        pid, _, rid = key[2:].partition("/")
+        project = next((p for p in projeler if p["id"] == pid), None)
+        room = next((r for r in (project["odalar"] if project else []) if r["id"] == rid), None)
+        if project and room:
+            return f"{project['ad']} › {room['ad']}"
+    if key.startswith("p:"):
+        project = next((p for p in projeler if p["id"] == key[2:]), None)
+        if project:
+            return project["ad"]
+    return key.split(":", 1)[-1]
+
+
+def sistem_gelen_baslik(path: Path) -> dict[str, Any] | None:
+    """Gelen kutusu dosyasının YALNIZ başlık satırları (Kimden, Proje, Oda, İşlem); başlık metni ve gövde okunup saklanmaz."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    key = (stat.st_mtime_ns, stat.st_size)
+    cached = SISTEM_BASLIK_ONBELLEK.get(str(path))
+    if cached and cached[0] == key:
+        return cached[1]
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            head = handle.read(900)
+    except OSError:
+        return None
+    header: dict[str, str] = {}
+    started = False
+    for line in head.replace("\r\n", "\n").split("\n"):
+        if not line.strip():
+            if started:
+                break
+            continue
+        if line.lstrip().startswith("#") and not started and not header:
+            started = True
+            continue
+        match = re.match(r"^\s*([^:\n]{1,20}):[ \t]*(.*)$", line)
+        name = konular._ad_anahtar(match.group(1)) if match else ""
+        if not match or name not in GELEN_ANAHTARLAR:
+            break
+        started = True
+        header[name] = gelen_deger(match.group(2))
+    result = {
+        "kimden": telsiz_ad(header.get("kimden", "")), "proje": header.get("proje", ""), "oda": header.get("oda", ""),
+        "islem": GELEN_ISLEMLER.get(konular._ad_anahtar(header.get("islem") or "görev"), "gorev"), "t": stat.st_mtime,
+    }
+    SISTEM_BASLIK_ONBELLEK[str(path)] = (key, result)
+    if len(SISTEM_BASLIK_ONBELLEK) > 400:
+        for old in list(SISTEM_BASLIK_ONBELLEK)[:100]:
+            SISTEM_BASLIK_ONBELLEK.pop(old, None)
+    return result
+
+
+def sistem_gelen_gorevler(inbox: Path | None) -> list[dict[str, Any]]:
+    """Köprü gelen kutusundaki görevlerin kimden/proje/oda/durumu. Telsiz defterinden gelen görevler (telsiz-… dosyaları) burada YOKTUR: onlar defterde sayılır."""
+    items: list[dict[str, Any]] = []
+    if inbox is None:
+        return items
+    for sub, state in (("", "bekliyor"), ("islendi", "islendi"), ("reddedildi", "reddedildi")):
+        folder = inbox / sub if sub else inbox
+        try:
+            files = [
+                p for p in folder.iterdir()
+                if p.is_file() and not p.is_symlink() and GELEN_AD_RE.match(p.name) and p.name != "NASIL.md" and not SISTEM_TELSIZ_GOREV_RE.match(p.stem)
+            ]
+            files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            continue
+        for path in files[:SISTEM_KOPRU_MAX]:
+            head = sistem_gelen_baslik(path)
+            if head is not None:
+                items.append({**head, "durum": state, "stem": path.stem})
+    return items
+
+
+def sistem_arsiv(folder: Path, simdi: float) -> dict[str, dict[str, Any]]:
+    """Telsiz arsiv/ klasörünün en yeni dosyaları (yalnız ayıklanır, gövde tutulmaz); kapanmış eski mesajlar akışlara sayı olarak girer."""
+    found: dict[str, dict[str, Any]] = {}
+    try:
+        files = [p for p in folder.iterdir() if TELSIZ_DOSYA_RE.match(p.name) and p.is_file() and not p.is_symlink()]
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return found
+    seen = set()
+    for path in files[:SISTEM_ARSIV_MAX]:
+        seen.add(path.name)
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        key = (stat.st_mtime_ns, stat.st_size)
+        cached = SISTEM_ARSIV_ONBELLEK.get(path.name)
+        if cached and cached[0] == key:
+            entry = cached[1]
+        else:
+            entry = None
+            if stat.st_size <= TELSIZ_DOSYA_MAX:
+                try:
+                    entry = telsiz_ayikla(path.read_text(encoding="utf-8"), path.stem)
+                except (OSError, UnicodeDecodeError, ValueError):
+                    entry = None
+                if entry is not None:
+                    entry = {k: entry[k] for k in ("no", "kimden", "kime", "tur", "tip", "ref", "zincir")}
+            SISTEM_ARSIV_ONBELLEK[path.name] = (key, entry)
+        if entry is not None:
+            found[entry["no"]] = {**entry, "zaman": stat.st_mtime, "arsiv": True}
+    for name in [n for n in SISTEM_ARSIV_ONBELLEK if n not in seen]:
+        del SISTEM_ARSIV_ONBELLEK[name]
+    return found
+
+
+def sistem_aktarmalar(iletiler: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """OLASI aktarma (kesin değil): bir ad iş/soru aldıktan sonra SISTEM_AKTARMA_SN içinde başkasına iş/soru yazdıysa üç duraklı yol sayılır.
+    Yalnız kimden/kime ve zamana bakar; mesajın ne dediğine bakmaz."""
+    items = sorted((m for m in iletiler if m["tur"] != "bilgi"), key=lambda m: m["zaman"])
+    chains: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for index, later in enumerate(items):
+        for earlier in reversed(items[:index]):
+            gap = later["zaman"] - earlier["zaman"]
+            if gap > SISTEM_AKTARMA_SN:
+                break
+            if earlier["kime"] == later["kimden"] and earlier["kimden"] not in (later["kimden"], later["kime"]):
+                key = (earlier["kimden"], later["kimden"], later["kime"])
+                row = chains.setdefault(key, {"yol": list(key), "sayi": 0, "arayla": 0, "zaman": 0.0})
+                row["sayi"] += 1
+                if later["zaman"] >= row["zaman"]:
+                    row.update(arayla=int(gap), zaman=later["zaman"])
+                break
+    ordered = sorted(chains.values(), key=lambda r: -r["zaman"])[:SISTEM_AKTARMA_MAX]
+    return [{"yol": r["yol"], "sayi": r["sayi"], "arayla": r["arayla"], "zaman": int(r["zaman"])} for r in ordered]
+
+
+def sistem_yollar(folder_text: str, state: dict[str, Any], baglar: dict[str, Any], sayac: dict[str, int], bekleyen_kopru: int) -> list[dict[str, Any]]:
+    """Ağacın "Yollar" dalı: köprü, telsiz, MCP, uyandırma, araçlar. Her biri açık/kapalı ve kısa bir cümle; MCP'nin kurulu olup olmadığı görünmez."""
+    ayar = telsiz_ayar()
+    wake = kopru_uyandir_durum()
+    tools = [konular.ARAC_KATALOG[aid]["ad"] for aid, a in arac_ayar().items() if a["acik"]]
+    kopru_ayrinti = [
+        ["Bağlı proje", str(len(baglar["baglar"]))], ["Kartsız (Onaysız)", str(len(baglar["oto"]))], ["Sohbeti paylaşılan", str(len(baglar["sohbet"]))],
+        ["Bekleyen görev", str(bekleyen_kopru)], ["Oda ve proje açabilir", "evet" if baglar["yonet"] else "hayır"], ["Ayar değiştirebilir", "evet" if baglar["ayar"] else "hayır"],
+    ]
+    return [
+        {
+            "id": "kopru", "ad": "Köprü klasörü", "acik": bool(folder_text),
+            "ozet": ("Claude projeleri bu klasöre görev bırakır, Dialab yanıt ve kayıt yazar." if folder_text else "Seçilmemiş: sohbetin altındaki Bağla düğmesi kurar."),
+            "klasor": Path(folder_text).name[:60] if folder_text else "", "ayrinti": kopru_ayrinti if folder_text else [],
+        },
+        {
+            "id": "telsiz", "ad": "Telsiz defteri", "acik": bool(folder_text),
+            "ozet": ("Projeler arası kısa mesajlar telsiz/ klasöründe numaralı dosyadır." if folder_text else "Köprü klasörü olmadan telsiz de yok."),
+            "klasor": "", "ayrinti": [
+                ["Açık mesaj", str(sayac["acik"])], ["Takılı", str(sayac["takili"])], ["Çağrı adı (Dialab odasına bağlı)", str(len(telsiz_adlar()))],
+                ["Özet uyarı", "açık" if ayar["bildirim"] else "kapalı"], ["Otomatik tekrar", "açık" if ayar["tekrar"] else "kapalı"], ["Nöbetçi", "açık" if ayar["nobetci"] else "kapalı"],
+            ] if folder_text else [],
+        },
+        {
+            "id": "mcp", "ad": "Araç olarak (MCP)", "acik": None,
+            "ozet": "Claude Code, Codex ya da Claude Desktop'a araç olarak eklenir; eklenip eklenmediğini Dialab göremez. İstekler yine gelen/ klasörüne düşer.",
+            "klasor": "", "ayrinti": [],
+        },
+        {
+            "id": "uyandir", "ad": "Uyandırma", "acik": bool(wake["kurulu"]),
+            "ozet": "Claude'a dışarıdan haber verir; adres ve jeton girilmişse açıktır." if wake["kurulu"] else "Kapalı: adres ve jeton girilmedikçe dışarıya hiçbir şey gitmez.",
+            "klasor": "", "ayrinti": [],
+        },
+        {
+            "id": "arac", "ad": "Araçlar", "acik": bool(tools),
+            "ozet": ("Açık: " + ", ".join(tools) + ".") if tools else "Hiçbir araç açık değil.",
+            "klasor": "", "ayrinti": [],
+        },
+    ]
+
+
+def sistem_payload(simdi: float | None = None) -> dict[str, Any]:
+    """GET /api/sistem: sistem ağacının verisi. Model çağrısı yok, hiçbir şey yazılmaz; yalnız ad, sayı ve durum."""
+    now = time.time() if simdi is None else simdi
+    base = sistem_dialab()
+    dialab, son_kopru = base["dialab"], base["son_kopru"]
+    projeler = dialab["projeler"]
+    baglar = kopru_baglar()
+    folder_text = kopru_ayar()["klasor"]
+    folder = telsiz_klasor()
+    adlar = telsiz_adlar()
+    cards = telsiz_roller()
+    insanlar = {ad for ad, card in cards.items() if card["insan"]}
+    state = telsiz_durum_oku()
+    copies = state["tekrarlanan"]
+
+    entries: dict[str, dict[str, Any]] = {}
+    archived: dict[str, dict[str, Any]] = {}
+    rows: list[dict[str, Any]] = []
+    if folder is not None:
+        with TELSIZ_KILIT:
+            entries, _broken = telsiz_oku(folder, now)
+        archived = sistem_arsiv(folder / TELSIZ_ARSIV, now)
+        rows = telsiz_satirlar(entries, now, None, copies)
+    by_no = {r["no"]: r for r in rows}
+    nabiz = telsiz_nabiz(state, rows, adlar, now) if folder is not None else []
+    open_rows = [r for r in rows if r["durum"] == "acik"]
+    sayac_telsiz = {"acik": len(open_rows), "takili": len([r for r in open_rows if r["seviye"] >= 2])}
+
+    inbox = Path(folder_text) / GELEN_KLASOR if folder_text else None
+    bridge = sistem_gelen_gorevler(inbox)
+    pending_bridge = sum(1 for b in bridge if b["durum"] == "bekliyor")
+
+    def satir(ad: str) -> str:
+        return sistem_ad_satiri(ad, adlar, insanlar, projeler)
+
+    flows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    rank = {"tikandi": 5, "bekliyor": 4, "ilgileniyor": 3, "yanit": 2, "bilgi": 1, "bosta": 0}
+
+    def akis(a: str, b: str, kanal: str, renk: str, acik: bool, t: float) -> None:
+        if not a or not b or a == b:
+            return
+        flow = flows.setdefault((a, b, kanal), {"a": a, "b": b, "kanal": kanal, "sayi": 0, "acik": False, "renk": "bosta", "son": 0})
+        flow["sayi"] += 1
+        flow["acik"] = flow["acik"] or acik
+        if rank.get(renk, 0) > rank.get(flow["renk"], 0):
+            flow["renk"] = renk
+        flow["son"] = max(flow["son"], int(t))
+
+    mesajlar: list[dict[str, Any]] = []
+    bridge_nos = {no for stem, no in state["gorev_no"].items() if not SISTEM_TELSIZ_GOREV_RE.match(stem)}
+    everything = {**archived, **entries}
+    lower = {no.lower(): no for no in everything}
+    forwarded = {lower.get(e["ref"].lower()) for e in everything.values() if e["tip"] == "yonlendir"}
+    iletiler: list[dict[str, Any]] = []
+    for no, entry in everything.items():
+        if entry["tip"] not in ("istek", "bilgi") or no in copies:
+            continue
+        iletiler.append({"no": no, "kimden": entry["kimden"], "kime": entry["kime"], "tur": entry["tur"], "zaman": entry["zaman"]})
+        if no in bridge_nos or no in forwarded:
+            continue  # köprü görevi köprü bölümünde, yönlendirilmiş asıl mesaj yerine kopyası (tam yol) sayılır
+        row = by_no.get(no)
+        status = row["durum"] if row else "kapandi"
+        color = row["renk"] if row else ("bilgi" if entry["tip"] == "bilgi" else "yanit")
+        age = row["gecen"] if row else int(max(0, now - entry["zaman"]))
+        chain = [entry["kimden"], *entry.get("zincir", []), entry["kime"]]
+        keys = [satir(name) for name in chain]
+        for left, right in zip(chain, chain[1:]):
+            akis(satir(left), satir(right), "telsiz", color, status == "acik", entry["zaman"])
+        stops = len(chain) - 2
+        mesajlar.append({
+            "no": no, "kanal": "telsiz", "yol": chain, "satirlar": keys, "tur": TELSIZ_TURLER.get(entry["tur"], entry["tur"]), "durum": status,
+            "renk": color, "gecen": age, "durak": stops, "dogrudan": chain[-1] if stops else "", "zaman": int(entry["zaman"]),
+        })
+    anonymous = 0
+    for item in bridge:
+        sender = item["kimden"] or "claude"
+        if not item["kimden"]:
+            anonymous += 1
+        target = sistem_hedef_satiri(projeler, item["proje"], item["oda"])
+        src = satir(sender)
+        color = {"bekliyor": "bekliyor", "islendi": "yanit", "reddedildi": "bosta"}[item["durum"]]
+        akis(src, target, "kopru", color, item["durum"] == "bekliyor", item["t"])
+        if target:
+            mesajlar.append({
+                "no": item["stem"], "kanal": "kopru", "yol": [sender, sistem_etiket(projeler, target)], "satirlar": [src, target],
+                "tur": {"gorev": "görev", "oda_ac": "oda aç", "proje_ac": "proje aç", "yonet": "ayar", "sohbet": "sohbet isteği"}.get(item["islem"], item["islem"]),
+                "durum": "acik" if item["durum"] == "bekliyor" else "kapandi", "renk": color, "gecen": int(max(0, now - item["t"])), "durak": 0, "dogrudan": "",
+                "zaman": int(item["t"]),
+            })
+    mesajlar.sort(key=lambda m: (m["durak"] == 0, -m["zaman"]))
+    paths = mesajlar[:SISTEM_YOL_MAX]
+    relays = sistem_aktarmalar(iletiler)
+
+    # Satırlar: Claude tarafı, kişiler ve Dialab'a bağlı adlar (bir odanın "çağrı adı").
+    people: dict[str, dict[str, Any]] = {}
+    bound: dict[str, list[dict[str, Any]]] = {}
+    pulse = {n["ad"]: n for n in nabiz}
+    names_seen = set(pulse)
+    for entry in everything.values():
+        if entry["tip"] in ("istek", "bilgi") and entry["no"] not in copies:
+            names_seen |= {entry["kimden"], entry["kime"], *entry.get("zincir", [])}
+    for item in bridge:
+        names_seen.add(item["kimden"] or "claude")
+    for name in sorted(names_seen):
+        key = satir(name)
+        info = pulse.get(name, {})
+        entry = {
+            "ad": name, "oku": telsiz_ad_oku(name), "rol": cards.get(name, {}).get("rol", ""), "durum": info.get("durum", "bosta"),
+            "bekleyen": info.get("bekleyen", 0), "gecen": info.get("gecen"), "son_tip": info.get("son_tip", ""),
+        }
+        if key.startswith(("o:", "p:")):
+            bound.setdefault(key, []).append({k: entry[k] for k in ("ad", "durum", "bekleyen", "gecen", "rol")})
+        else:
+            people[key] = entry
+
+    # Karışan adlar: bir Dialab odasına bağlı ad, aynı zamanda mesaj GÖNDEREN olarak görünüyorsa Claude'daki bir proje o adı kullanıyor olabilir.
+    senders = {m["kimden"] for m in iletiler}
+    warnings: list[dict[str, Any]] = []
+    for name, target in adlar.items():
+        key = sistem_hedef_satiri(projeler, target["proje"], target["oda"])
+        if key and name in senders:
+            warnings.append({
+                "tur": "karisan_ad", "satirlar": [key], "ad": name, "etiket": sistem_etiket(projeler, key),
+                "metin": f"“{name}” adı hem Dialab'daki “{sistem_etiket(projeler, key)}” odasına bağlı hem de mesaj gönderen olarak görünüyor. Claude'daki bir proje bu adı kullanıyor olabilir; karışmasın diye ikisine ayrı ad ver.",
+            })
+    if anonymous:
+        warnings.append({
+            "tur": "adsiz_gonderen", "satirlar": ["c:claude"], "sayi": anonymous,
+            "metin": f"{anonymous} görev gönderen adı yazılmadan geldi (“claude”). Hangi projenin yazdığı bilinmiyor: görevlere “Kimden:” satırı eklenmeli (MCP'de kimden alanı).",
+        })
+
+    shown_flows = sorted(flows.values(), key=lambda f: -f["son"])[:SISTEM_AKIS_MAX]
+    stops = [m for m in mesajlar if m["durak"]]
+    lines = [
+        f"{len(projeler)} Dialab projesi, {len([k for k in people if k.startswith('c:')])} Claude tarafı adı ve {len([k for k in people if k.startswith('h:')])} kişi görünüyor.",
+        f"Köprü {'açık' if folder_text else 'kapalı'}, telsiz {'açık' if folder_text else 'kapalı'}.",
+    ]
+    if stops or relays:
+        lines.append(f"{len(stops)} mesaj kayıtlı ara duraktan geçti, {len(relays)} olası aktarma var.")
+    yollar = sistem_yollar(folder_text, state, baglar, sayac_telsiz, pending_bridge)
+    projects_out = []
+    for project in projeler:
+        last = son_kopru.get(project["ad"])
+        key = f"p:{project['id']}"
+        projects_out.append({
+            **project,
+            "bagli": project["id"] in baglar["baglar"], "oto": project["id"] in baglar["oto"], "sohbet": project["id"] in baglar["sohbet"],
+            "son_kopru": {"gecen": int(max(0, now - last["t"])), "tur": last["tur"]} if last else None,
+            "adlar": bound.get(key, []),
+            "odalar": [{**room, "adlar": bound.get(f"o:{project['id']}/{room['id']}", [])} for room in project["odalar"]],
+        })
+    return {
+        "zaman": int(now),
+        "dialab": {"sef": dialab["sef"], "projeler": projects_out},
+        "claude": [v for k, v in people.items() if k.startswith("c:")],
+        "kisiler": [v for k, v in people.items() if k.startswith("h:")],
+        "yollar": yollar,
+        "akislar": shown_flows,
+        "mesajlar": paths,
+        "aktarmalar": relays,
+        "uyarilar": warnings,
+        "sayac": {
+            "dialab": len(projeler), "claude": len([k for k in people if k.startswith("c:")]),
+            "yol_acik": len([y for y in yollar if y["acik"] is True]), "yol": len([y for y in yollar if y["acik"] is not None]),
+            "ara_durak": len(stops) + len(relays), "bekleyen_kart": pending_bridge,
+        },
+        "ozet": " ".join(lines),
+    }
+
+
 class AppHandler(BaseHTTPRequestHandler):
     server_version = "YaziOdasi/1.0"
     # Yarım kalan bir bağlantı sunucu iş parçacığını sonsuza dek tutmasın.
@@ -19225,6 +19653,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/sirket":
             query = parse_qs(urlparse(self.path).query)
             self.send_json(sirket_payload(query.get("canli", [""])[-1] == "1"))
+            return
+        if path == "/api/sistem":
+            self.send_json(sistem_payload())
             return
         if path == "/api/harita":
             room = parse_qs(urlparse(self.path).query).get("oda", [""])[-1]
@@ -20796,6 +21227,7 @@ MCP_ARACLAR: dict[str, dict[str, Any]] = {
             "baslik": _MCP_YAZI,
             "oda": {**_MCP_YAZI, "description": "Boşsa ana oda"},
             "kime": _MCP_YAZI,
+            "kimden": {**_MCP_YAZI, "description": "Senin çağrı adın (küçük harf, tire). Boşsa 'claude' yazılır ve görevin hangi projeden geldiği bilinmez; hangi claude.ai projesiysen onun adını yaz"},
             "yanit": {"type": "boolean", "description": "Ekibin yanıtı köprüye yazılsın mı (varsayılan evet)"},
         },
         "zorunlu": ["proje", "gorev"],
@@ -21087,7 +21519,7 @@ def mcp_gorev_ver(args: dict[str, Any]) -> str:
     answer = args.get("yanit", True)
     if not isinstance(answer, bool):
         raise ValueError("“yanit” evet/hayır (true/false) olmalı.")
-    settings = [("İşlem", "görev"), ("Proje", project), ("Oda", mcp_deger(args, "oda")), ("Kime", mcp_deger(args, "kime")), ("Yanıt", "evet" if answer else "hayır")]
+    settings = [("İşlem", "görev"), ("Proje", project), ("Oda", mcp_deger(args, "oda")), ("Kime", mcp_deger(args, "kime")), ("Kimden", telsiz_ad(mcp_deger(args, "kimden"))), ("Yanıt", "evet" if answer else "hayır")]
     file, task = mcp_birak(settings, title, text.strip())
     return mcp_beklet(
         file,

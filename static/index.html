@@ -77,6 +77,10 @@
           <span aria-hidden="true">📻</span>
           <span>Telsiz</span>
         </button>
+        <button id="sistemButton" class="icon-button" type="button" aria-label="Sistem ağacını aç">
+          <span aria-hidden="true">🌳</span>
+          <span>Sistem</span>
+        </button>
         <button id="mapButton" class="icon-button" type="button" aria-label="Haritayı aç">
           <span aria-hidden="true">🕸</span>
           <span>Harita</span>
@@ -1482,6 +1486,45 @@
       </div>
     </aside>
 
+    <div id="sistemBackdrop" class="backdrop" hidden></div>
+    <aside id="sistemPanel" class="settings-panel sistem-panel" aria-label="Sistem ağacı" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">SİSTEM · yalnız bakmak için</p>
+          <h2>Ne nereden, hangi yoldan</h2>
+        </div>
+        <button id="closeSistem" class="close-button" type="button" aria-label="Sistem ekranını kapat">×</button>
+      </div>
+      <p id="sistemOzet" class="telsiz-ozet sistem-ozet" role="status" aria-live="polite"></p>
+      <div id="sistemUyarilar" class="sistem-uyarilar" hidden></div>
+      <div class="sirket-sayac">
+        <div class="sirket-sayi"><b>Dialab projesi</b><strong id="sistemSayacDialab">0</strong></div>
+        <div class="sirket-sayi"><b>Claude tarafı</b><strong id="sistemSayacClaude">0</strong></div>
+        <div class="sirket-sayi"><b>Açık yol</b><strong id="sistemSayacYol">0/0</strong></div>
+        <div class="sirket-sayi" id="sistemSayacDurakKutu"><b>Ara durak</b><strong id="sistemSayacDurak">0</strong></div>
+        <div class="sirket-gorunum" role="group" aria-label="Göster">
+          <button id="sistemTelsizBtn" class="ghost-button small" type="button" aria-pressed="true">Telsiz</button>
+          <button id="sistemKopruBtn" class="ghost-button small" type="button" aria-pressed="true">Köprü</button>
+          <button id="sistemOdaBtn" class="ghost-button small" type="button" aria-pressed="true">Odalar</button>
+        </div>
+      </div>
+      <div class="sistem-govde">
+        <div id="sistemCanvas" class="sistem-canvas"></div>
+        <div id="sistemSide" class="sistem-yan"></div>
+      </div>
+      <h3 class="telsiz-baslik">Son mesaj yolları</h3>
+      <ul id="sistemYollar" class="telsiz-liste"></ul>
+      <h3 id="sistemAktarmaBaslik" class="telsiz-baslik" hidden>Olası aktarmalar (kesin değil)</h3>
+      <ul id="sistemAktarma" class="telsiz-liste" hidden></ul>
+      <p class="field-hint">Telsiz defterinden ve köprü gelen kutusundan okunur; mesajın içi gösterilmez. Buraya bakmak çağrı harcamaz.</p>
+      <div class="map-legend telsiz-renkler">
+        <span class="telsiz-etiket sistem-ley telsiz">Telsiz</span>
+        <span class="telsiz-etiket sistem-ley kopru">Köprü</span>
+        <span>Akan çizgi: cevap bekleyen açık mesaj</span>
+        <span>Kırmızı: tıkandı</span>
+      </div>
+    </aside>
+
     <div id="verimBackdrop" class="backdrop" hidden></div>
     <aside id="verimPanel" class="settings-panel verim-panel" aria-label="Verimlilik" aria-hidden="true">
       <div class="settings-head">
@@ -1753,6 +1796,7 @@
     <script src="/harita.js" defer></script>
     <script src="/sirket.js" defer></script>
     <script src="/telsiz.js" defer></script>
+    <script src="/sistem.js" defer></script>
     <script src="/senaryo.js" defer></script>
     <script src="/mekan.js" defer></script>
     <script src="/resolve.js" defer></script>

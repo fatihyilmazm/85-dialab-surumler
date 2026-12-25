@@ -6547,6 +6547,7 @@ KAPI_EKRANLAR = {
     "profil": "Profil ve hesap",
     "mekan": "Mekân (3B)",
     "sirket": "Şirket",
+    "sistem": "Sistem ağacı",
 }
 _PAKET_ES = {
     "senaryo": "film", "dizi": "film", "kisafilm": "film", "reel": "reels", "kampanya": "reels",
