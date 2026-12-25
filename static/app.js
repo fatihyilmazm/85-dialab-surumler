@@ -16,6 +16,7 @@ const ui = {
   settingsMessage: document.querySelector("#settingsMessage"),
   rounds: document.querySelector("#roundsInput"),
   knowledge: document.querySelector("#knowledgeSelect"),
+  caba: document.querySelector("#cabaSelect"),
   mode: document.querySelector("#modeSelect"),
   modeNote: document.querySelector("#modeNote"),
   roles: {
@@ -3083,6 +3084,7 @@ function renderConfig(config) {
   ui.modeNote.textContent = modeDescription(ui.mode.value);
   ui.rounds.value = config.rounds;
   ui.knowledge.value = config.bilgi || "kartlar";
+  ui.caba.value = config.caba || "";
   for (const model of Object.keys(ui.roles)) ui.roles[model].value = config.roles[model];
   for (const [model, { box }] of Object.entries(modelBlocks)) box.checked = Boolean(config.katilim[model]);
   applyParticipation();
@@ -3634,6 +3636,7 @@ ui.settingsForm.addEventListener("submit", async (event) => {
   const config = {
     rounds: Number(ui.rounds.value),
     bilgi: ui.knowledge.value,
+    caba: ui.caba.value,
     calisma: ui.mode.value,
     ekstra: collectExtras(),
     katilim: Object.fromEntries(Object.entries(modelBlocks).map(([model, { box }]) => [model, box.checked])),

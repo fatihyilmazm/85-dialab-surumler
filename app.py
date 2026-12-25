@@ -150,6 +150,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "calisma": "otomatik",
     # Model seviyesi (ana yapay zekâlar): "" otomatik, "guclu", "dengeli", "hizli".
     "seviye": {"gpt": "", "claude": "", "gemini": ""},
+    # Ekibin çaba seviyesi (0.95.0): "" otomatik, "dusuk" (herkes hızlı model), "orta" (dengeli), "yuksek" (güçlü). Kişiye elle seçilen
+    # model seviyesi bunun önünde gelir; çağrı sayısı değişmez (bkz. efektif_seviye).
+    "caba": "",
     # Kişilik (ton ve tavır; görevden ayrı, en çok 600 karakter): ana yapay zekâlar için burada, adlı kişilerde
     # kendi "kisilik" alanında durur. Kullanıcı anlatır (kadro ekranı ya da Moderatör), ek çağrı yoktur.
     "kisilik": {"gpt": "", "claude": "", "gemini": ""},
@@ -394,6 +397,9 @@ def validate_config(raw: Any) -> dict[str, Any]:
         if value not in konular.SEVIYE_IDS:
             raise ValueError(f"{DISPLAY_NAMES[model]} için model seviyesi geçersiz.")
         levels[model] = value
+    effort = raw.get("caba", DEFAULT_CONFIG["caba"])
+    if not isinstance(effort, str) or effort not in konular.CABA_IDS:
+        raise ValueError("Çaba seviyesi düşük, orta, yüksek ya da otomatik olmalı.")
     raw_traits = raw.get("kisilik", {})
     if not isinstance(raw_traits, dict):
         raise ValueError("Kişilikler bir JSON nesnesi olmalı.")
@@ -443,6 +449,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
         "bilgi": knowledge,
         "calisma": mode,
         "seviye": levels,
+        "caba": effort,
         "kisilik": traits,
         "yonetici": moderator,
         "yedek": backup,
@@ -3883,6 +3890,12 @@ def model_name_for(config: dict[str, Any], engine: str, level: str) -> str:
     return konular.model_adi(config.get("modeller"), engine, level)
 
 
+def efektif_seviye(config: dict[str, Any], person_level: str, moderator_level: str) -> str:
+    """Bir kişinin bu mesajdaki model seviyesi (0.95.0): önce kullanıcının KİŞİYE elle seçtiği, sonra odanın çaba seviyesi
+    (Düşük/Orta/Yüksek), sonra Moderatör'ün seçtiği; hiçbiri yoksa "" (aracın kendi modeli). Ek çağrı yok."""
+    return person_level or konular.CABA_SEVIYE.get(config.get("caba", ""), "") or moderator_level or ""
+
+
 # ---- Mac bildirimi ---------------------------------------------------------------
 # Sayfa her saniye durumu sorarken görünür olup olmadığını da söyler. Kullanıcı sayfaya
 # bakıyorsa bildirim gösterilmez; başka bir uygulamadaysa ya da sekme kapalıysa gösterilir.
@@ -4071,6 +4084,7 @@ def cast_to_config(
                 m: mains[m]["seviye"] if m in mains else base.get("seviye", {}).get(m, "")
                 for m in MODEL_ORDER
             },
+            "caba": base.get("caba", DEFAULT_CONFIG["caba"]),
             "kisilik": {
                 m: mains[m]["kisilik"] if m in mains else base.get("kisilik", {}).get(m, "")
                 for m in MODEL_ORDER
@@ -4981,6 +4995,7 @@ def ask_moderator(
         USER_NAME,
         calisma_sor=config.get("calisma") == "otomatik",
         sesli=config.get("sesli_duzen", ""),
+        caba=config.get("caba", ""),
     )
     prompt = profile_block(moderator=True) + prompt
     with CALL_LOCK:
@@ -5072,7 +5087,7 @@ def _run_classic(job_id: str, user_message: str, config: dict[str, Any], appende
                 moderated = True
                 levels = decision["seviye"]
                 shown = {
-                    p["ad"]: p["seviye"] or levels.get(p["ad"], "")
+                    p["ad"]: efektif_seviye(config, p["seviye"], levels.get(p["ad"], ""))
                     for p in present
                     if p["ad"] in decision["kisiler"]
                 }
@@ -5312,7 +5327,7 @@ def run_speakers(
 
     def speak(person: dict[str, Any], round_number: int, history: str, mode_rule: str) -> str | None:
         """Bir kişiyi konuşturur; yanıtını odaya yazar. Hata olursa None."""
-        level = person["seviye"] or levels.get(person["ad"], "")
+        level = efektif_seviye(config, person["seviye"], levels.get(person["ad"], ""))
         planned = person["motor"]
         engine = yuk_kaydir(planned, level, bool(person["hakem"]), bool(info["directed"]))  # iş yükü ayarı (0.93.0): çağrı sayısı aynı
         if engine != planned:
@@ -5701,6 +5716,7 @@ def ask_room_moderator(
             children, budget, parent, konular.toplanti_bilgi(KONULAR_DIR, ctx().konu, ctx().oda) if ctx().konu else None
         ),
         sesli=config.get("sesli_duzen", ""),
+        caba=config.get("caba", ""),
     )
     prompt = profile_block(moderator=True) + yol_room_block() + resolve_moderator_block() + arac_moderator_block() + video_room_block() + arastirma_room_block(message) + read_notes()[:2000] + ("\n\n" if read_notes() else "") + prompt
     with CALL_LOCK:
@@ -5804,7 +5820,7 @@ def meeting(
                 else:
                     info = plan_for(message, config, only=decision["kisiler"])
                     chosen_mode = resolve_mode(config, message, info, decision["calisma"])
-                shown = {p["ad"]: p["seviye"] or levels.get(p["ad"], "") for p in present}
+                shown = {p["ad"]: efektif_seviye(config, p["seviye"], levels.get(p["ad"], "")) for p in present}
                 shown_mode = chosen_mode if config.get("calisma") == "otomatik" and len(info["plan"]) > 1 else ""
                 append_message(
                     engine,
@@ -8776,6 +8792,7 @@ AYAR_ANAHTARLARI = {
     "tur": "rounds", "turlar": "rounds", "tursayisi": "rounds", "calisma": "calisma", "calismasekli": "calisma",
     "sinir": "sinir", "cagrisiniri": "sinir", "yonetici": "yonetici", "yoneticimotor": "motor",
     "yoneticiseviye": "yonetici_seviye", "bilgi": "bilgi", "senaryobilgisi": "bilgi", "seviye": "seviye", "rol": "rol",
+    "caba": "caba", "cabaseviyesi": "caba",
 }
 VARSAYILAN_UYE_ROLU = "Odanın bir üyesisin. İstenen işe kendi uzmanlığından kısa, somut katkı ver; başkasının yazdığını tekrarlama."
 
@@ -8841,6 +8858,13 @@ def front_room_change(config: dict[str, Any], action: dict[str, Any]) -> tuple[d
         elif key == "bilgi":
             new["bilgi"] = _secim([value], 0, konular.BILGI_MODES, "Senaryo bilgisi")
             text = f"senaryo bilgisi {new['bilgi']}"
+        elif key == "caba":
+            word = konular._ad_anahtar(value)
+            wanted = {"otomatik": "", "oto": "", "yok": "", "dusuk": "dusuk", "orta": "orta", "yuksek": "yuksek"}
+            if word not in wanted:
+                raise ValueError("Çaba seviyesi düşük, orta, yüksek ya da otomatik olmalı.")
+            new["caba"] = wanted[word]
+            text = "ekibin çaba seviyesi " + (konular.CABA_KELIME.get(new["caba"]) or "otomatik")
         elif key in ("seviye", "rol"):
             who, _, what = value.partition("=")
             engine = _motor([who])
@@ -8852,7 +8876,7 @@ def front_room_change(config: dict[str, Any], action: dict[str, Any]) -> tuple[d
                 new["roles"][engine] = what.strip()
                 text = f"{DISPLAY_NAMES[engine]} rolü: {what.strip()[:60]}"
         else:
-            raise ValueError(f"'{action['ayar']}' ayarını tanımıyorum (tur, calisma, sinir, yonetici, bilgi, seviye, rol).")
+            raise ValueError(f"'{action['ayar']}' ayarını tanımıyorum (tur, calisma, sinir, yonetici, bilgi, seviye, caba, rol).")
     else:
         how = action["islem"]
         name = action["ad"].strip()

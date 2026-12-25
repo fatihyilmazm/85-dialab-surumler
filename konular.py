@@ -2696,6 +2696,37 @@ MODEL_SEVIYELERI = [
 ]
 SEVIYE_IDS = tuple(s["id"] for s in MODEL_SEVIYELERI)
 SEVIYE_AD = {s["id"]: s["ad"] for s in MODEL_SEVIYELERI}
+
+# Ekibin çaba seviyesi (0.95.0, kullanıcı 25 Ara'da sesle istedi: "çaba seviyesi, ekibin ne kadar yüksek olsun"): odanın
+# bütün kişileri için tek seçim. Mevcut model seviyelerinden birine çevrilir (yeni çağrı, yeni araç bayrağı yok); kişiye
+# elle seçilen seviye bunun önünde gelir. Boş = eskisi gibi: Moderatör açıksa o seçer, kapalıysa aracın kendi modeli.
+CABA_SECENEKLERI = [
+    {"id": "", "ad": "Otomatik", "kelime": "",
+     "aciklama": "Moderatör açıksa çabayı o seçer ve nedenini yazar; kapalıysa aracın kendi modeli çalışır."},
+    {"id": "dusuk", "ad": "Düşük", "kelime": "düşük", "seviye": "hizli",
+     "aciklama": "Herkes hızlı modelle çalışır: kısa ve basit işler, en az kredi."},
+    {"id": "orta", "ad": "Orta", "kelime": "orta", "seviye": "dengeli",
+     "aciklama": "Herkes dengeli modelle çalışır: çoğu iş için yeterli."},
+    {"id": "yuksek", "ad": "Yüksek", "kelime": "yüksek", "seviye": "guclu",
+     "aciklama": "Herkes en güçlü modelle çalışır: zor iş ve son metin; abonelik sınırı daha hızlı dolar."},
+]
+CABA_IDS = tuple(c["id"] for c in CABA_SECENEKLERI)
+CABA_SEVIYE = {c["id"]: c["seviye"] for c in CABA_SECENEKLERI if c.get("seviye")}
+CABA_KELIME = {c["id"]: c["kelime"] for c in CABA_SECENEKLERI if c["kelime"]}
+SEVIYE_CABA = {c["seviye"]: c["kelime"] for c in CABA_SECENEKLERI if c.get("seviye")}  # güçlü -> yüksek
+
+
+def caba_ozeti(kisiler: list[str], seviyeler: dict[str, str] | None) -> str:
+    """Konuşanların çabasını düz Türkçe söyler: hepsi aynıysa "yüksek", değilse "Esin düşük, Baş Yazar yüksek".
+    Seviyesi belli olmayan konuşan (aracın kendi modeli) yazılmaz; hiç seviye yoksa boş döner."""
+    seviyeler = seviyeler or {}
+    known = [(name, SEVIYE_CABA[seviyeler[name]]) for name in kisiler if seviyeler.get(name) in SEVIYE_CABA]
+    if not known:
+        return ""
+    if len(known) == len(kisiler) and len({word for _, word in known}) == 1:
+        return known[0][1]
+    return ", ".join(f"{name} {word}" for name, word in known)
+
 # Aralık 2026'da geçerli adlar. Ayarlar'da boş bırakılan kutu buradaki adı kullanır; böylece
 # uygulama güncellenince yeni adlar kendiliğinden gelir. Gemini için ad yazılmadıkça gönderilmez.
 MODEL_ADLARI = {
@@ -2839,6 +2870,7 @@ def yonetici_istemi(
     calisma_sor: bool = False,
     ek: tuple[str, str] | None = None,
     sesli: str = "",
+    caba: str = "",
 ) -> str:
     """Yöneticiye giden istem. kisiler: {ad, motor, rol, son, gerekince, sabit(seviye adı ya da '')}.
 
@@ -2846,8 +2878,16 @@ def yonetici_istemi(
     ek: moderatörlü projede (açıklama, biçim satırları): moderator_ek_istemi(); yönetici o zaman
     kullanıcıya yanıt da yazar ve alt odalara görev verir.
     sesli: sesli toplantı söz düzeni ("moderator", "soz", "herkes"); boşsa istem eskisi gibidir.
+    caba: kullanıcının odaya seçtiği çaba seviyesi ("dusuk", "orta", "yuksek"); boşsa seviyeyi yönetici seçer.
     """
     sesli_rule = sesli_toplanti_kurali(sesli)
+    caba_level = CABA_SEVIYE.get(caba, "")
+    caba_rule = (
+        f"- Kullanıcı bu odada ekibin çaba seviyesini \"{CABA_KELIME[caba]}\" seçti: SEVİYE satırında konuşan herkese "
+        f"{SEVIYE_AD[caba_level].lower()} yaz ve NEDEN'de bunu bir kelimeyle an.\n"
+        if caba_level
+        else ""
+    )
     rows = []
     for index, person in enumerate(kisiler, 1):
         notes = []
@@ -2908,14 +2948,16 @@ NASIL KARAR VERİRSİN
 - Amaç yarış değil: farklı yapay zekâların farklı güçlerini aynı işte birleştir. Aynı işi iki kişiye yaptırma.
 - Her konuşan bir çağrı harcar ve kredi sınırlıdır. Bu mesaja gerçekten katkı verecek en az kişiyi seç: basit soruya bir iki kişi, zor işe en çok üç kişi yeter; daha fazlasını yalnız kullanıcı herkesi isterse yaz. Kullanıcı herkesin konuşmasını isterse odadakilerin hepsini yaz.
 {cap}- "En sonda konuşup toparlar" notlu kişi, birden çok kişi konuşacaksa listede olsun.
-- Seviye: karar, son metin ve zor yapı işi "güçlü"; olağan katkı "dengeli"; kısa kontrol "hızlı". Seviyesini kullanıcının seçtiği kişiye seviye yazma.
+- Seviye (çaba): karar, son metin ve zor yapı işi "güçlü"; olağan katkı "dengeli"; kısa kontrol "hızlı". Seviyesini kullanıcının seçtiği kişiye seviye yazma.
+{caba_rule}- Kişileri görevlerine bakarak seç: her seçtiğin kişinin bu mesaja katacağı somut bir şey olsun; katkısını tek cümleyle söyleyemediğin kişiyi listeye alma.
+- NEDEN'i kullanıcı okuyacak ve beğenmezse değiştirmeni isteyecek: 1-2 kısa, sade cümleyle kimi neden seçtiğini, kimin önce ya da sonda konuşacağını ve çabayı neden öyle koyduğunu yaz. Kod adı ya da kip adı yazma (SEVİYE, ÇALIŞMA gibi satır adları da olmaz); "hızlı bir kontrol yeter", "zor bir karar var" gibi konuş.
 - Kullanıcıdan bir bilgi ya da karar gerekiyorsa SORU satırına yaz. Kullanıcının kendi yapması gereken bir iş varsa (dosya vermek, bir aracı çalıştırmak, seçim yapmak) GÖREV satırına yaz.
 - Kullanıcı yanıt vermeden ilerlemek boşa çağrı olacaksa KONUŞACAKLAR satırına yok yaz ve SORU satırını doldur.
 {mode_rule}{guide}{sesli_rule}
 {format_head}
 {extra_lines.splitlines()[0] + chr(10) if extra_lines else ""}KONUŞACAKLAR: listedeki adlar, aynen, virgülle (ya da yok)
 SEVİYE: ad=güçlü, ad=dengeli, ad=hızlı
-NEDEN: tek cümle
+NEDEN: 1-2 kısa cümle (kimi ya da hangi odayı, hangi düzenle ve hangi çabayla, neden)
 SORU: kullanıcıya sorun (yoksa boş bırak)
 GÖREV: kullanıcıdan istediğin iş (yoksa boş bırak)
 {mode_line}{chr(10).join(extra_lines.splitlines()[1:]) + chr(10) if extra_lines else ""}"""
@@ -3032,6 +3074,9 @@ def yonetici_notu(plan: dict, seviyeler: dict[str, str] | None = None, calisma: 
         lines.append("Bu mesajda konuşacaklar: " + ", ".join(names) + ".")
         if calisma:
             lines.append(f"Çalışma şekli: {calisma_ad(calisma)}.")
+        effort = caba_ozeti(plan.get("kisiler", []), seviyeler)
+        if effort:
+            lines.append(f"Çaba: {effort}.")
     if plan.get("neden"):
         lines.append(f"Neden: {plan['neden']}")
     if plan.get("soru"):
@@ -4153,7 +4198,8 @@ def moderator_ek_istemi(
         "- Kullanıcı seninle konuşur. YANIT satırında ona doğrudan, kısa ve sade yaz: ne anladığını ve ne "
         "yapacağını söyle (en çok 3 kısa cümle; SORU ve GÖREV de tek cümle). Basit bir soruysa kendin yanıtla; kimseyi konuşturmana gerek yok.\n"
         "- İşin bir parçası bir alt odanın alanındaysa ODA satırıyla o odaya tek cümlelik, net bir görev "
-        "ver. Gerekmiyorsa görev verme: her oda kredi harcar.\n"
+        "ver. Gerekmiyorsa görev verme: her oda kredi harcar. NEDEN satırında hangi odaya görev verdiğini ve neden "
+        "başka odaya değil o odaya verdiğini sade cümleyle yaz.\n"
         "- Ekipte eksik bir uzman ya da açılması gereken bir alt oda görürsen ÖNERİ satırına yaz; kendin "
         "ekleyemezsin, kullanıcı onaylar; sohbette yazdığın bir öneriyi tekrar yazma.\n"
         f"{budget}{above}"
@@ -4242,6 +4288,11 @@ def moderator_mesaji(plan: dict, ek: dict, seviyeler: dict[str, str] | None = No
             for name in plan["kisiler"]
         ]
         lines.append("Konuşacaklar: " + ", ".join(names) + "." + (f" Çalışma şekli: {calisma_ad(calisma)}." if calisma else ""))
+        effort = caba_ozeti(plan["kisiler"], seviyeler)
+        if effort:
+            lines.append(f"Çaba: {effort}.")
+    if plan.get("neden"):
+        lines.append(f"Neden: {plan['neden']}")
     if plan.get("soru"):
         lines.append(f"Sana soru: {plan['soru']}")
     if plan.get("gorev"):
@@ -6801,8 +6852,8 @@ HATA: sorunun kısa tarifi
   Geliştirme odasına iletir (uygulamayı geliştirmek, eksik bir özellik).
 UYE: proje adı | oda adı (boşsa ana oda) | ekle, çıkar, aç, kapat, rol, kisilik, seviye, tetik, sonda, ad, motor ya da kopyala | kişinin adı | claude, gpt ya da gemini (ekle, motor) | görev metni (ekle, rol), kişilik metni (kisilik), guclu/dengeli/hizli (seviye), konu (tetik), ac/kapat (sonda), yeni ad (ad) ya da hedef proje > oda (kopyala)
   Odanın kadrosunu sen düzenlersin; kullanıcıya "yapamıyorum" deme. Kullanıcı bir kişiyi anlatarak eğitmek ister ("Esin sabırlı olsun, kısa yazsın"): kisilik yaz. Kişiliği kullanıcının sözünden en çok 600 karakterlik, sade bir tarif yap (ton, tavır, nelere dikkat eder); görevini değiştirme. Var olana eklemek için metni + ile başlat, sıfırlamak için yok yaz. Ücretsizdir ve hemen olur. Gemini, GPT ya da Claude'u odaya eklemek için adı olarak "Gemini", "GPT" ya da "Claude" yaz. Sıradışı gibi hazır bir rolü eklerken yapay zekâ ve görev alanlarını boş bırak, hazır metni uygulama koyar. Kapalı kişi çağrılmaz, kredi harcamaz; odadaki her açık kişi mesaj başına 1 çağrıdır.
-AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir, yonetici, yonetici_motor, yonetici_seviye, bilgi, seviye ya da rol | değer
-  Odanın tur sayısını (1-10), çalışma şeklini (sirayla, bagimsiz, devir, otomatik), mesaj başına çağrı sınırını (0-50, 0 = sınırsız), yöneticisini (ac, kapat; motoru claude/gpt/gemini; seviyesi), senaryo bilgisini (kartlar, cekirdek, kapali), bir yapay zekânın seviyesini (claude=dengeli) ya da rolünü (gpt=rol metni) değiştirir.
+AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir, yonetici, yonetici_motor, yonetici_seviye, bilgi, seviye, caba ya da rol | değer
+  Odanın tur sayısını (1-10), çalışma şeklini (sirayla, bagimsiz, devir, otomatik), mesaj başına çağrı sınırını (0-50, 0 = sınırsız), yöneticisini (ac, kapat; motoru claude/gpt/gemini; seviyesi), senaryo bilgisini (kartlar, cekirdek, kapali), bir yapay zekânın seviyesini (claude=dengeli), ekibin çaba seviyesini (caba: dusuk, orta, yuksek, otomatik; herkes hızlı/dengeli/güçlü modelle çalışır, çağrı sayısı aynı kalır) ya da rolünü (gpt=rol metni) değiştirir.
   UYE ve AYAR çağrıyı artırıyorsa, kişi çıkarıyorsa ya da sınırı gevşetiyorsa kullanıcıya onay kartı çıkar (yeni çağrı sayısı yazılı); gerisi hemen yapılır. Kartın çıkacağını yanıtında kısaca söyle.
 YONET: ad | değer | değer
   Uygulamanın bütün ayarlarını ve araçlarını sen kullanırsın; kullanıcıya "Ayarlar'dan kendin yap" ya da "yapamıyorum" deme. ! işaretli olanlar (silme, kredi, yayın, yetki) kullanıcıya onay kartı çıkarır, gerisi hemen olur. Gizli anahtar ve jeton yazamazsın, sohbete de yazdırma.
