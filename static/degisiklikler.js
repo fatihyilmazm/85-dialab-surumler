@@ -2,6 +2,7 @@
 // Teknik eleman her yayında en üste bir satır ekler. Köşeli parantez içi geçerli JSON kalmalı
 // (testler okur). tur: "duzeltme" | "oneri" | "surum". kayit: GitHub hata kaydı numarası ya da null.
 window.DEGISIKLIKLER = [
+  {"surum": "0.91.0", "tarih": "2026-12-25", "tur": "surum", "ozet": "Claude'dan köprüyle gelen küçük Geliştirici işlerinde günde 3 iş sınırı kalktı: işin türüne bakılıyor (silme, ücretli servis, şifre, program kurulumu, dışarıya veri hep kartta), çağrı hakkı azalınca ya da işler üst üste başarısız olunca yeni işler kartta bekliyor ve neden tek cümleyle söyleniyor.", "katki": "Fatih", "kayit": null},
   {"surum": "0.90.3", "tarih": "2026-12-25", "tur": "duzeltme", "ozet": "Mac'te Terminal'de açılıp güven sorusunda bekleyen Claude pencerelerinin nedeni Geliştirici'nin koştuğu bir testti (gerçek pencere açma eylemini sahtelemeyi unutmuştu); test düzeldi ve Geliştirici'nin testleri artık gerçek pencere açamaz. Kullanıcının kendi onayladığı Claude penceresi değişmedi. Kredi harcamaz.", "katki": "Fatih", "kayit": null},
   {"surum": "0.90.2", "tarih": "2026-12-25", "tur": "oneri", "ozet": "Kullanım yazısında (OKU.md) tek muhatabın artık Şef adıyla anlatılıyor.", "katki": "Claude", "kayit": null},
   {"surum": "0.90.1", "tarih": "2026-12-25", "tur": "duzeltme", "ozet": "Video sesi: Mac'in konuşma tanıma izni sorulmamışsa artık videoyu seçince Mac'in izin penceresi çıkar ve ses okunur (eskiden yalnız \"Ayarlar'a git\" denirdi). Reddedilmiş izin için hangi ayara gidileceği yazılır. Kredi harcamaz.", "katki": "Fatih", "kayit": null},

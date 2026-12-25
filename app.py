@@ -5761,6 +5761,10 @@ def _gel_is(job: dict[str, Any]) -> None:
             GEL["calisiyor"] = False
             if job.get("kartsiz") and job.get("engel"):
                 gel_kopru_iade(job)  # sınır ya da giriş yüzünden başlayamayan iş günlük kartsız hakkı yemesin
+            try:
+                gel_kopru_sonuc(job)  # üst üste başarısızlık sayacı (köprüden gelen işlerin yavaşlama kuralı)
+            except OSError:
+                pass
 
 
 def _gel_is_yap(job: dict[str, Any]) -> None:
@@ -9257,57 +9261,125 @@ def _gel_baslat(args, kaynak):
     if len(text) < 20:
         raise ValueError("İş tarifi en az 20 karakter olsun.")
     publish = " Testler geçerse sürümü kendisi herkese yayınlar." if ayar["yayin"] == "otomatik" else ""
-    free = False
+    free, why = False, ""
     if kaynak == "kopru":
-        free, _why = gel_kopru_kartsiz(text)
+        free, why = gel_kopru_kartsiz(text)
+        if not free:
+            gel_kopru_haber(why)
 
     def run():
         job = gelistirici_baslat(text, "")
         if kaynak == "kopru" and free:  # iş gerçekten başladıysa sayılır (başlayamayan işi saymaz)
             say = gel_kopru_ekle()
             gel_kopru_isaretle(job)  # kodlayıcı sınırı ya da girişi yüzünden hiç başlayamazsa hak iade edilir
+            kalan = max(0, kopru_baglar()["gunluk"] - gelen_oto_sayac()["cagri"])
             kopru_yaz(
                 "islem",
                 "Geliştirici işi başladı (onaysız)",
-                f"{text[:300]}\n\nEn çok {GEL_KOPRU_CAGRI} çağrı. Bugün {say}/{GEL_KOPRU_GUNLUK} kartsız iş. "
+                f"{text[:300]}\n\nEn çok {GEL_KOPRU_CAGRI} çağrı. Bugün {say}. kartsız iş; kalan onaysız çağrı hakkı {kalan}. "
                 "Testler ve denetim temizse yayın kipine göre yayınlanır; sonucu ayrıca rapor olarak gelir.",
                 yer="",
             )
         return "başladı; durumu Geliştirme odasında"
 
-    return f"Geliştirici şu işi yapsın (kredi harcar): {text[:200]}{publish}", not free, run
+    reason = f" (Kartta çünkü: {why})" if why else ""
+    return f"Geliştirici şu işi yapsın (kredi harcar): {text[:200]}{publish}{reason}", not free, run
 
 
 # 23 Ara, kullanıcı kartta "Evet, bundan sonra hep" dedi: Claude'dan köprüyle gelen küçük Geliştirici işleri kartsız başlar.
-# Şartların HEPSİ tutmalı, biri tutmazsa iş eskisi gibi kartta bekler: Geliştirme odası köprüye bağlı ve kullanıcı onu "Onaysız"
-# işaretlemiş (varsayılan kapalı, işareti yalnız kullanıcı koyar), Geliştirici açık, tarif küçük, günde en çok GEL_KOPRU_GUNLUK iş
-# ve çağrılar günlük onaysız sınırın içinde. Geliştirici ayarları (açık, motor, yayın kipi), testler, denetim ve yayın kipi
-# değişmez; Moderatör'den gelen istek hep kartta. Bu sınırları gevşetmek "Dur ve sor" listesindedir.
+# 25 Ara 04:59 (MERKEZLAB, kullanıcı yazdı): "sınırlama koymayalım 3 kart falan saçma", "daha akıllı bir sistem olsun", "aynen":
+# günde 3 iş sınırı kalktı; yerine işin TÜRÜNE, kalan kullanım hakkına ve art arda başarısızlığa bakılır (hepsi kodla, model çağrısı yok).
+# Kartsız başlaması için şartların HEPSİ tutmalı, biri tutmazsa iş eskisi gibi kartta bekler ve kart nedenini yazar:
+#  - Geliştirme odası köprüye bağlı ve kullanıcı onu "Onaysız" işaretlemiş (varsayılan kapalı, işareti yalnız kullanıcı koyar),
+#    Geliştirici açık, tarif küçük (en çok GEL_KOPRU_TARIF_MAX karakter);
+#  - tarifte riskli bir iş türü geçmiyor: silme, ücretli servis, anahtar/şifre, program kurulumu, dışarıya veri (hep kart);
+#  - günlük onaysız çağrı sınırı (kullanıcının ayarı, varsayılan 200) dolmuyor VE hakkın dörtte biri kalmadı (yavaşlama);
+#  - son iki iş üst üste başarısız değil ve tarif az önce başarısız olanın aynısı değil (bir iş bitince, kartla onaylanan bile, düzelir).
+# Geliştirici ayarları (açık, motor, yayın kipi), testler, denetim ve yayın kipi değişmez; Moderatör'den gelen istek hep kartta.
+# Bu sınırları gevşetmek (riskli türü kartsız geçirmek, çağrı sınırını ya da yavaşlamayı kaldırmak) "Dur ve sor" listesindedir.
 GEL_KOPRU_SAYAC = "kopru_gel_sayac.json"
-GEL_KOPRU_GUNLUK = 3
 GEL_KOPRU_TARIF_MAX = 2500
 GEL_KOPRU_CAGRI = 2  # bir iş en çok bu kadar model çağrısı (kodla + bir yeniden deneme); günlük onaysız çağrı sınırından düşer
+GEL_KOPRU_YAVAS_BOLU = 4  # kalan çağrı hakkı günlük sınırın bu kadarda biri ve altına inince yeni işler kartta bekler
+GEL_KOPRU_ART_ARDA = 2  # üst üste bu kadar iş başarısız olunca yeni işler kartta bekler
+# Riskli iş türleri (yalnız tarif metnine bakar, ASCII'ye katlanmış küçük harfle; tutarsa her zaman kart): (ad, kalıp)
+GEL_KOPRU_RISK = (
+    ("silme", r"\bsil(?:\b|me|in|sin|mek|dir|ip|er)|\bdelete\b|\brm\s+-|\bkaldir|kalici olarak"),
+    ("ücretli servis", r"\bucret|\bodeme|\bfatura|\babonelik|satin al|\bpaid\b|\bbilling\b|\bpayment"),
+    ("anahtar ya da şifre", r"\bapi[ -]?(?:key|anahtar)|gizli anahtar|ozel anahtar|erisim anahtar|\bsifre|\bparola|\bjeton|\btokens?\b|\bsecret|\bcredential|\.env\b"),
+    ("program kurulumu", r"\binstall\b|\bsudo\b|yeni bagimlilik|bagimlilik (?:ekle|kur)|(?:program|yazilim|paket) (?:kur|yukle)|indir ve calistir"),
+    ("dışarıya veri", r"internete (?:gonder|yaz|cik)|disariya (?:gonder|yukle|ac)|\bupload\b|\bwebhook|\bag erisim|\bdis (?:servis|api)"),
+)
 
 
 def gel_kopru_sayac() -> dict[str, Any]:
-    """Bugün köprüden kartsız başlayan Geliştirici işleri: {gun, say}. Gün değişince sıfırlanır."""
+    """Bugün köprüden kartsız başlayan Geliştirici işleri ve işlerin sonuçları: {gun, say, art (üst üste başarısız iş), son (son
+    başarısız tarifin özeti), haber (bugün kullanıcıya söylenen yavaşlama nedenleri)}. Gün değişince sıfırlanır; eski dosya (yalnız
+    gun ve say) okunur."""
     today = time.strftime("%Y-%m-%d")
     try:
         raw = json.loads((DATA_DIR / GEL_KOPRU_SAYAC).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = {}
-    if isinstance(raw, dict) and raw.get("gun") == today and isinstance(raw.get("say"), int) and not isinstance(raw.get("say"), bool):
-        return {"gun": today, "say": max(0, raw["say"])}
-    return {"gun": today, "say": 0}
+    fresh = {"gun": today, "say": 0, "art": 0, "son": "", "haber": []}
+    if not (isinstance(raw, dict) and raw.get("gun") == today):
+        return fresh
+
+    def whole(key: str) -> int:
+        value = raw.get(key)
+        return max(0, value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    last = raw.get("son")
+    news = raw.get("haber")
+    return {
+        "gun": today, "say": whole("say"), "art": whole("art"),
+        "son": last[:16] if isinstance(last, str) else "",
+        "haber": [n for n in news if isinstance(n, str)][:4] if isinstance(news, list) else [],
+    }
+
+
+def gel_kopru_yaz(count: dict[str, Any]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / GEL_KOPRU_SAYAC, {k: count[k] for k in ("gun", "say", "art", "son", "haber")})
+
+
+def gel_kopru_ozet(text: str) -> str:
+    """Tarifin kısa parmak izi (aynı tarif tekrar verildi mi): boşluk ve büyük küçük harf farkı sayılmaz."""
+    flat = " ".join(konular.bilgi_fold(text[: konular.GELISTIRICI_ONERI_MAX]).split())
+    return hashlib.sha1(flat.encode("utf-8")).hexdigest()[:12]
+
+
+def gel_kopru_risk(text: str) -> str:
+    """Tarifte riskli bir iş türü geçiyorsa adı (silme, ücretli servis, anahtar ya da şifre, program kurulumu, dışarıya veri); yoksa boş."""
+    folded = konular.bilgi_fold(text)
+    return next((name for name, pattern in GEL_KOPRU_RISK if re.search(pattern, folded)), "")
 
 
 def gel_kopru_ekle() -> int:
     """Kartsız başlayan işi sayar ve günlük onaysız çağrı sayacına işler. Dönen: bugünkü iş sayısı."""
     count = gel_kopru_sayac()
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(DATA_DIR / GEL_KOPRU_SAYAC, {"gun": count["gun"], "say": count["say"] + 1})
+    count["say"] += 1
+    gel_kopru_yaz(count)
     gelen_oto_ekle(GEL_KOPRU_CAGRI)
-    return count["say"] + 1
+    return count["say"]
+
+
+def gel_kopru_sonuc(job: dict[str, Any]) -> None:
+    """Biten Geliştirici işinin sonucu (işi kim açmış olursa olsun): üst üste başarısız iş sayısı ve son başarısız tarif.
+    Sınır ya da giriş yüzünden başlayamayan iş ile kullanıcının durdurduğu iş başarısızlık sayılmaz."""
+    if not isinstance(job, dict) or job.get("engel"):
+        return
+    state = job.get("durum")
+    with GEL["lock"]:
+        count = gel_kopru_sayac()
+        if state == "hata":
+            count["art"] += 1
+            count["son"] = gel_kopru_ozet(str(job.get("oneri") or ""))
+        elif state in ("hazir", "onay", "yayinlandi"):
+            count["art"], count["son"] = 0, ""
+        else:
+            return
+        gel_kopru_yaz(count)
 
 
 def gel_kopru_isaretle(job: Any) -> None:
@@ -9328,7 +9400,8 @@ def gel_kopru_iade(job: dict[str, Any]) -> None:
             return
         job["iade"] = True
         count = gel_kopru_sayac()
-        atomic_write_json(DATA_DIR / GEL_KOPRU_SAYAC, {"gun": count["gun"], "say": max(0, count["say"] - 1)})
+        count["say"] = max(0, count["say"] - 1)
+        gel_kopru_yaz(count)
         auto = gelen_oto_sayac()
         atomic_write_json(
             DATA_DIR / GELEN_OTO_SAYAC,
@@ -9337,8 +9410,27 @@ def gel_kopru_iade(job: dict[str, Any]) -> None:
         _gel_adim(job, job.get("durum") or "hata", "İş başlayamadığı için bugünkü kartsız iş hakkı geri verildi.")
 
 
+def gel_kopru_haber(why: str) -> None:
+    """Yavaşlama (çağrı hakkı azaldı ya da işler üst üste başarısız) başlayınca kullanıcıya TEK cümle: nedeni bu gün için bir kez
+    Şef sohbetine yazılır, iş başına değil. Kartın kendisi her seferinde nedenini yazar."""
+    kind = "hak" if "çağrı hakkı" in why else "hata" if "üst üste" in why or "aynı tarif" in why else ""
+    if not kind:
+        return
+    with GEL["lock"]:
+        count = gel_kopru_sayac()
+        if kind in count["haber"]:
+            return
+        count["haber"].append(kind)
+        gel_kopru_yaz(count)
+    try:
+        tail = "Yarın kendiliğinden normale döner." if kind == "hak" else "Kartla onayladığın bir iş bitince normale döner."
+        front_post(f"Geliştirici işlerini yavaşlatıyorum: {why[:1].upper()}{why[1:]} {tail}")
+    except Exception:  # not yazılamadıysa iş akışı bozulmasın
+        pass
+
+
 def gel_kopru_kartsiz(text: str) -> tuple[bool, str]:
-    """Köprüden gelen Geliştirici işi kartsız başlayabilir mi? (evet mi, olmazsa nedeni)."""
+    """Köprüden gelen Geliştirici işi kartsız başlayabilir mi? (evet mi, olmazsa nedeni: kartta ve köprü raporunda yazar)."""
     state = kopru_baglar()
     open_rooms = [
         t for t in konular.list_all(KONULAR_DIR)
@@ -9348,10 +9440,19 @@ def gel_kopru_kartsiz(text: str) -> tuple[bool, str]:
         return False, "Geliştirme odası Onaysız işaretli değil."
     if len(text) > GEL_KOPRU_TARIF_MAX:
         return False, f"İş tarifi küçük değil ({GEL_KOPRU_TARIF_MAX} karakterden uzun)."
-    if gel_kopru_sayac()["say"] >= GEL_KOPRU_GUNLUK:
-        return False, f"Bugünkü {GEL_KOPRU_GUNLUK} kartsız Geliştirici işi doldu."
-    if gelen_oto_sayac()["cagri"] + GEL_KOPRU_CAGRI > state["gunluk"]:
-        return False, "Günlük onaysız çağrı sınırı dolacak."
+    risk = gel_kopru_risk(text)
+    if risk:
+        return False, f"tarifte {risk} işi geçiyor; bu tür işler her zaman kartta bekler."
+    used, daily = gelen_oto_sayac()["cagri"], state["gunluk"]
+    if used + GEL_KOPRU_CAGRI > daily:
+        return False, f"günlük onaysız çağrı sınırı dolacak ({used}/{daily})."
+    if daily - used <= daily // GEL_KOPRU_YAVAS_BOLU:
+        return False, f"bugünkü onaysız çağrı hakkının çoğu kullanıldı ({used}/{daily}); yeni işler kartta bekler."
+    count = gel_kopru_sayac()
+    if count["art"] >= GEL_KOPRU_ART_ARDA:
+        return False, f"son {count['art']} iş üst üste bitmedi; sebebine bakılana kadar yeni işler kartta bekler."
+    if count["son"] and count["son"] == gel_kopru_ozet(text):
+        return False, "bu aynı tarif az önce başarısız oldu; değiştirmeden yeniden denemek boşa çağrı harcar."
     return True, ""
 
 
@@ -16215,7 +16316,7 @@ def kopru_durum_metni() -> str:
         if topic.get("gelistirme"):
             if topic["id"] in state["oto"] and state["gunluk"] > 0:
                 lines += ["", "Bu oda uygulamayı ve kodu yönetir. Kullanıcı Onaysız işaretledi: görevin kartsız başlar (çağrı sınırları geçerli). Kodun yazılması ve yayını yine Geliştirici'nin testlerinden, denetiminden ve yayın kipinden geçer; Geliştirici ayarlarını bu yoldan değiştiremezsin.",
-                          f"Küçük bir Geliştirici işini yonet işlemiyle kartsız başlatabilirsin: YONET: gelistirici.baslat | iş tarifi (günde en çok {GEL_KOPRU_GUNLUK} iş, tarif en çok {GEL_KOPRU_TARIF_MAX} karakter, her iş en çok {GEL_KOPRU_CAGRI} çağrı; bunlar aşılırsa kullanıcının kartı beklenir)."]
+                          f"Küçük bir Geliştirici işini yonet işlemiyle kartsız başlatabilirsin: YONET: gelistirici.baslat | iş tarifi (iş sayısı sınırı yok; tarif en çok {GEL_KOPRU_TARIF_MAX} karakter, her iş en çok {GEL_KOPRU_CAGRI} çağrı). Silme, ücretli servis, anahtar ya da şifre, program kurulumu ve dışarıya veri gönderme geçen tarifler, çağrı hakkı azalınca ve üst üste başarısız işlerden sonra her iş kullanıcının kartını bekler; kart nedenini yazar."]
             else:
                 lines += ["", "Bu oda uygulamayı ve kodu yönetir: kullanıcı Onaysız işaretlemedikçe görevler kullanıcının kart onayını bekler."]
         lines.append("")
