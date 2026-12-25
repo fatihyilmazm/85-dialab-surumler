@@ -119,6 +119,8 @@ const ui = {
   modOn: document.querySelector("#modOn"),
   modEngine: document.querySelector("#modEngine"),
   modLevel: document.querySelector("#modLevel"),
+  modNote: document.querySelector("#modNote"),
+  yedek: { claude: document.querySelector("#yedekClaude"), gpt: document.querySelector("#yedekGpt"), gemini: document.querySelector("#yedekGemini") },
   capInput: document.querySelector("#capInput"),
   usageTable: document.querySelector("#usageTable"),
   usageEngines: document.querySelector("#usageEngines"),
@@ -3067,6 +3069,11 @@ function renderConfig(config) {
   ui.modEngine.value = moderator.motor || "claude";
   fillLevelSelect(ui.modLevel, moderator.seviye, "Aracın kendi modeli");
   syncModerator();
+  const engineName = ui.modEngine.selectedOptions.length ? ui.modEngine.selectedOptions[0].text : "";
+  ui.modNote.textContent = moderator.elle
+    ? `Bu odada Moderatör elle seçildi (${engineName}); Ayarlar'daki seçim değişse de bu oda aynı kalır.`
+    : `Elle seçmediğin odalarda Moderatör Ayarlar'daki seçimi izler (şimdi ${engineName}).`;
+  for (const [model, box] of Object.entries(ui.yedek)) box.checked = (config.yedek || {})[model] !== false;
   ui.capInput.value = config.sinir || 0;
   ui.notifyOn.checked = config.bildirim !== false;
   document.querySelector("#lengthSelect").value = config.uzunluk || "kisa";
@@ -3633,6 +3640,7 @@ ui.settingsForm.addEventListener("submit", async (event) => {
     roles: Object.fromEntries(Object.entries(ui.roles).map(([model, element]) => [model, element.value])),
     seviye: Object.fromEntries(Object.entries(modelBlocks).map(([model, { level }]) => [model, level.value])),
     yonetici: { acik: ui.modOn.checked, motor: ui.modEngine.value, seviye: ui.modLevel.value },
+    yedek: Object.fromEntries(Object.entries(ui.yedek).map(([model, box]) => [model, box.checked])),
     sinir: wholeNumber(ui.capInput.value),
     bildirim: ui.notifyOn.checked,
     uzunluk: document.querySelector("#lengthSelect").value,
@@ -5507,6 +5515,7 @@ const gel = {
   close: document.querySelector("#gelClose"),
   open: document.querySelector("#gelOpen"),
   motor: document.querySelector("#gelMotor"),
+  gemini: document.querySelector("#gelGemini"),
   yayin: document.querySelector("#gelYayin"),
   check: document.querySelector("#gelCheck"),
   checks: document.querySelector("#gelChecks"),
@@ -5579,6 +5588,8 @@ function renderGelChecks(items) {
 function renderGel(data) {
   const set = data.ayar || {};
   gel.open.checked = Boolean(set.acik);
+  gel.gemini.checked = Boolean(set.gemini_kod);
+  gel.motor.querySelector('option[value="gemini"]').disabled = !set.gemini_kod; // Gemini kapalıyken kodu yazan seçilemez
   gel.motor.value = set.motor || "gpt";
   gel.yayin.value = set.yayin || "elle";
   window.gelistirici = { acik: Boolean(set.acik) };
@@ -5608,6 +5619,7 @@ function renderGel(data) {
   if (job.surum) bits.push(`Sürüm: ${job.surum}`);
   if (job.cagri) bits.push(`Çağrı: ${job.cagri}`);
   if (job.veri) bits.push(`Veri: ${job.veri}`);
+  if (job.gemini) bits.push("Bu işin istemi Gemini'ye (Google) gitti");
   if (job.hata) bits.push(job.hata);
   gel.jobReport.textContent = bits.join(" · ");
   gel.jobLink.replaceChildren();
@@ -5670,6 +5682,7 @@ gel.close.addEventListener("click", closeGel);
 gel.backdrop.addEventListener("click", closeGel);
 gel.open.addEventListener("change", () => gelPost({ islem: "ayar", acik: gel.open.checked }));
 gel.motor.addEventListener("change", () => gelPost({ islem: "ayar", motor: gel.motor.value }));
+gel.gemini.addEventListener("change", () => gelPost({ islem: "ayar", gemini_kod: gel.gemini.checked }));
 gel.yayin.addEventListener("change", () => gelPost({ islem: "ayar", yayin: gel.yayin.value }));
 gel.check.addEventListener("click", () => gelPost({ islem: "kontrol" }, "Bakıyor…"));
 gel.start.addEventListener("click", async () => {

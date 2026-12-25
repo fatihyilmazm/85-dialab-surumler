@@ -133,6 +133,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "kisilik": {"gpt": "", "claude": "", "gemini": ""},
     # Yönetici (moderatör): her mesajda kimin konuşacağını ve seviyeyi seçer (+1 çağrı).
     "yonetici": {"acik": False, "motor": "claude", "seviye": "guclu"},
+    # Yedek (0.90.0): hangi yapay zekâlar, bir başkasının limiti dolunca ya da girişi reddedilince onun yerine geçebilir.
+    # Varsayılan hepsi açık (0.87.0'daki davranış); kapatılan yapay zekâ yalnız kendi rolünü yapar, başkasının işini almaz.
+    "yedek": {"gpt": True, "claude": True, "gemini": True},
     # Mesaj başına çağrı sınırı (0 = yok): aşılacaksa çalışmadan önce kullanıcıya sorulur.
     "sinir": 0,
     # Kullanıcının yazdığı model adları (boş = konular.MODEL_ADLARI'ndaki hazır ad).
@@ -349,6 +352,17 @@ def validate_config(raw: Any) -> dict[str, Any]:
         or moderator["seviye"] not in konular.SEVIYE_IDS
     ):
         raise ValueError("Yönetici ayarı geçersiz.")
+    if isinstance(raw_mod.get("elle"), bool):  # odanın Moderatör'ü elle mi seçildi (0.90.0); yoksa eski kayıt: moderator_izler karar verir
+        moderator["elle"] = raw_mod["elle"]
+    raw_backup = raw.get("yedek", {})
+    if not isinstance(raw_backup, dict):
+        raise ValueError("Yedek ayarı bir JSON nesnesi olmalı.")
+    backup: dict[str, bool] = {}
+    for model in MODEL_ORDER:
+        value = raw_backup.get(model, DEFAULT_CONFIG["yedek"][model])
+        if not isinstance(value, bool):
+            raise ValueError(f"{DISPLAY_NAMES[model]} için yedek ayarı açık/kapalı olmalı.")
+        backup[model] = value
     cap = raw.get("sinir", 0)
     if isinstance(cap, bool) or not isinstance(cap, int) or not 0 <= cap <= MAX_CALL_CAP:
         raise ValueError(f"Mesaj başına çağrı sınırı 0 ile {MAX_CALL_CAP} arasında bir tam sayı olmalı.")
@@ -371,6 +385,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
         "seviye": levels,
         "kisilik": traits,
         "yonetici": moderator,
+        "yedek": backup,
         "sinir": cap,
         "modeller": konular.model_adlari_dogrula(raw.get("modeller")),
         "bildirim": notify,
@@ -404,12 +419,42 @@ def _room_config() -> dict[str, Any] | None:
 
 
 # Odaya göre değişmeyen ayarlar: her zaman genel ayardaki değer geçerlidir.
-GENERAL_ONLY = ("modeller", "bildirim", "uzunluk", "oto_guncelle")
+GENERAL_ONLY = ("modeller", "bildirim", "uzunluk", "oto_guncelle", "yedek")
+
+
+def moderator_elle_isaretle(body: Any) -> Any:
+    """Odanın kendi ayarı kaydedilirken (0.90.0): Moderatör'ün yapay zekâsını kullanıcı o odada DEĞİŞTİRDİYSE `elle` işaretlenir
+    (Ayarlar'daki seçim sonradan değişse de korunur); değiştirmediyse odanın şimdiki durumu (izliyor ya da elle) aynen kalır."""
+    mod = body.get("yonetici") if isinstance(body, dict) else None
+    if not isinstance(mod, dict):
+        return body
+    before = load_effective_config()["yonetici"]
+    elle = True if mod.get("motor") != before["motor"] else bool(before.get("elle"))
+    return {**body, "yonetici": {**mod, "elle": elle}}
+
+
+def moderator_izler(room_mod: dict[str, Any]) -> bool:
+    """Odanın Moderatör'ü Ayarlar'daki yapay zekâ seçimini izler mi (0.90.0)? Kullanıcı o odada elle seçtiyse (`elle`) izlemez.
+    İşaretsiz eski kayıtta odalara Claude sabit yazılıyordu: Claude ise seçim elle sayılmaz (izler), başka bir yapay zekâ
+    ise kullanıcı elle seçmiştir (korunur)."""
+    elle = room_mod.get("elle")
+    if isinstance(elle, bool):
+        return not elle
+    return room_mod.get("motor", "claude") == "claude"
 
 
 def _with_general_fields(room: dict[str, Any] | None, general: dict[str, Any]) -> dict[str, Any] | None:
-    """Model adları ve bildirim odaya göre değişmez: genel ayardaki değer geçerlidir."""
-    return None if room is None else {**room, **{key: general[key] for key in GENERAL_ONLY}}
+    """Model adları ve bildirim odaya göre değişmez: genel ayardaki değer geçerlidir. Moderatör'ün yapay zekâsı da elle
+    seçilmediyse genel seçimdir (0.90.0)."""
+    if room is None:
+        return None
+    merged = {**room, **{key: general[key] for key in GENERAL_ONLY}}
+    mod = merged["yonetici"]
+    if moderator_izler(mod):
+        merged["yonetici"] = {**mod, "motor": general["yonetici"]["motor"], "elle": False}
+    else:
+        merged["yonetici"] = {**mod, "elle": True}
+    return merged
 
 
 def load_effective_config() -> dict[str, Any]:
@@ -434,6 +479,7 @@ def atomic_write_json(path: Path, data: Any) -> None:
 
 def save_config(raw: Any) -> dict[str, Any]:
     config = validate_config(raw)
+    config["yonetici"].pop("elle", None)  # genel ayardaki Moderatör "seçilen"dir; elle işareti yalnız odanın kendi ayarında olur
     with file_lock:
         atomic_write_json(CONFIG_FILE, config)
     return config
@@ -2755,12 +2801,25 @@ def giris_serbest(model: str) -> None:
         limit_kalk(model)
 
 
+def yedek_izni(model: str) -> bool:
+    """Ayarlar'da bu yapay zekâ "yedek olarak kullanılabilir" mi (0.90.0; varsayılan evet). Ayar okunamazsa evet: devir susmasın."""
+    try:  # yalnız okur (dosya yoksa yazmaz): her model çağrısında çalışır
+        with file_lock:
+            raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
+        backup = raw.get("yedek") if isinstance(raw, dict) else None
+        return not (isinstance(backup, dict) and backup.get(model) is False)
+    except (OSError, ValueError):
+        return True
+
+
 def limit_yedegi(model: str, hari: set[str]) -> str | None:
-    """Limiti dolan yapay zekânın yerine geçecek: kurulu, girişi olan, limiti dolmamış ilk model."""
+    """Limiti dolan yapay zekânın yerine geçecek: kurulu, girişi olan, limiti dolmamış, yedek olarak kapatılmamış ilk model."""
     available = command_availability()
     for candidate in LIMIT_YEDEK_SIRA:
         info = available.get(candidate) or {}
         if candidate == model or candidate in hari or not info.get("available"):
+            continue
+        if not yedek_izni(candidate):
             continue
         if info.get("giris") == "girissiz" or limit_aktif(candidate):
             continue
@@ -2870,7 +2929,8 @@ def onerilen_motor() -> str | None:
         chosen = load_config()["yonetici"]["motor"]
     except RuntimeError:
         chosen = ""
-    order = list(dict.fromkeys(m for m in (chosen, "claude", "gpt", "gemini") if m in MODEL_ORDER))
+    # Seçilen her zaman sırada; öbürleri yalnız yedek olarak kapatılmadıysa (0.90.0)
+    order = list(dict.fromkeys(m for m in (chosen, "claude", "gpt", "gemini") if m in MODEL_ORDER and (m == chosen or yedek_izni(m))))
     installed = [m for m in order if (available.get(m) or {}).get("available")]
     return next((m for m in installed if motor_hazir(available, m)), installed[0] if installed else None)
 
@@ -3178,6 +3238,7 @@ def cast_to_config(
                 for m in MODEL_ORDER
             },
             "yonetici": base.get("yonetici", DEFAULT_CONFIG["yonetici"]),
+            "yedek": base.get("yedek", DEFAULT_CONFIG["yedek"]),
             "sinir": base.get("sinir", 0),
             "modeller": base.get("modeller"),
             "bildirim": base.get("bildirim", True),
@@ -3478,7 +3539,7 @@ def yol_build(body: dict[str, Any], topic: str | None = None, activate: bool = T
         except (OSError, UnicodeDecodeError):
             reuse = None
     general = load_config()
-    base = {**general, "calisma": "otomatik"}
+    base = {**general, "calisma": "otomatik", "yonetici": {**general["yonetici"], "elle": False}}  # yeni odalar Ayarlar'daki seçimi izler
     genre = konular.yol_tur(answers["ne"], answers["nerede"])
     claude_ile = yol_gpt_yerine_claude()
     stages = []
@@ -5071,8 +5132,8 @@ def setup_main_room(topic: str, room: str) -> None:
         **general,
         "calisma": "sirayla",
         "sinir": general.get("sinir") or MAIN_SINIR,
-        # Moderatör, kullanıcının Ayarlar'da seçtiği yapay zekâdır (varsayılan Claude); odalara Claude sabitlenmez (0.86.0)
-        "yonetici": {"acik": True, "motor": general["yonetici"]["motor"], "seviye": "guclu"},
+        # Moderatör, kullanıcının Ayarlar'da seçtiği yapay zekâdır (varsayılan Claude), seçim değişince oda da izler (0.87.0, 0.90.0)
+        "yonetici": {"acik": True, "motor": general["yonetici"]["motor"], "seviye": "guclu", "elle": False},
     }
     config, titles = cast_to_config(konular.ana_oda_ekibi(), base)
     chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
@@ -5084,7 +5145,7 @@ def setup_child_room(topic: str, parent: str | None, name: str, purpose: str, me
     """Hazır ekipli alt oda (moderatörü dengeli seviyede)."""
     room = konular.create_room(KONULAR_DIR, topic, name, parent)
     general = load_config()
-    base = {**general, "calisma": "otomatik", "yonetici": {"acik": True, "motor": general["yonetici"]["motor"], "seviye": "dengeli"}}
+    base = {**general, "calisma": "otomatik", "yonetici": {"acik": True, "motor": general["yonetici"]["motor"], "seviye": "dengeli", "elle": False}}
     config, titles = cast_to_config(members, base)
     chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
     konular.kadro_save(konular.kadro_path(chat), purpose, titles, hazir=True, tur=tur)
@@ -5262,7 +5323,7 @@ GELISTIRICI_KIMLIK = ["-c", "user.name=85 Dialab Geliştirici", "-c", "user.emai
 GELISTIRICI_DOGRULA_BEKLE = int(os.environ.get("AI_CHAT_GELISTIRICI_DOGRULA_BEKLE") or 360)
 GELISTIRICI_DOGRULA_DENEME = 3
 GELISTIRICI_DOGRULA_GET = None  # deneme ortamı: dosyaları yerelden okur (None: gerçek güncelleyici indirmesi)
-GELISTIRICI_VARSAYILAN = {"acik": False, "motor": "gpt", "yayin": "elle"}
+GELISTIRICI_VARSAYILAN = {"acik": False, "motor": "gpt", "yayin": "elle", "gemini_kod": False}
 GELISTIRICI_KOMUTLAR: dict[str, list[str]] = {
     # Codex: yalnız çalışma klasörüne yazar, internet yok. Claude: yalnız dosya ve python3 araçları, web yok.
     "gpt": _command_from_env(
@@ -5276,6 +5337,14 @@ GELISTIRICI_KOMUTLAR: dict[str, list[str]] = {
             "--disallowedTools", "WebFetch", "WebSearch",
             "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", "Bash(python3:*)", "Bash(git diff:*)", "Bash(git status:*)",
         ],
+    ),
+    # Gemini (Antigravity `agy`, 0.90.0): yalnız kullanıcı Geliştirici ayarında "Gemini de kod yazsın"ı açarsa kullanılır (varsayılan kapalı).
+    # `accept-edits`: yalnız çalışma klasöründeki dosya düzenlemeleri kendiliğinden onaylanır, komut ve öbür izinler istenir (başsız çalışmada
+    # kimse cevaplamaz, yani verilmez); `--sandbox` işletim sistemi kısıtıdır (yoksa etkisiz). `--dangerously-skip-permissions` KULLANILMAZ.
+    # Gerçek agy ile başsız düzenleme DENENMEDİ.
+    "gemini": _command_from_env(
+        "gelistirici_gemini",
+        ["agy", "--mode", "accept-edits", "--sandbox", "--input-format", "stream-json", "--output-format", "stream-json"],
     ),
 }
 GEL = {"is": None, "lock": threading.RLock(), "iptal": threading.Event(), "surec": None, "calisiyor": False}
@@ -5294,7 +5363,9 @@ def gelistirici_ayar() -> dict[str, Any]:
     if isinstance(raw, dict):
         if isinstance(raw.get("acik"), bool):
             result["acik"] = raw["acik"]
-        if raw.get("motor") in konular.GELISTIRICI_MOTORLAR:
+        if isinstance(raw.get("gemini_kod"), bool):  # eski dosyada anahtar yok = kapalı
+            result["gemini_kod"] = raw["gemini_kod"]
+        if raw.get("motor") in konular.GELISTIRICI_MOTORLAR and (raw["motor"] != "gemini" or result["gemini_kod"]):
             result["motor"] = raw["motor"]
         if raw.get("yayin") in konular.GELISTIRICI_YAYIN:
             result["yayin"] = raw["yayin"]
@@ -5309,9 +5380,17 @@ def gelistirici_ayar_yaz(raw: Any) -> dict[str, Any]:
         if not isinstance(raw["acik"], bool):
             raise ValueError("Açık/kapalı değeri geçersiz.")
         current["acik"] = raw["acik"]
+    if "gemini_kod" in raw:
+        if not isinstance(raw["gemini_kod"], bool):
+            raise ValueError("Açık/kapalı değeri geçersiz.")
+        current["gemini_kod"] = raw["gemini_kod"]
+        if not raw["gemini_kod"] and current["motor"] == "gemini":
+            current["motor"] = GELISTIRICI_VARSAYILAN["motor"]  # kapatınca kod yazan Gemini kalmaz
     if "motor" in raw:
         if raw["motor"] not in konular.GELISTIRICI_MOTORLAR:
             raise ValueError("Geliştirici motoru geçersiz.")
+        if raw["motor"] == "gemini" and not current["gemini_kod"]:
+            raise ValueError("Gemini'nin kod yazması kapalı. Önce 'Gemini de kod yazsın'ı aç.")
         current["motor"] = raw["motor"]
     if "yayin" in raw:
         if raw["yayin"] not in konular.GELISTIRICI_YAYIN:
@@ -5525,11 +5604,14 @@ def gelistirici_baslat(oneri: Any, seviye: Any = "") -> dict[str, Any]:
 
 
 def _gel_yedegi(hari: set[str]) -> str | None:
-    """Kodlayıcı sınırı dolunca ya da girişi reddedilince devralacak öbür kodlayıcı (yalnız Geliştirici'ye izinli olanlar: GPT, Claude).
-    Kurulu, girişi reddedilmemiş ve limiti dolmamış olmalı. Gemini kod yazamaz: bkz. AGENTS.md "Devralma"."""
+    """Kodlayıcı sınırı dolunca ya da girişi reddedilince devralacak öbür kodlayıcı (GPT, Claude; Gemini yalnız Geliştirici ayarında
+    "Gemini de kod yazsın" açıksa ve en sonda). Kurulu, girişi reddedilmemiş, limiti dolmamış ve yedek olarak kapatılmamış olmalı."""
     status = command_availability()
-    for candidate in konular.GELISTIRICI_MOTORLAR:
-        if candidate in hari or shutil.which(GELISTIRICI_KOMUTLAR[candidate][0]) is None:
+    gemini_acik = bool(gelistirici_ayar().get("gemini_kod"))
+    for candidate in konular.GELISTIRICI_MOTORLAR:  # sıra: GPT, Claude, en sonda Gemini (yalnız kullanıcı Geliştirici'de açtıysa)
+        if candidate == "gemini" and not gemini_acik:
+            continue
+        if candidate in hari or shutil.which(GELISTIRICI_KOMUTLAR[candidate][0]) is None or not yedek_izni(candidate):
             continue
         if (status.get(candidate) or {}).get("giris") == "girissiz" or limit_aktif(candidate):
             continue
@@ -5542,7 +5624,7 @@ def _gel_engel_mesaji(motor: str, neden: str) -> str:
     ad = DISPLAY_NAMES[motor]
     if neden == "giris":
         return (
-            f"{ad} girişi geçersiz görünüyor ve devralacak bağlı başka kodlayıcı (GPT ya da Claude) yok; iş başlamadı. "
+            f"{ad} girişi geçersiz görünüyor ve devralacak başka kodlayıcı (GPT ya da Claude: bağlı ve Ayarlar'da yedek olarak açık olmalı) yok; iş başlamadı. "
             "Ayarlar › Yapay zekâ bağlantıları'ndan yeniden giriş yap, sonra işi yeniden ver."
         )
     with LIMIT_LOCK:
@@ -5594,6 +5676,19 @@ def _gel_kodla_bir(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tu
     if shutil.which(command[0]) is None:
         return False, f"'{command[0]}' bulunamadı. Ayarlar › Yapay zekâ bağlantıları'ndan bağla.", ""
     prompt = konular.gelistirici_istem(job["oneri"], onceki_hata)
+    stdin_text = prompt
+    if motor == "gemini":
+        # Gemini'ye (Google, ücretsiz plan) YALNIZ iş tarifi ve depo kodu gider: sohbet, belge, profil istemde hiç yoktur.
+        # İstemde şifre, anahtar ya da jeton gibi görünen bir şey varsa istem HİÇ gitmez (ek model çağrısı yok, yedeğe de geçmez).
+        sebep = konular.gemini_istem_gizli(prompt)
+        if sebep:
+            return False, f"Kod işi Gemini'ye gitmedi: istemde {sebep} var. İş tarifinden çıkarıp yeniden ver.", ""
+        if not job.get("gemini"):
+            job["gemini"] = True  # iş kaydında görünür: bu işin istemi Gemini'ye gitti
+            _gel_adim(job, "kod", "Kod işi Gemini'ye gidiyor: iş tarifi ve depo kodu Google'a gider (ücretsiz planda ürün geliştirmede "
+                      "kullanılabilir ve insanlar inceleyebilir). Testleri ve denetimi yine uygulama yapar.")
+        if is_stream_json(command):
+            stdin_text = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
     with CALL_LOCK:
         CALLS["toplam"] += 1
     extend_path()
@@ -5606,7 +5701,7 @@ def _gel_kodla_bir(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tu
         return False, f"{command[0]} başlatılamadı: {exc}", ""
     GEL["surec"] = process
     try:
-        stdout, stderr = process.communicate(prompt, timeout=GELISTIRICI_ZAMAN)
+        stdout, stderr = process.communicate(stdin_text, timeout=GELISTIRICI_ZAMAN)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -5623,6 +5718,11 @@ def _gel_kodla_bir(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tu
         detail = (stderr or stdout or "").strip()[-600:]
         reason = engel_nedeni(ModelResult(ok=False, kind="exit", error=detail))
         return False, f"Kodlayıcı hata kodu {process.returncode} ile kapandı: {detail}" + baglanti_ipucu(motor, detail), reason
+    if motor == "gemini" and is_stream_json(command):  # agy olay satırları yazar: yanıt `result` olayındadır
+        stdout, problem = stream_json_answer(stdout or "")
+        if problem or not stdout:
+            detail = problem or "Gemini yanıt yazmadan bitti."
+            return False, f"Kodlayıcı hata verdi: {detail}" + baglanti_ipucu(motor, detail), engel_nedeni(ModelResult(ok=False, kind="exit", error=detail))
     short = (stdout or "").strip()  # araç 0 koduyla çıkıp yanıt yerine limit ya da giriş uyarısı yazmış olabilir
     if konular.limit_cevabi_mi(short) or konular.giris_cevabi_mi(short):
         return False, short, engel_nedeni(ModelResult(ok=False, kind="exit", error=short))
@@ -7719,7 +7819,7 @@ def front_meeting(action: dict[str, Any], made: dict[str, str]) -> str:
         else:
             room = konular.create_room(KONULAR_DIR, topic["id"], name)
             base = {**load_config(), "calisma": kind["calisma"]}
-            base["yonetici"] = {**base["yonetici"], "acik": True}  # toplantıda söz vermeyi moderatör yapar
+            base["yonetici"] = {**base["yonetici"], "acik": True, "elle": False}  # toplantıda söz vermeyi moderatör yapar; seçimi izler
             config, titles = cast_to_config(members, base)
             chat = konular.paths(KONULAR_DIR, topic["id"], room)["chat"]
             konular.kadro_save(konular.kadro_path(chat), konular.toplanti_amac(kind["id"], agenda), titles, hazir=True, tur="")
@@ -7871,6 +7971,7 @@ def front_room_change(config: dict[str, Any], action: dict[str, Any]) -> tuple[d
         elif key in ("motor", "yonetici_seviye"):
             if key == "motor":
                 new["yonetici"]["motor"] = _motor([value])
+                new["yonetici"]["elle"] = True  # bu odada elle seçildi: Ayarlar'daki seçim değişse de korunur
                 text = f"yönetici {DISPLAY_NAMES[new['yonetici']['motor']]}"
             else:
                 new["yonetici"]["seviye"] = _secim([value], 0, konular.SEVIYE_IDS[1:], "Seviye")
@@ -8222,6 +8323,18 @@ def _sef_nobet(args, kaynak):
         else "Şef hata çıkınca odalara çağrı harcamadan yalnız kısa not yazsın"
     )
     return text, on, lambda: sef_yaz(nobet=on)
+
+
+def _yedek_ayari(args, kaynak):
+    engine = _motor(args)
+    on = _acik(args, 1)
+    text = (
+        f"{DISPLAY_NAMES[engine]}, başkasının limiti dolunca ya da girişi reddedilince onun yerine geçebilsin"
+        if on
+        else f"{DISPLAY_NAMES[engine]} yalnız kendi rolünü yapsın, başkasının yerine geçmesin"
+    )
+    # Açmak, işin metninin başka bir yapay zekâya gidebilmesi demektir: kart ister. Kapatmak kısıtlar: kartsız.
+    return text, on and not load_config()["yedek"][engine], lambda: _genel_yaz(yedek={**load_config()["yedek"], engine: on})
 
 
 def _guncelle_kontrol(args, kaynak):
@@ -8874,14 +8987,17 @@ def _gizli(args, kaynak):
 
 
 def _gel_ayar(args, kaynak):
-    field = _secim(args, 0, ("acik", "motor", "yayin"), "Geliştirici ayarı")
-    if field == "acik":
+    field = _secim(args, 0, ("acik", "motor", "yayin", "gemini_kod"), "Geliştirici ayarı")
+    if field in ("acik", "gemini_kod"):
         value: Any = _acik(args, 1)
     elif field == "motor":
         value = _secim(args, 1, konular.GELISTIRICI_MOTORLAR, "Motor")
+        if value == "gemini" and not gelistirici_ayar().get("gemini_kod"):
+            raise ValueError("Gemini'nin kod yazması kapalı; önce gemini_kod açılmalı.")
     else:
         value = _secim(args, 1, konular.GELISTIRICI_YAYIN, "Yayın kipi")
-    wide = (field == "acik" and value) or (field == "yayin" and value == "otomatik")
+    # Gemini'ye kod işi vermek istemi Google'a gönderir: açmak ve Gemini'yi seçmek kart bekler, kapatmak kartsız.
+    wide = (field in ("acik", "gemini_kod") and value) or (field == "yayin" and value == "otomatik") or (field == "motor" and value == "gemini")
     return f"Geliştirici {field}: {value}", bool(wide), lambda: gelistirici_ayar_yaz({field: value}) and None
 
 
@@ -9674,6 +9790,7 @@ _yonet("uygulama.model", "claude|gpt|gemini, guclu|dengeli|hizli, ad", _model_ad
 _yonet("uygulama.sef", "claude|gpt|gemini", _sef_motoru, ayricalik=True)
 _yonet("uygulama.sef_baslat", "ac|kapat", _sef_baslat, ayricalik=True)
 _yonet("uygulama.sef_nobet", "ac|kapat", _sef_nobet, ayricalik=True)
+_yonet("uygulama.yedek", "claude|gpt|gemini, ac|kapat", _yedek_ayari, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
 _yonet("uygulama.guncelle_uygula", "", _guncelle_uygula, risk="o")
 _yonet("uygulama.klasor_ac", "", _klasor_ac)
@@ -9730,7 +9847,7 @@ _yonet("telsiz.tekrar", "no ya da sonu: 2301-01", _telsiz_tekrar, risk="o")
 _yonet("telsiz.devret", "no, yeni ad", _telsiz_devret, risk="o")
 _yonet("yedek.simdi", "", _yedek_simdi, ayricalik=True)
 _yonet("yedek.durum", "", _yedek_durum, okuma=True)
-_yonet("gelistirici.ayar", "acik|motor|yayin, değer", _gel_ayar, ayricalik=True)
+_yonet("gelistirici.ayar", "acik|motor|yayin|gemini_kod, değer", _gel_ayar, ayricalik=True)
 _yonet("gelistirici.iptal", "", _gel_iptal)
 _yonet("gelistirici.yayinla", "", _gel_yayinla, risk="o")
 _yonet("belge.ekle", "proje", _belge_ekle)
@@ -10937,7 +11054,7 @@ def haftalik_kur(
                 "calisma": "sirayla",
                 "bilgi": "kapali",
                 "sinir": sinir,
-                "yonetici": {**DEFAULT_CONFIG["yonetici"], "acik": False},
+                "yonetici": {**DEFAULT_CONFIG["yonetici"], "acik": False, "elle": False},
             }
             config, titles = cast_to_config(cast, base)
             chat = konular.paths(KONULAR_DIR, topic_id, room)["chat"]
@@ -18532,7 +18649,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 if scope == "oda":
                     if not has_room:
                         raise ValueError("Seçili oda yok.")
-                    config = validate_config(body)
+                    config = validate_config(moderator_elle_isaretle(body))
                     with file_lock:
                         konular.set_room_config(KONULAR_DIR, ACTIVE["konu"], ACTIVE["oda"], config)
                     # Model adları ve bildirim her odada aynıdır: genel ayara yazılır.

@@ -831,6 +831,14 @@
               <select id="modLevel"></select>
             </label>
           </div>
+          <small id="modNote" class="as-note"></small>
+          <div class="field check-field" id="yedekAlan">
+            <span>Başkasının yerine geçebilsin</span>
+            <span class="check-line"><input id="yedekClaude" type="checkbox" /> Claude</span>
+            <span class="check-line"><input id="yedekGpt" type="checkbox" /> GPT</span>
+            <span class="check-line"><input id="yedekGemini" type="checkbox" /> Gemini</span>
+            <small>Bir yapay zekânın limiti dolunca ya da girişi reddedilince işi bağlı öbürleri devralır. Burada kapattığın yapay zekâ yalnız kendi rolünü yapar, başkasının yerine geçmez. Gemini'nin ücretsiz planında yazdıkların Google tarafından ürün geliştirmede kullanılabilir; gizli işlerde Gemini'yi kapat. Bu ayar bütün odalar için geçerlidir.</small>
+          </div>
           <label class="field compact-field">
             <span>Mesaj başına çağrı sınırı</span>
             <input id="capInput" type="number" min="0" max="50" />
@@ -1517,8 +1525,11 @@
             <select id="gelMotor" aria-label="Kodu yazan yapay zekâ">
               <option value="gpt">ChatGPT (Codex)</option>
               <option value="claude">Claude</option>
+              <option value="gemini" disabled>Gemini</option>
             </select>
           </label>
+          <span class="check-line"><input id="gelGemini" type="checkbox" /> Gemini de kod yazsın</span>
+          <p class="field-hint">Kapalı gelir. GPT ve Claude önce denenir; ikisi de doluysa iş Gemini'ye geçer. Açınca kod işinin tarifi ve depo kodu Google'a gider; Google'ın ücretsiz planında yazılanlar ürün geliştirmede kullanılabilir ve insanlar inceleyebilir. Sohbetlerin, belgelerin, şifre ve anahtarların gitmez; şifre gibi görünen bir metin varsa iş hiç gitmez. Testleri ve denetimi yine uygulama yapar. İş kaydında Gemini'ye gittiği yazar.</p>
           <label class="field compact-field">
             <span>Hazır olunca</span>
             <select id="gelYayin" aria-label="Yayın kipi">
