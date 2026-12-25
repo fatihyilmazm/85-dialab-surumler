@@ -9,6 +9,10 @@
   --gpt: #73d9a0;
   --claude: #e19b6b;
   --gemini: #86aef2;
+  --yerel: #b79cf0;
+  --gemini_api: #6fc7d6;
+  --groq: #e6c35c;
+  --deepseek: #e58fb0;
   --danger: #ec7d75;
   --shadow: 0 22px 70px rgba(0, 0, 0, 0.34);
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
@@ -215,6 +219,14 @@ h2 { letter-spacing: -0.03em; }
 .message.claude strong { color: var(--claude); }
 .message.gemini .avatar { background: var(--gemini); }
 .message.gemini strong { color: var(--gemini); }
+.message.yerel .avatar { background: var(--yerel); }
+.message.yerel strong { color: var(--yerel); }
+.message.gemini_api .avatar { background: var(--gemini_api); }
+.message.gemini_api strong { color: var(--gemini_api); }
+.message.groq .avatar { background: var(--groq); }
+.message.groq strong { color: var(--groq); }
+.message.deepseek .avatar { background: var(--deepseek); }
+.message.deepseek strong { color: var(--deepseek); }
 
 .composer-wrap {
   position: sticky;
@@ -474,6 +486,10 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .dot.motor-gpt { background: var(--gpt); }
 .dot.motor-claude { background: var(--claude); }
 .dot.motor-gemini { background: var(--gemini); }
+.dot.motor-yerel { background: var(--yerel); }
+.dot.motor-gemini_api { background: var(--gemini_api); }
+.dot.motor-groq { background: var(--groq); }
+.dot.motor-deepseek { background: var(--deepseek); }
 .dot.motor-fatih { background: var(--fatih); }
 .kadro-types { display: flex; flex-wrap: wrap; gap: 8px; }
 .kadro-type { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
@@ -493,6 +509,10 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .kadro-card.motor-gpt { border-left-color: var(--gpt); }
 .kadro-card.motor-claude { border-left-color: var(--claude); }
 .kadro-card.motor-gemini { border-left-color: var(--gemini); }
+.kadro-card.motor-yerel { border-left-color: var(--yerel); }
+.kadro-card.motor-gemini_api { border-left-color: var(--gemini_api); }
+.kadro-card.motor-groq { border-left-color: var(--groq); }
+.kadro-card.motor-deepseek { border-left-color: var(--deepseek); }
 .kadro-card.off { opacity: 0.55; }
 .kadro-head { display: flex; gap: 8px; align-items: center; }
 .kadro-head input[type="text"], .kadro-card textarea, .kadro-engine-select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font-size: 13px; font-family: inherit; }
@@ -784,6 +804,10 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .sirket-node.kisi.motor-gpt circle { fill: var(--gpt); }
 .sirket-node.kisi.motor-claude circle { fill: var(--claude); }
 .sirket-node.kisi.motor-gemini circle { fill: var(--gemini); }
+.sirket-node.kisi.motor-yerel circle { fill: var(--yerel); }
+.sirket-node.kisi.motor-gemini_api circle { fill: var(--gemini_api); }
+.sirket-node.kisi.motor-groq circle { fill: var(--groq); }
+.sirket-node.kisi.motor-deepseek circle { fill: var(--deepseek); }
 .sirket-node.kisi.kapali { opacity: 0.32; }
 .sirket-node.kisi.son circle { stroke: #f2f3ed; stroke-width: 1.3; }
 .sirket-node.live circle, .sirket-node.live rect { stroke: var(--gpt); stroke-width: 2.6; }
@@ -1254,6 +1278,10 @@ body.front-active #meetButton, body.front-active #docBar, body.front-active .tak
 .meet-tile.motor-gpt .meet-face { background: var(--gpt); }
 .meet-tile.motor-claude .meet-face { background: var(--claude); }
 .meet-tile.motor-gemini .meet-face { background: var(--gemini); }
+.meet-tile.motor-yerel .meet-face { background: var(--yerel); }
+.meet-tile.motor-gemini_api .meet-face { background: var(--gemini_api); }
+.meet-tile.motor-groq .meet-face { background: var(--groq); }
+.meet-tile.motor-deepseek .meet-face { background: var(--deepseek); }
 .meet-tile.you .meet-face { background: var(--fatih); }
 .meet-tile strong { font-size: 13px; line-height: 1.25; }
 .meet-tile small { color: var(--muted); font-size: 11px; }
@@ -1558,3 +1586,11 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .telsiz-suzgec { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; color: var(--muted); font-size: 13px; }
 @keyframes telsiz-akis { to { stroke-dashoffset: -26; } }
 @media (prefers-reduced-motion: reduce) { .telsiz-ok.acik { animation: none; } }
+
+/* Başka yapay zekâlar (0.91.0) */
+.as-sec[data-sec="yz"] h3 { margin: 22px 0 6px; font-size: 14px; }
+.as-sec[data-sec="yz"] h4 { margin: 18px 0 4px; font-size: 13.5px; }
+.as-sec[data-sec="yz"] a.ghost-button { display: inline-block; text-decoration: none; }
+.as-sec[data-sec="yz"] meter { width: 100%; height: 10px; }
+.as-sec[data-sec="yz"] meter[hidden] { display: none; }
+.as-col-block { padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }

@@ -908,6 +908,7 @@
           <button type="button" class="as-tab" data-sec="bildirim"><span aria-hidden="true">◎</span> Bildirimler</button>
           <hr />
           <button type="button" class="as-tab" data-sec="baglanti"><span aria-hidden="true">⇄</span> Yapay zekâ bağlantıları</button>
+          <button type="button" class="as-tab" data-sec="yz"><span aria-hidden="true">◈</span> Başka yapay zekâlar</button>
           <button type="button" class="as-tab" data-sec="kullanim"><span aria-hidden="true">▤</span> Kullanım</button>
           <button type="button" class="as-tab" data-sec="zamanli"><span aria-hidden="true">⏲</span> Zamanlı turlar</button>
           <button type="button" class="as-tab" data-sec="ogrenilen"><span aria-hidden="true">✚</span> Öğrenilenler</button>
@@ -1058,6 +1059,36 @@
             <p class="field-hint">Güçlü, Dengeli ve Hızlı bu adlarla çağrılır. Boş kutu gri yazan hazır adı kullanır; uygulama güncellenince hazır adlar da güncellenir. Hesabında olmayan bir model seçilirse o kişi kendi varsayılan modeliyle yanıtlar ve bunu söyler (1 çağrı daha sayılır). Bütün odalarda aynıdır.</p>
             <div id="modelNames" class="model-names-grid"></div>
           </details>
+          </section>
+
+          <section class="as-sec" data-sec="yz" data-title="Başka yapay zekâlar" hidden>
+            <p class="field-hint">Claude, GPT ve Gemini'nin yanına istersen bu Mac'te çalışan bir yerel model ve anahtarla çalışan bulut yapay zekâlar ekleyebilirsin. Hepsi kapalı gelir: Kadro'da bir kişinin yapay zekâsı olarak seçince çalışır. Çağrı sayısı ve kredi hesabı aynı kalır; her çağrı aşağıdaki günlük tavana da sayılır.</p>
+
+            <h3>Yerel model (Ollama)</h3>
+            <p class="field-hint">İnternetsiz, ücretsiz ve gizli: yazdıkların bu Mac'ten çıkmaz. Bulutlardan zayıftır (Türkçede yaklaşık 20 puan geride), basit işler ve yedek olarak iyidir. Ollama programı ve modeller bu Mac'te yer tutar; kurulumu sen başlatırsın.</p>
+            <div class="as-row">
+              <div><b>Ollama</b><small id="yzOllamaDurum" class="as-note" role="status"></small></div>
+              <span class="version-actions">
+                <a id="yzOllamaIndir" class="ghost-button small" href="https://ollama.com/download/mac" target="_blank" rel="noopener noreferrer">Ollama'yı indir</a>
+                <button id="yzOllamaAc" type="button" class="ghost-button small">Ollama'yı aç</button>
+                <button id="yzOllamaBak" type="button" class="ghost-button small">Yeniden bak</button>
+              </span>
+            </div>
+            <div id="yzModelListe" class="as-row as-col"></div>
+            <div id="yzIndirKutu" class="as-row as-col" hidden>
+              <small id="yzIndirNot" class="as-note" role="status"></small>
+              <meter id="yzIndirCubuk" min="0" max="100" value="0" aria-label="İndirme ilerlemesi"></meter>
+              <button id="yzIndirIptal" type="button" class="ghost-button small">İndirmeyi durdur</button>
+            </div>
+            <label class="as-row">
+              <div><b>Başkasının yerine geçebilsin</b><small>Claude, GPT ve Gemini'nin hiçbiri kullanılamıyorsa (limit ya da giriş) iş son çare olarak yerel modele geçer. Cevap kalitesi düşer ama iş durmaz. İşin metni bu Mac'ten çıkmaz.</small></div>
+              <input id="yzYerelYedek" class="as-switch" type="checkbox" />
+            </label>
+
+            <h3>Bulut yapay zekâlar (anahtarla)</h3>
+            <p class="field-hint">Anahtar yalnız bu Mac'te durur, ekranda geri gösterilmez ve yalnız o şirketin kendi adresine gider. Anahtar girmezsen internete hiçbir şey gitmez. Bu yapay zekâlar kimsenin yerine kendiliğinden geçmez: yalnız sen bir kişiye seçince çalışırlar, çünkü işin metni o şirkete gider.</p>
+            <div id="yzApiListe"></div>
+            <p id="yzMesaj" class="field-hint" role="status"></p>
           </section>
 
           <section class="as-sec" data-sec="kullanim" data-title="Kullanım" hidden>
@@ -1704,5 +1735,6 @@
     <script src="/arac.js" defer></script>
     <script src="/gorev.js" defer></script>
     <script src="/yedek.js" defer></script>
+    <script src="/yz.js" defer></script>
   </body>
 </html>

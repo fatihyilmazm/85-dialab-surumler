@@ -154,8 +154,8 @@ const ui = {
   flowTab: document.querySelector("#flowTab"),
 };
 
-const actorNames = { fatih: "Fatih", gpt: "GPT", claude: "Claude", gemini: "Gemini" };
-const actorInitials = { fatih: "F", gpt: "G", claude: "C", gemini: "Gm" };
+const actorNames = { fatih: "Fatih", gpt: "GPT", claude: "Claude", gemini: "Gemini", yerel: "Yerel", gemini_api: "Gemini API", groq: "Groq", deepseek: "DeepSeek" };
+const actorInitials = { fatih: "F", gpt: "G", claude: "C", gemini: "Gm", yerel: "Y", gemini_api: "GA", groq: "Gq", deepseek: "DS" };
 let lastMessagesSignature = "";
 let running = false;
 let pollTimer = null;
@@ -2855,7 +2855,7 @@ function applyParticipation() {
 }
 
 const MAX_EXTRAS = 15;
-const ENGINES = [["gpt", "GPT"], ["claude", "Claude"], ["gemini", "Gemini"]];
+const ENGINES = [["gpt", "GPT"], ["claude", "Claude"], ["gemini", "Gemini"], ["yerel", "Yerel"], ["gemini_api", "Gemini API"], ["groq", "Groq"], ["deepseek", "DeepSeek"]];
 
 function foldToken(name) {
   return name
@@ -3665,7 +3665,7 @@ ui.settingsForm.addEventListener("submit", async (event) => {
 });
 
 // ---- Kadro (toplantı odası): odadakiler şeridi ve kadro ekranı --------------------
-const ENGINE_LABEL = { gpt: "GPT", claude: "Claude", gemini: "Gemini" };
+const ENGINE_LABEL = { gpt: "GPT", claude: "Claude", gemini: "Gemini", yerel: "Yerel", gemini_api: "Gemini API", groq: "Groq", deepseek: "DeepSeek" };
 let kadroState = null; // sunucudaki son kadro
 let kadroDraft = []; // ekranda düzenlenen liste
 let kadroBackup = null; // öneriden önceki liste ("Mevcut kadroya dön")
@@ -4930,7 +4930,7 @@ let projectState = null; // sunucudaki son proje bilgisi (moderatörlü değilse
 let projectTick = 0;
 let flowState = { olaylar: [], odalar: {} };
 let replaying = false; // geri oynatma sürerken canlı akış ekrana yazılmaz
-const ENGINE_NAMES = { gpt: "ChatGPT", claude: "Claude", gemini: "Gemini" };
+const ENGINE_NAMES = { gpt: "ChatGPT", claude: "Claude", gemini: "Gemini", yerel: "Yerel", gemini_api: "Gemini API", groq: "Groq", deepseek: "DeepSeek" };
 const FLOW_KIND = { kullanici: "yazdı", moderator: "moderatör", gorev: "görev", rapor: "rapor", karar: "kararlar", not: "not", mesaj: "" };
 
 function shortText(text, limit = 150) {
@@ -5903,6 +5903,7 @@ function showAppSection(sec) {
   if (appSettings.current === "resolve" && typeof window.gorevAyarYukle === "function") window.gorevAyarYukle();
   if (appSettings.current === "araclar" && typeof window.aracAyarYukle === "function") window.aracAyarYukle();
   if (appSettings.current === "yedek" && typeof window.yedekAyarYukle === "function") window.yedekAyarYukle();
+  if (appSettings.current === "yz" && typeof window.yzAyarYukle === "function") window.yzAyarYukle();
   if (appSettings.current === "ses") renderVoiceSettings();
 }
 
