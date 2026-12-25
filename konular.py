@@ -6704,6 +6704,7 @@ KAPI_EKRANLAR = {
     "mekan": "Mekân (3B)",
     "sirket": "Şirket",
     "sistem": "Sistem ağacı",
+    "house": "85 House",
 }
 _PAKET_ES = {
     "senaryo": "film", "dizi": "film", "kisafilm": "film", "reel": "reels", "kampanya": "reels",

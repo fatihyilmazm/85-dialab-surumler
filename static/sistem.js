@@ -53,6 +53,14 @@
   const CHANNEL = { telsiz: "Telsiz", kopru: "Köprü" };
   const STATE = { bosta: "Boşta", bilgi: "Bilgi geldi", ilgileniyor: "İlgileniyor", bekliyor: "Bekliyor", yanit: "Yanıt verdi", tikandi: "Tıkandı" };
   const RANK = { tikandi: 5, bekliyor: 4, ilgileniyor: 3, yanit: 2, bilgi: 1, bosta: 0 };
+  // 85 House dalı: her parçanın durumu (kodla yazılır, model yok). Kat satırında yalnız sayılar görünür.
+  const HOUSE_DURUM = {
+    planlandi: { t: "Planlandı", c: "sessiz", k: "{0} planlandı" },
+    yapiliyor: { t: "Yapılıyor", c: "kopru", k: "{0} yapılıyor" },
+    bitti: { t: "Bitti", c: "acik", k: "{0} bitti" },
+    bekliyor: { t: "Seni bekliyor", c: "dikkat", k: "{0} seni bekliyor" },
+  };
+  const HOUSE_SIRA = ["bekliyor", "yapiliyor", "bitti", "planlandi"];
   const KIND_NOTE = { gorev: "görev", "oda aç": "oda aç", "proje aç": "proje aç", ayar: "ayar", "sohbet isteği": "sohbet isteği" };
 
   const sm = {
@@ -219,6 +227,25 @@
     for (const road of data.yollar) {
       const chip = road.acik === true ? { t: "Açık", c: "acik" } : road.acik === false ? { t: "Kapalı", c: "sessiz" } : { t: "Dialab göremez", c: "sessiz" };
       add({ key: `y:${road.id}`, tur: "yol", depth: 2, parent: "yollar", ad: road.ad, alt: "", chips: [chip], yol: road });
+    }
+    // 85 House: ayrı bir harita değil, bu ağacın dalı. Beş kat bina sırasıyla; her parça durumuyla görünür (aynı tek istek, model yok).
+    const house = (data.house && data.house.katlar) || [];
+    if (house.length) {
+      add({ key: "house", tur: "kol", depth: 1, parent: "sen", ad: "85 House", alt: "ilerleyiş: beş kat, her parça", chips: [] });
+      for (const floor of house) {
+        const fKey = `hk:${floor.id}`;
+        const counts = new Map();
+        for (const part of floor.parcalar) counts.set(part.durum, (counts.get(part.durum) || 0) + 1);
+        const chips = HOUSE_SIRA.filter((state) => counts.get(state)).map((state) => ({ t: HOUSE_DURUM[state].k.replace("{0}", String(counts.get(state))), c: HOUSE_DURUM[state].c }));
+        add({ key: fKey, tur: "kat", depth: 2, parent: "house", ad: floor.ad, alt: "", chips, kat: floor });
+        floor.parcalar.forEach((part, index) => {
+          const state = HOUSE_DURUM[part.durum] || HOUSE_DURUM.planlandi;
+          add({
+            key: `hp:${floor.id}/${index}`, tur: "parca", depth: 3, parent: fKey, ad: part.ad, alt: part.bekleyen || "",
+            chips: [{ t: state.t, c: state.c }], sinif: `hp-${HOUSE_DURUM[part.durum] ? part.durum : "planlandi"}`, parca: part, kat: floor,
+          });
+        });
+      }
     }
     return rows;
   }
@@ -408,7 +435,7 @@
   const HR_MIN = 112;
   const HR_MARGIN = 150;
   const HR_GAP = 26;
-  const NODE_R = { sen: 10, sef: 9, proje: 9, oda: 6, claude: 9, kisi: 7, benzer: 7, yol: 9, kol: 5, bos: 4 };
+  const NODE_R = { sen: 10, sef: 9, proje: 9, oda: 6, claude: 9, kisi: 7, benzer: 7, yol: 9, kol: 5, kat: 8, parca: 5, bos: 4 };
 
   function yerlesimHarita(visible) {
     const kids = childMap(visible);
@@ -516,7 +543,7 @@
       return cursor + DG.IN + DG.AFTER;
     };
     let left = DG.PAD;
-    for (const key of ["claude", "kisiler", "benzer"]) {
+    for (const key of ["claude", "kisiler", "benzer", "house"]) {
       const head = byKey.get(key);
       if (head) left = card(head, xL, left, DG.LW, "r");
     }
@@ -734,6 +761,8 @@
     if (row.tur === "kisi") return svg("rect", { x: x - 6, y: y - 6, width: 12, height: 12, rx: 6, class: "sekil" }, group);
     if (row.tur === "benzer") return svg("circle", { cx: x, cy: y, r: 6, class: "sekil" }, group);
     if (row.tur === "yol") return svg("rect", { x: x - 8, y: y - 3, width: 16, height: 6, rx: 3, class: "sekil" }, group);
+    if (row.tur === "kat") return svg("rect", { x: x - 7, y: y - 7, width: 14, height: 14, rx: 3, class: "sekil" }, group);
+    if (row.tur === "parca") return svg("circle", { cx: x, cy: y, r: 4.5, class: "sekil" }, group);
     return svg("circle", { cx: x, cy: y, r: 3.5, class: "sekil" }, group);
   }
 
@@ -896,7 +925,7 @@
 
     for (const row of visible) {
       const p = layout.pos.get(row.key);
-      const group = svg("g", { class: `sistem-dugum ${row.tur}`, tabindex: "0", role: "button" }, nodes);
+      const group = svg("g", { class: `sistem-dugum ${row.tur}${row.sinif ? ` ${row.sinif}` : ""}`, tabindex: "0", role: "button" }, nodes);
       drawRow(view, layout, row, p, group, ported.has(row.key));
       const choose = () => select({ tur: "satir", key: row.key });
       group.addEventListener("click", choose);
@@ -1076,6 +1105,25 @@
       if (road.id === "telsiz") openLink(box, "Telsiz ekranını aç", ui.telsizOpen);
       return box;
     }
+    if (row.key === "house") {
+      const box = card("85 HOUSE", "İlerleyiş haritası");
+      box.append(node("p", "", "85 House tek çatıdır: Kule, Şirket, 85 Home, YZ ve Kapı. Her parça planlandı, yapılıyor, bitti ya da seni bekliyor olarak görünür. Bu dal da modelsiz yenilenir."));
+      openLink(box, "85 House ekranını aç", document.querySelector("#houseButton"));
+      return box;
+    }
+    if (row.tur === "kat") {
+      const box = card("85 HOUSE · KAT", row.ad);
+      pairs(box, row.kat.parcalar.map((part) => [part.ad, (HOUSE_DURUM[part.durum] || HOUSE_DURUM.planlandi).t]));
+      openLink(box, "85 House ekranını aç", document.querySelector("#houseButton"));
+      return box;
+    }
+    if (row.tur === "parca") {
+      const box = card("85 HOUSE · PARÇA", row.ad);
+      pairs(box, [["Kat", row.kat.ad], ["Durum", (HOUSE_DURUM[row.parca.durum] || HOUSE_DURUM.planlandi).t], ...(row.parca.bekleyen ? [["Neyi bekliyor", row.parca.bekleyen]] : [])]);
+      if (row.kat.id === "home") box.append(node("p", "sistem-not", "Kişisel katta yalnız yer ayrıldı: hiçbir hesap bağlı değil, hiçbir veri toplanmıyor."));
+      openLink(box, "85 House ekranını aç", document.querySelector("#houseButton"));
+      return box;
+    }
     const box = card("", row.ad);
     if (row.alt) box.append(node("p", "", row.alt));
     return box;
@@ -1101,6 +1149,7 @@
       "Sen, Dialab (Şef, projeler, odalar), Claude projelerin, kişiler ve yollar tek ağaçta. Üstteki Görünüm düğmeleri aynı veriyi satır, ağaç, harita ya da düğüm olarak gösterir.",
       "Renkli çizgiler: mor telsiz, turkuaz köprü; ok kimden kime gittiğini gösterir.",
       "Akan çizgi cevap bekleyen açık mesajdır, kırmızı çizgi tıkanmıştır.",
+      "85 House dalı: beş katın her parçası planlandı, yapılıyor, bitti ya da seni bekliyor olarak görünür.",
       "Bir kutuya ya da çizgiye tıkla: ilgili yollar parlar, ayrıntısı burada açılır.",
     ]);
     return box;

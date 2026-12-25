@@ -7048,6 +7048,7 @@ const SCREEN_OPENERS = {
   harita: () => document.querySelector("#mapButton").click(),
   sirket: () => document.querySelector("#sirketButton").click(),
   sistem: () => document.querySelector("#sistemButton").click(),
+  house: () => document.querySelector("#houseButton").click(),
   verim: () => document.querySelector("#verimButton").click(),
   yol: () => openYol(false),
   kartlar: () => openCards(),
@@ -7069,6 +7070,11 @@ const SCREEN_OPENERS = {
     front.packBox.scrollIntoView({ block: "center", behavior: "smooth" });
   },
 };
+
+// 85 House (ve benzeri ekranlar) bir kartı onaylayıp ya da bir odaya mesaj yollayıp bu olayı atar: sohbet, kartlar ve durum tazelenir.
+window.addEventListener("dialab:yenile", () => {
+  loadAll();
+});
 
 async function frontCardAction(card, islem) {
   try {

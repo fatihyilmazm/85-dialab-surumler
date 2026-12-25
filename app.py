@@ -20680,6 +20680,7 @@ def sistem_payload(simdi: float | None = None) -> dict[str, Any]:
     return {
         "zaman": int(now),
         "dialab": {"sef": dialab["sef"], "projeler": projects_out},
+        "house": house_yapi(),
         "claude": [v for k, v in people.items() if k.startswith("c:")],
         "dialab_adlar": [v for k, v in people.items() if k.startswith("d:")],
         "kisiler": [v for k, v in people.items() if k.startswith("h:")],
@@ -20695,6 +20696,351 @@ def sistem_payload(simdi: float | None = None) -> dict[str, Any]:
         },
         "ozet": " ".join(lines),
     }
+
+
+# ---- 85 House: her şeyin tek ekranda olduğu üs (0.105.0; SALT OKUNUR, model çağrısı yok) ------------------------------
+# Seni bekleyenler, canlı harita (birimler ve durumları), işlerin bugünkü ilerleyişi, kredi, kodla bulunan sorunlar.
+# Hepsi var olan kaynaklardan KODLA derlenir (Şef kartları, çalışan işin durumu, köprü bekleyenleri, Sistem ekranının
+# telsiz görünümü, kullanım tablosu); hiçbir şey yazılmaz, hiçbir model çağrılmaz. Yalnız ad, sayı ve durum gider; tek
+# istisna Şef kartının başlığıdır (kullanıcı neye dokunduğunu görsün). İş metni, sohbet ve mesaj gövdesi ASLA.
+HOUSE_BEKLEYEN_MAX = 12
+HOUSE_BULGU_MAX = 8
+HOUSE_TEK_DOKUNUS = ("gorev",)  # House'tan tek dokunuşla onaylanabilen kart türleri: yalnız çağrı harcayan ekip işi (kartta çağrı sayısı yazar)
+HOUSE_KUCUK_IS = 6  # bu çağrıya kadar ekip işi "küçük": onaylamak önerilir
+HOUSE_BUYUK_IS = 15  # bunun üstü "büyük": dikkat, House'tan dokunuşla onaylanmaz
+HOUSE_SORUN = ("durdu", "hata")  # bugünkü bu durumdaki kartlar "takıldı" sayılır
+HOUSE_TUR_AD = {
+    "gorev": "Ekip işi", "gelistirme": "Uygulama değişikliği", "arastirma": "İnternet araştırması", "kadro": "Kadro değişikliği",
+    "yonet": "Ayar değişikliği", "belge": "Belge", "arayuz": "Arayüz değişikliği", "rapor": "Rapor", "oneri": "Öneri",
+}
+HOUSE_OKU_NEDEN = {
+    "gelistirme": "Uygulamada değişiklik yapar: oku, sonra karar ver.",
+    "arastirma": "İnternetten okuma yapar: neyi aradığına bak.",
+    "kadro": "Ekibi değiştirir: önce oku.",
+    "yonet": "Ayar ya da yetki değişir: önce oku.",
+    "belge": "Belgeyle ilgili: önce oku.",
+    "arayuz": "Ekranda bir şey değişir: önce oku.",
+    "rapor": "Dışarı gidecek bir rapor: önce oku.",
+}
+HOUSE_MOTOR_SIRA = ("claude", "gpt", "gemini")  # krediler bu sırayla görünür (yerel model en sonda)
+HOUSE_DURUM_SIRA = {"takili": 3, "bekliyor": 2, "calisiyor": 1, "bosta": 0}
+HOUSE_CLAUDE_DURUM = {"tikandi": "takili", "bekliyor": "bekliyor", "ilgileniyor": "calisiyor"}
+HOUSE_KATLAR = ("kule", "sirket", "home", "yz", "kapi")  # çatı 85 House, beş kat (planlama ekibi önerisi, 25 Ara); 85 Home = kişisel kat
+HOUSE_KAT_AD = {"kule": "Kule", "sirket": "Şirket", "home": "85 Home", "yz": "YZ", "kapi": "Kapı"}
+HOUSE_PLAN_DURUM = ("planlandi", "yapiliyor", "bitti", "bekliyor")
+# İlerleyiş haritasının parçaları: (ad, kat, durum, bekleyen). Bu, UYGULAMANIN kuruluş durumudur (hangi parça yapıldı), kullanıcının verisi değil: her sürüm
+# gerçeğe göre günceller. Kişisel kat yalnız YER AYIRIR: hiçbir hesap bağlanmaz, hiçbir veri toplanmaz (bitti yazılmaz). Birim adları (şirketler,
+# girişimler) buraya YAZILMAZ: kullanıcının kendi projelerinden gelir. "bekliyor" kullanıcının bir kararını/iznini bekler ve neyi beklediği yazılır.
+HOUSE_PLAN = (
+    ("Kapı kuralları", "kapi", "bekliyor", "Karar: özetler nerede dursun"),
+    ("Bağlantı listesi", "kapi", "bitti", ""),
+    ("Şirket odaları", "sirket", "yapiliyor", ""),
+    ("Ekipler", "sirket", "yapiliyor", ""),
+    ("Şirket finansı", "sirket", "planlandi", ""),
+    ("Kule (üs ekranı)", "kule", "bitti", ""),
+    ("İlerleyiş haritası", "kule", "bitti", ""),
+    ("Menajer ve hayat kipi", "home", "planlandi", ""),
+    ("İş ve fikir kipi", "home", "planlandi", ""),
+    ("Akıl hocası kipi", "home", "planlandi", ""),
+    ("Yapay zekâ ekibi", "yz", "bekliyor", "Karar: modeli kim seçsin"),
+    ("Kredi ve limit görünümü", "yz", "bitti", ""),
+    ("85 Home (kişisel kat)", "home", "yapiliyor", ""),
+    ("Yakınlar defteri (kilitli)", "home", "planlandi", ""),
+    ("Kişisel finans", "home", "planlandi", ""),
+    ("Yeme içme", "home", "planlandi", ""),
+    ("Kişisel işler", "home", "planlandi", ""),
+    ("Mesaj ve sosyal özet", "home", "planlandi", ""),
+    ("Ajans ve müşteri bağlantı yeri", "home", "bekliyor", "Sahibinin izni ve senin kartın"),
+)
+
+
+def house_yapi() -> dict[str, Any]:
+    """Sistem ekranının "85 House" dalı: beş kat bina sırasıyla ve her katın parçaları (ad, durum, neyi beklediği). Sabit plan: kullanıcı verisi, model, dosya yok."""
+    return {
+        "katlar": [
+            {
+                "id": kat, "ad": HOUSE_KAT_AD[kat],
+                "parcalar": [{"ad": a, "durum": d, "bekleyen": b} for a, k, d, b in HOUSE_PLAN if k == kat],
+            }
+            for kat in HOUSE_KATLAR
+        ],
+    }
+
+
+def house_gun_basi(simdi: float) -> float:
+    """Bugünün (yerel saatle) başlangıcı: "bugün" sayıları bundan sonrasıdır."""
+    t = time.localtime(simdi)
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def house_sayi(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def house_oneri(card: dict[str, Any], eksik: list[str]) -> tuple[str, str]:
+    """Bekleyen karta KODLA önerilen tavır (model değil): "onayla", "oku" ya da "dikkat" ve tek cümle neden."""
+    if eksik:
+        return "dikkat", "Kartta eksik var, onaylanamaz. Vazgeç, Şef'ten yeniden iste."
+    if card.get("tur") == "gorev":
+        n = house_sayi(card.get("cagri")) or 0
+        if n > HOUSE_BUYUK_IS:
+            return "dikkat", f"Büyük iş: en çok {n} çağrı. Oku, sonra karar ver."
+        if n > HOUSE_KUCUK_IS:
+            return "oku", f"Orta iş: en çok {n} çağrı. Bir göz at."
+        return "onayla", f"Küçük iş: en çok {n} çağrı." if n else "Küçük iş."
+    return "oku", HOUSE_OKU_NEDEN.get(str(card.get("tur")), "Ne olduğunu oku, sonra karar ver.")
+
+
+def house_kredi(now: float) -> list[dict[str, Any]]:
+    """Yapay zekâ başına bugünkü kullanım ve kalan tahmini (kullanım tablosundan; kota yazılmamışsa kalan BİLİNMİYOR, uydurulmaz)."""
+    with file_lock:
+        engines = konular.kullanim_motorlar(KULLANIM_FILE, time.strftime("%Y-%m-%d", time.localtime(now)), now)
+    with LIMIT_LOCK:
+        filled = {model: dict(entry) for model, entry in LIMITLER.items() if now < entry["bitis"]}
+    rows = []
+    for model in HOUSE_MOTOR_SIRA:
+        row = engines.get(model) or {}
+        quota, last5 = row.get("kota", 0), row.get("son5s", 0)
+        state = row.get("durum", "bilinmiyor")
+        replaced = ""
+        if model in filled:
+            state, replaced = "dolu", DISPLAY_NAMES.get(filled[model].get("yerine", ""), "")
+        rows.append({
+            "motor": model, "ad": DISPLAY_NAMES[model], "bugun": row.get("bugun", 0), "hafta": row.get("hafta", 0), "son5s": last5,
+            "kota": quota, "kalan": max(0, quota - last5) if quota else None, "durum": state, "yerine": replaced,
+        })
+    local = ollama_durum()
+    if local["kurulu"]:
+        ready = bool(local["calisiyor"] and local["modeller"])
+        rows.append({"motor": "yerel", "ad": DISPLAY_NAMES["yerel"], "durum": "hazir" if ready else "kapali", "hazir": ready, "modeller": len(local["modeller"])})
+    return rows
+
+
+def house_kapi(yollar: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Kapı katı: bağlantılar ve izinler, SALT OKUNUR. Yalnız ad, açık/kapalı, sabit cümle ve sayılar gider: klasör yolu, depo adı, anahtar ve jeton ASLA.
+    Köprü, telsiz, MCP, uyandırma ve araçlar Sistem ekranının "Yollar"ıdır; yedek yerleri, GitHub yedeği ve API anahtarları sayı olarak eklenir."""
+    rows = [{"id": y["id"], "ad": y["ad"], "acik": y["acik"], "ozet": y["ozet"], "ayrinti": [list(r) for r in y["ayrinti"]]} for y in yollar]
+    backup = yedek_ayar()
+    places = sum(1 for path in backup["yerler"].values() if path)
+    on = bool(backup["acik"] and places)
+    rows.append({
+        "id": "yedek", "ad": "Yedek klasörleri", "acik": on,
+        "ozet": "Kendiliğinden yedek açık, seçtiğin klasörlere yazılır." if on else "Kapalı: sen klasör seçmedikçe hiçbir şey yazılmaz.",
+        "ayrinti": [["Seçili yer", str(places)]] if places else [],
+    })
+    github = yedek_github_ayar()
+    gh_on = bool(github.get("acik") and github.get("depo"))
+    rows.append({
+        "id": "yedek_github", "ad": "GitHub yedeği", "acik": gh_on,
+        "ozet": "Açık: gizli depona şifreli kopya gider." if gh_on else "Kapalı: sen depo yazıp açmadıkça ağa hiçbir şey gitmez.",
+        "ayrinti": [],
+    })
+    keys = sum(1 for tanim_id, tanim in YZ_TANIM.items() if tanim.get("host") and yz_anahtar_oku(tanim_id))
+    rows.append({
+        "id": "api_anahtar", "ad": "Yapay zekâ API anahtarları", "acik": keys > 0,
+        "ozet": "Anahtar girilmiş: yalnız seçtiğin kişilerin istekleri o şirkete gider." if keys else "Hiç anahtar yok: internete hiçbir şey gitmez.",
+        "ayrinti": [["Girilmiş anahtar", str(keys)]] if keys else [],
+    })
+    return rows
+
+
+def house_payload(simdi: float | None = None) -> dict[str, Any]:
+    """GET /api/house: 85 House'un verisi. Model çağrısı yok, hiçbir şey yazılmaz."""
+    now = time.time() if simdi is None else simdi
+    day0 = house_gun_basi(now)
+    live = sirket_canli()
+    sistem = sistem_payload(simdi=now)
+    projects = sistem["dialab"]["projeler"]
+    names = {p["id"]: p["ad"] for p in projects}
+    room_names = {(p["id"], r["id"]): r["ad"] for p in projects for r in p["odalar"]}
+
+    def label(konu: Any, oda: Any) -> str:
+        name = names.get(konu, "")
+        room = room_names.get((konu, oda), "")
+        return f"{name} › {room}" if name and room else name
+
+    solved = {  # bugün "çözüldü" sayılan odalar (Sistem verisinde yalnız var/yok olduğu için zamanı konu kayıtlarından okunur)
+        (t["id"], r["id"])
+        for t in konular.list_all(KONULAR_DIR)
+        for r in t["rooms"]
+        if isinstance(r.get("cozuldu"), (int, float)) and not isinstance(r.get("cozuldu"), bool) and r["cozuldu"] >= day0
+    }
+    cards = front_cards()
+    cards_waiting = sorted(
+        (c for c in cards if c.get("durum") == "bekliyor" and c.get("tur") not in ("git", "ekran", "toplanti")), key=lambda c: c.get("z") or 0
+    )
+    waiting: list[dict[str, Any]] = []
+    if live["calisiyor"] and live["onay"]:
+        waiting.append({
+            "id": "onay", "kaynak": "onay", "tur": "onay", "tur_ad": "Onay bekleyen iş", "baslik": "Bir iş senin onayını bekliyor",
+            "birim": label(live["konu"], live["oda"]), "konu": live["konu"] or "", "oda": live["oda"] or "", "cagri": None,
+            "oneri": "oku", "neden": "Çalışmadan önce sana sorulan bir iş var: odaya gidip bak.", "eksik": [], "dokunus": False,
+        })
+    for card in cards_waiting:
+        eksik = front_card_eksik(card) if card.get("tur") in KAPI_KART_ZORUNLU else []
+        advice, why = house_oneri(card, eksik)
+        n = house_sayi(card.get("cagri"))
+        waiting.append({
+            "id": str(card.get("id")), "kaynak": "kart", "tur": card["tur"], "tur_ad": HOUSE_TUR_AD.get(card["tur"], card["tur"]),
+            "baslik": str(card.get("baslik") or "")[:90], "birim": label(card.get("konu"), card.get("oda")), "konu": card.get("konu") or "",
+            "oda": card.get("oda") or "", "cagri": n, "oneri": advice, "neden": why, "eksik": eksik,
+            "dokunus": card["tur"] in HOUSE_TEK_DOKUNUS and not eksik and (n or 0) <= HOUSE_BUYUK_IS,
+        })
+    bridge = [i for i in list(GELEN_BEKLEYEN) if isinstance(i, dict)]
+    for item in bridge:
+        n = None
+        if item.get("islem") == "gorev":
+            try:
+                n = house_sayi(gelen_tahmin(item).get("en_cok"))
+            except (ValueError, KeyError, RuntimeError, OSError, konular.TopicError):
+                n = None
+        waiting.append({
+            "id": str(item.get("id")), "kaynak": "kopru", "tur": str(item.get("islem")),
+            "tur_ad": {"gorev": "Claude'dan görev", "oda_ac": "Claude oda açmak istiyor", "proje_ac": "Claude proje açmak istiyor"}.get(item.get("islem"), "Claude'dan istek"),
+            "baslik": "Köprüden gelen iş", "birim": label(item.get("proje"), item.get("oda")) or str(item.get("proje_ad") or "")[:40],
+            "konu": item.get("proje") or "", "oda": item.get("oda") or "", "cagri": n, "oneri": "oku",
+            "neden": "Claude'dan gelen iş: kartı açıp oku, sonra karar ver.", "eksik": [], "dokunus": False,
+        })
+    asking = sum(k.get("bekleyen", 0) for k in sistem["kisiler"])
+    if asking:
+        waiting.append({
+            "id": "telsiz", "kaynak": "telsiz", "tur": "telsiz", "tur_ad": "Telsizde sorular", "baslik": f"Telsizde sana {asking} mesaj bekliyor",
+            "birim": "", "konu": "", "oda": "", "cagri": None, "oneri": "oku", "neden": "Telsiz ekranından oku ve cevapla.", "eksik": [], "dokunus": False,
+        })
+
+    # Birimler: Şef, Dialab projeleri ve odaları, Claude tarafı adları. Durum: takıldı > seni bekliyor > çalışıyor > boşta.
+    trouble = [c for c in cards if c.get("durum") in HOUSE_SORUN and (c.get("z") or 0) >= day0]
+    trouble_t = {c.get("konu") for c in trouble}
+    trouble_r = {(c.get("konu"), c.get("oda")) for c in trouble}
+    ask_t = {w["konu"] for w in waiting if w["konu"]}
+    ask_r = {(w["konu"], w["oda"]) for w in waiting if w["konu"]}
+    running = bool(live["calisiyor"])
+    live_rooms = live["odalar"] if isinstance(live.get("odalar"), dict) else {}
+    writing = [str(n)[:40] for n in (live.get("kisiler") or [])][:4] if running else []
+    units: list[dict[str, Any]] = []
+    for project in projects:
+        room_state = {}
+        for room in project["odalar"]:
+            key = (project["id"], room["id"])
+            on_here = running and live["konu"] == project["id"]
+            if key in trouble_r:
+                state = "takili"
+            elif key in ask_r or (on_here and live["onay"] and live["oda"] == room["id"]):
+                state = "bekliyor"
+            elif on_here and (live_rooms.get(room["id"]) in ("calisiyor", "bekliyor") or (not live_rooms and live["oda"] == room["id"])):
+                state = "calisiyor"
+            else:
+                state = "bosta"
+            room_state[room["id"]] = state
+        if project["id"] in trouble_t:
+            state = "takili"
+        elif project["id"] in ask_t or (running and live["onay"] and live["konu"] == project["id"]):
+            state = "bekliyor"
+        elif running and live["konu"] == project["id"]:
+            state = "calisiyor"
+        else:
+            state = "bosta"
+        state = max([state, *room_state.values()], key=lambda s: HOUSE_DURUM_SIRA[s])
+        asks_here = sum(1 for w in waiting if w["konu"] == project["id"])
+        units.append({
+            "id": f"p:{project['id']}", "ad": project["ad"], "tur": "proje", "ust": "", "konu": project["id"], "oda": "", "durum": state,
+            "satir": house_satir(state, asks_here), "bekleyen": asks_here, "yazan": writing if state == "calisiyor" else [],
+            "kisiler": [], "telsiz_ad": next((a["ad"] for a in project.get("adlar", [])), ""), "bagli": bool(project.get("bagli")),
+        })
+        for room in project["odalar"]:
+            asks_room = sum(1 for w in waiting if w["konu"] == project["id"] and w["oda"] == room["id"])
+            units.append({
+                "id": f"o:{project['id']}/{room['id']}", "ad": room["ad"], "tur": "oda", "ust": f"p:{project['id']}", "konu": project["id"], "oda": room["id"],
+                "durum": room_state[room["id"]],
+                "satir": house_satir(room_state[room["id"]], asks_room), "bekleyen": asks_room,
+                "yazan": writing if room_state[room["id"]] == "calisiyor" else [], "kisiler": [{"ad": k["ad"], "motor": k["motor"]} for k in room["kisiler"] if k.get("acik")][:8],
+                "telsiz_ad": next((a["ad"] for a in room.get("adlar", [])), "") or room.get("oto_ad", ""), "bagli": bool(project.get("bagli")),
+            })
+    chief_state = "bekliyor" if waiting else ("calisiyor" if running and is_front(live["konu"]) else "bosta")
+    units.insert(0, {
+        "id": "sef", "ad": konular.KAPI_AD, "tur": "sef", "ust": "", "konu": FRONT["konu"] or "", "oda": FRONT["oda"] or "", "durum": chief_state,
+        "satir": f"{len(waiting)} karar seni bekliyor." if waiting else ("Şef çalışıyor." if chief_state == "calisiyor" else "Hazır."),
+        "bekleyen": len(waiting), "yazan": [], "kisiler": [], "telsiz_ad": "", "bagli": False,
+    })
+    for entry in sistem["claude"]:
+        state = HOUSE_CLAUDE_DURUM.get(entry["durum"], "bosta")
+        n = entry.get("bekleyen", 0)
+        units.append({
+            "id": f"c:{entry['ad']}", "ad": entry.get("oku") or entry["ad"], "tur": "claude", "ust": "", "konu": "", "oda": "", "durum": state,
+            "satir": f"{n} mesaj cevap bekliyor." if n else (entry.get("rol") or "Sakin."), "bekleyen": n, "yazan": [], "kisiler": [], "telsiz_ad": entry["ad"], "bagli": False,
+        })
+
+    # Bugünün ilerleyişi (Dialab projeleri): bugün açılıp biten, süren, seni bekleyen, takılan işler.
+    progress = []
+    for project in projects:
+        mine = [c for c in cards if c.get("konu") == project["id"] and (c.get("z") or 0) >= day0 and c.get("tur") in ("gorev", "gelistirme", "arastirma")]
+        done = sum(1 for c in mine if c.get("durum") == "yapildi") + sum(1 for r in project["odalar"] if (project["id"], r["id"]) in solved)
+        ongoing = sum(1 for c in mine if c.get("durum") in ("calisiyor", "sirada", "uygulaniyor"))
+        if running and live["konu"] == project["id"] and not live["onay"]:
+            ongoing += max(1, live["calisan"])
+        asks_p = sum(1 for w in waiting if w["konu"] == project["id"])
+        stuck = sum(1 for c in trouble if c.get("konu") == project["id"])
+        parts = [f"{n} {w}" for n, w in ((done, "bitti"), (ongoing, "sürüyor"), (asks_p, "seni bekliyor"), (stuck, "takıldı")) if n]
+        progress.append({
+            "id": f"p:{project['id']}", "ad": project["ad"], "bitti": done, "surer": ongoing, "bekler": asks_p, "takili": stuck, "hareket": bool(parts),
+            "satir": "Bugün: " + " · ".join(parts) + "." if parts else "Bugün hareket yok.",
+        })
+    progress.sort(key=lambda r: (not r["hareket"], -(r["takili"] * 4 + r["bekler"] * 3 + r["surer"] * 2 + r["bitti"])))
+
+    credit = house_kredi(now)
+    findings: list[dict[str, Any]] = []
+    for entry in trouble:
+        pid = entry.get("konu")
+        if pid in names and not any(f["birim"] == f"p:{pid}" for f in findings):
+            findings.append({"tur": "takili_is", "seviye": "kirmizi", "birim": f"p:{pid}", "metin": f"{names[pid]}: bir iş takıldı ya da durdu."})
+    for row in credit:
+        if row.get("durum") == "dolu":
+            who = f" Yerine {row['yerine']} çalışıyor." if row.get("yerine") else ""
+            findings.append({"tur": "kredi", "seviye": "kirmizi", "birim": "", "metin": f"{row['ad']} limiti doldu.{who}"})
+    for unit in units:
+        if unit["tur"] == "claude" and unit["durum"] == "takili":
+            findings.append({"tur": "tikanan", "seviye": "kirmizi", "birim": unit["id"], "metin": f"{unit['ad']}: {unit['bekleyen']} mesaj cevapsız kaldı."})
+    for row in credit:
+        if row.get("durum") == "yaklasiyor":
+            findings.append({"tur": "kredi", "seviye": "sari", "birim": "", "metin": f"{row['ad']} limiti dolmak üzere (son 5 saat {row['son5s']}/{row['kota']})."})
+    for warning in sistem["uyarilar"]:  # kısa, çevirisi olan cümleler (uzun açıklama Sistem ekranında)
+        if warning["tur"] == "karisan_ad":
+            text = f"“{warning.get('ad', '')}” adı hem Dialab odasına bağlı hem mesaj gönderen görünüyor."
+        elif warning["tur"] == "adsiz_gonderen":
+            text = f"{warning.get('sayi', 0)} görev gönderen adı yazılmadan geldi."
+        else:
+            continue
+        findings.append({"tur": warning["tur"], "seviye": "sari", "birim": (warning.get("satirlar") or [""])[0], "metin": text})
+    findings.sort(key=lambda f: f["seviye"] != "kirmizi")
+
+    stuck_units = sum(1 for u in units if u["durum"] == "takili" and u["tur"] in ("sef", "proje", "claude"))
+    calls_today = sum(r.get("bugun", 0) for r in credit)
+    return {
+        "zaman": int(now),
+        "sef": {"ad": konular.KAPI_AD, "konu": FRONT["konu"] or "", "oda": FRONT["oda"] or ""},
+        "bekleyenler": waiting[:HOUSE_BEKLEYEN_MAX],
+        "birimler": units,
+        "ilerleyis": progress,
+        "kredi": credit,
+        "bulgular": findings[:HOUSE_BULGU_MAX],
+        "sayac": {"bekleyen": len(waiting), "calisan": int(live["calisan"]), "takili": stuck_units, "cagri": int(calls_today)},
+        "katlar": list(HOUSE_KATLAR),
+        "plan": [{"ad": a, "kat": k, "durum": d, "bekleyen": b} for a, k, d, b in HOUSE_PLAN],
+        "kapi": house_kapi(sistem["yollar"]),
+        "ozet": (f"{len(waiting)} karar seni bekliyor" if waiting else "Şu an seni bekleyen yok")
+        + f", {live['calisan']} oda çalışıyor, {stuck_units} yerde takılma var.",
+    }
+
+
+def house_satir(state: str, asks: int) -> str:
+    """Bir birimin tek satırlık durumu (kodla, sabit cümleler: çevirisi var). Kimin yazdığı ayrıca `yazan` alanında gider."""
+    if state == "takili":
+        return "Takıldı ya da durdu."
+    if state == "bekliyor":
+        return f"{asks} karar seni bekliyor." if asks else "Senin dokunuşunu bekliyor."
+    if state == "calisiyor":
+        return "Çalışıyor."
+    return "Sakin."
 
 
 class AppHandler(BaseHTTPRequestHandler):
@@ -20947,6 +21293,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/sistem":
             self.send_json(sistem_payload())
+            return
+        if path == "/api/house":
+            self.send_json(house_payload())
             return
         if path == "/api/harita":
             room = parse_qs(urlparse(self.path).query).get("oda", [""])[-1]

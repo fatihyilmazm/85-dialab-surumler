@@ -69,6 +69,10 @@
           <span aria-hidden="true">🎥</span>
           <span>Toplantı</span>
         </button>
+        <button id="houseButton" class="icon-button" type="button" aria-label="85 House ekranını aç">
+          <span aria-hidden="true">🏠</span>
+          <span>85 House</span>
+        </button>
         <button id="sirketButton" class="icon-button" type="button" aria-label="Şirket ekranını aç">
           <span aria-hidden="true">🏢</span>
           <span>Şirket</span>
@@ -1563,6 +1567,107 @@
       </div>
     </aside>
 
+    <div id="houseBackdrop" class="backdrop" hidden></div>
+    <aside id="housePanel" class="settings-panel house-panel" aria-label="85 House" aria-hidden="true">
+      <div class="settings-head">
+        <div>
+          <p class="eyebrow">85 HOUSE · tek çatı, beş kat</p>
+          <h2>Şu an neler var, neler yok</h2>
+        </div>
+        <button id="closeHouse" class="close-button" type="button" aria-label="85 House ekranını kapat">×</button>
+      </div>
+      <div id="houseKatlar" class="house-katlar" role="tablist" aria-label="Katlar">
+        <button id="houseSekme-kule" class="house-sekme" type="button" role="tab" data-kat="kule" aria-selected="true" aria-controls="houseKat-kule">Kule</button>
+        <button id="houseSekme-sirket" class="house-sekme" type="button" role="tab" data-kat="sirket" aria-selected="false" aria-controls="houseKat-sirket">Şirket</button>
+        <button id="houseSekme-home" class="house-sekme" type="button" role="tab" data-kat="home" aria-selected="false" aria-controls="houseKat-home">85 Home</button>
+        <button id="houseSekme-yz" class="house-sekme" type="button" role="tab" data-kat="yz" aria-selected="false" aria-controls="houseKat-yz">YZ</button>
+        <button id="houseSekme-kapi" class="house-sekme" type="button" role="tab" data-kat="kapi" aria-selected="false" aria-controls="houseKat-kapi">Kapı</button>
+      </div>
+      <p id="houseHata" class="house-hata" role="alert" hidden></p>
+      <section id="houseKat-kule" class="house-kat" role="tabpanel" aria-labelledby="houseSekme-kule">
+        <p id="houseOzet" class="telsiz-ozet house-ozet" role="status" aria-live="polite"></p>
+        <div class="house-kule">
+          <section class="house-kutu" aria-labelledby="houseOdakBaslik">
+            <h3 id="houseOdakBaslik" class="telsiz-baslik">Bugünün odağı</h3>
+            <div id="houseOdak" class="house-liste"></div>
+          </section>
+          <section class="house-kutu" aria-labelledby="houseBekleyenBaslik">
+            <h3 id="houseBekleyenBaslik" class="telsiz-baslik">Bekleyen kararlar</h3>
+            <div id="houseBekleyen" class="house-liste"></div>
+          </section>
+          <section class="house-kutu" aria-labelledby="houseAcilBaslik">
+            <h3 id="houseAcilBaslik" class="telsiz-baslik">Acil ilk üç</h3>
+            <div id="houseAcil" class="house-liste"></div>
+          </section>
+          <section class="house-kutu" aria-labelledby="houseKalanBaslik">
+            <h3 id="houseKalanBaslik" class="telsiz-baslik">Kalan model hakkı</h3>
+            <div id="houseKalan" class="house-liste"></div>
+          </section>
+        </div>
+        <div id="houseParcaKule" class="house-parcalar"></div>
+      </section>
+      <section id="houseKat-sirket" class="house-kat" role="tabpanel" aria-labelledby="houseSekme-sirket" hidden>
+        <h3 class="telsiz-baslik">Canlı harita</h3>
+        <div class="map-legend telsiz-renkler house-ley">
+          <span class="house-durum calisiyor">Çalışıyor</span>
+          <span class="house-durum bekliyor">Seni bekliyor</span>
+          <span class="house-durum takili">Takıldı</span>
+          <span class="house-durum bosta">Boşta</span>
+        </div>
+        <div class="house-harita-kutu">
+          <div id="houseHarita" class="house-harita"></div>
+          <div id="houseYan" class="house-yan"></div>
+        </div>
+        <h3 class="telsiz-baslik">İşlerin ilerleyişi</h3>
+        <div id="houseIlerleyis" class="house-liste"></div>
+        <div id="houseParcaSirket" class="house-parcalar"></div>
+        <button id="houseSistemAc" class="ghost-button small" type="button">Bağlantıları Sistem haritasında gör</button>
+      </section>
+      <section id="houseKat-home" class="house-kat" role="tabpanel" aria-labelledby="houseSekme-home" hidden>
+        <div class="house-home">
+          <h3 class="telsiz-baslik">85 Home · yaşadığın daire</h3>
+          <p>Burası senin kişisel katın. Şimdilik boş: yalnız yer ayrıldı.</p>
+          <ul class="house-kurallar">
+            <li>Hiçbir hesap bağlı değil, hiçbir veri toplanmıyor.</li>
+            <li>Bir şey bağlanacaksa önce sana kart gelir; hangi hesabı bağlayacağına sen karar verirsin.</li>
+            <li>Yakınlar defteri açılırsa kilitli ve yalnız bu Mac'te durur. Haritada ve Kule'de içeriği değil, yalnız var ya da kilitli görünür.</li>
+          </ul>
+        </div>
+        <div id="houseParcaHome" class="house-parcalar"></div>
+      </section>
+      <section id="houseKat-yz" class="house-kat" role="tabpanel" aria-labelledby="houseSekme-yz" hidden>
+        <h3 class="telsiz-baslik">Kredi</h3>
+        <div id="houseKredi" class="house-liste"></div>
+        <h3 class="telsiz-baslik">Dikkat edilecekler</h3>
+        <div id="houseBulgu" class="house-liste"></div>
+        <div id="houseParcaYz" class="house-parcalar"></div>
+      </section>
+      <section id="houseKat-kapi" class="house-kat" role="tabpanel" aria-labelledby="houseSekme-kapi" hidden>
+        <h3 class="telsiz-baslik">Her katta geçerli kurallar</h3>
+        <ul class="house-kurallar">
+          <li>Bağlantılar kapalı başlar; her biri senin kartınla açılır.</li>
+          <li>Mesajda yalnız sayı ve aciliyet görünür.</li>
+          <li>Başkasının sistemi için sahibinin yazılı izni ve senin kartın gerekir; salt okunur ve yalnız özet.</li>
+          <li>Ses komut verir, onay yalnız ekranda verilir.</li>
+        </ul>
+        <h3 class="telsiz-baslik">Bağlantılar</h3>
+        <div id="houseKapi" class="house-liste"></div>
+        <p class="field-hint">Bağlantıları açmak ya da kapatmak ilgili Ayarlar bölümündedir; buradan değişmez.</p>
+        <div id="houseParcaKapi" class="house-parcalar"></div>
+      </section>
+      <form id="houseSoyle" class="house-soyle" autocomplete="off">
+        <div class="house-kime"><span>Kime:</span> <b id="houseKime" data-dil="yok">Şef</b> <button id="houseKimeSifirla" class="ghost-button small" type="button" hidden>Şef'e dön</button></div>
+        <div class="house-soyle-satir">
+          <button id="houseMik" class="icon-button house-mik" type="button" aria-label="Konuşmak için bas" aria-pressed="false"><span aria-hidden="true">🎙</span></button>
+          <input id="houseMetin" class="house-metin" type="text" maxlength="2000" placeholder="Söyle: ne yapılsın?" aria-label="Söyle">
+          <button id="houseGonder" class="primary-button" type="submit">Gönder</button>
+        </div>
+        <p id="houseNot" class="field-hint house-not" role="status" aria-live="polite"></p>
+      </form>
+      <label class="house-acilis"><input id="houseAcilis" type="checkbox"> Açılışta 85 House'u aç</label>
+      <p class="field-hint">Buraya bakmak çağrı harcamaz. Bir şey söylersen Şef'e gider (1 çağrı); onaylamak ya da vazgeçmek çağrı harcamaz. Claude tarafındaki birimlere Dialab buradan doğrudan yazamaz: Şef'e söylenir.</p>
+    </aside>
+
     <div id="verimBackdrop" class="backdrop" hidden></div>
     <aside id="verimPanel" class="settings-panel verim-panel" aria-label="Verimlilik" aria-hidden="true">
       <div class="settings-head">
@@ -1835,6 +1940,7 @@
     <script src="/sirket.js" defer></script>
     <script src="/telsiz.js" defer></script>
     <script src="/sistem.js" defer></script>
+    <script src="/house.js" defer></script>
     <script src="/senaryo.js" defer></script>
     <script src="/mekan.js" defer></script>
     <script src="/resolve.js" defer></script>
