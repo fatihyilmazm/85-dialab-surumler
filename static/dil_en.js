@@ -1,5 +1,18 @@
 window.DIL_EN = {
 "s": {
+"Claude'un iş yükü": "Claude's workload",
+"Claude'un kotası çabuk doluyorsa işi GPT'ye kaydır. Çağrı sayısı değişmez, yalnız kimin konuştuğu değişir. Moderatör, Şef ve seni @ ile çağırdığın kişi yerinde kalır; GPT hazır değilse Claude çalışır.": "If Claude's quota fills up fast, move the work to GPT. The number of calls does not change, only who speaks. The Moderator, the Chief and anyone you call with @ stay where they are; if GPT is not ready, Claude works.",
+"Bütün projeler": "All projects",
+"Bu proje": "This project",
+"Bütün projelerde Claude'un iş yükü": "Claude's workload in all projects",
+"Bu projede Claude'un iş yükü": "Claude's workload in this project",
+"Genel ayarı izle": "Follow the general setting",
+"Claude'u koru": "Protect Claude",
+"Claude'u çok koru": "Protect Claude a lot",
+"Her yapay zekâ kendi rolünü yapar (şimdiki düzen).": "Each AI does its own role (the current way).",
+"Claude yalnız zor işte (Güçlü seviye) ve kararı bağlayan kişide çalışır; öbür işi GPT yapar.": "Claude works only on hard work (Strong level) and on the person who closes the decision; GPT does the rest.",
+"Odalardaki bütün işi GPT yapar; Claude yalnız Moderatör, Şef ve seni @ ile çağırdığında çalışır.": "GPT does all the work in rooms; Claude works only as Moderator, Chief and when you call it with @.",
+"Şu an GPT de Gemini de hazır değil: Claude çalışır.": "Neither GPT nor Gemini is ready right now: Claude works.",
 "Kredi:": "Credits:",
 "Dosyaların:": "Your files:",
 "Geri alma:": "Undo:",
@@ -2863,6 +2876,8 @@ window.DIL_EN = {
 "Anahtar 8-300 karakter olmalı; boşluk, satır sonu ve Türkçe harf içermez. Sitesinden kopyalayıp yapıştır.": "The key must be 8-300 characters with no spaces, line breaks or Turkish letters. Copy it from the site and paste it."
 },
 "k": {
+"Şu an işi {0} alır.": "{0} takes the work for now.",
+"Bu açılışta {0} çağrı kaydırıldı.": "{0} calls were moved since this launch.",
 "{0} sn": "{0} s",
 "{0} dk {1} sn": "{0} min {1} s",
 "\"{0}\" projesi arşivlendi, silinmedi.": "\"{0}\" project archived, not deleted.",

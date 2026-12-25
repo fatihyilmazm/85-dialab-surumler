@@ -1092,6 +1092,19 @@
           </section>
 
           <section class="as-sec" data-sec="kullanim" data-title="Kullanım" hidden>
+          <div id="yukAlan" class="cli-status-block">
+            <h3>Claude'un iş yükü</h3>
+            <p class="field-hint">Claude'un kotası çabuk doluyorsa işi GPT'ye kaydır. Çağrı sayısı değişmez, yalnız kimin konuştuğu değişir. Moderatör, Şef ve seni @ ile çağırdığın kişi yerinde kalır; GPT hazır değilse Claude çalışır.</p>
+            <label class="as-row">
+              <div><b>Bütün projeler</b></div>
+              <select id="yukGenel" aria-label="Bütün projelerde Claude'un iş yükü"></select>
+            </label>
+            <label id="yukKonuKutu" class="as-row" hidden>
+              <div><b>Bu proje</b><small id="yukKonuAd" class="as-note"></small></div>
+              <select id="yukKonu" aria-label="Bu projede Claude'un iş yükü"></select>
+            </label>
+            <small id="yukNot" class="field-hint" role="status"></small>
+          </div>
           <div class="cli-status-block usage-block">
             <div id="usageEngines" class="usage-engines"></div>
             <p class="field-hint">Araçlar kalan limiti söylemez; yalnız dolunca hata verir. Bu yüzden çubuklar bu uygulamanın son 5 saatte yaptığı çağrıları sayıp tahmini kotayla kıyaslar: kotayı sen yazarsan ya da bir limit dolunca uygulama kendisi öğrenir. Tahmindir, kesin değildir. Bir yapay zekânın limiti dolarsa ya da girişi reddedilirse (araç girişli görünse bile) bütün rolleri, Şef ve Moderatör dahil, bağlı öbürlerine kendiliğinden geçer; açılınca ya da girince eski düzene dönülür, bu çağrı harcamaz. Devralan yapay zekâ işin metnini alır; Gemini'nin ücretsiz planında yazdıkların Google tarafından ürün geliştirmede kullanılabilir, gizli işi Gemini'ye bırakma.</p>
@@ -1736,5 +1749,6 @@
     <script src="/gorev.js" defer></script>
     <script src="/yedek.js" defer></script>
     <script src="/yz.js" defer></script>
+    <script src="/yuk.js" defer></script>
   </body>
 </html>

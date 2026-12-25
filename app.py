@@ -3585,10 +3585,12 @@ def motor_hazir(available: dict[str, dict[str, Any]], model: str) -> bool:
     return bool(info.get("available")) and info.get("giris") != "girissiz" and not limit_aktif(model)
 
 
-def onerilen_motor() -> str | None:
+def onerilen_motor(hafif: bool = False) -> str | None:
     """Model gerektiren işin (Şef, kadro/ekip/ortam/harita/çekim önerisi) yapay zekâsı: Ayarlar'da seçilen (Şef ve yönetici),
     o hazır değilse sırayla Claude, GPT, Gemini'den hazır olan ilk; hiçbiri hazır değilse kurulu olanlardan seçilen ya da ilki
-    (çağrı sırasında limit/giriş devri yine devreye girer). Hiçbiri kurulu değilse None. Model çağırmaz."""
+    (çağrı sırasında limit/giriş devri yine devreye girer). Hiçbiri kurulu değilse None. Model çağırmaz.
+    hafif (0.93.0): hafif yardımcı iş (öneri çağrıları; Şef değil). "Claude'u koru" açıksa seçilen Claude olsa da önce GPT (yoksa
+    Gemini) denenir, Claude en sona kalır; ayar dengeliyse hiçbir şey değişmez."""
     available = command_availability()
     try:
         chosen = load_config()["yonetici"]["motor"]
@@ -3596,8 +3598,124 @@ def onerilen_motor() -> str | None:
         chosen = ""
     # Seçilen her zaman sırada; öbürleri yalnız yedek olarak kapatılmadıysa (0.90.0)
     order = list(dict.fromkeys(m for m in (chosen, "claude", "gpt", "gemini", "yerel") if (m in MODEL_ORDER or m == "yerel") and (m == chosen or yedek_izni(m))))
+    if hafif and "claude" in order and yuk_ayari() != "dengeli":
+        order = [m for m in order if m not in ("claude", "yerel")] + ["claude"] + [m for m in order if m == "yerel"]  # Claude en sonda (yerel son yedek kalır)
     installed = [m for m in order if (available.get(m) or {}).get("available")]
     return next((m for m in installed if motor_hazir(available, m)), installed[0] if installed else None)
+
+
+# ---- İş yükü ayarı (0.93.0) ------------------------------------------------------------
+# Kullanıcı "Claude'a az görev ver, GPT'yi artır" diyebilir (Claude'un kotası doluyorsa). Model çağrısı eklenmez ve çağrı sayısı değişmez:
+# yalnız odadaki Claude kişisinin çağrısı, hazır bir GPT'ye (olmazsa Gemini'ye) yazılır; limit dolmadan, kendiliğinden devir gibi aynı
+# kapılardan geçer (bağlı, girişi geçerli, limiti dolmamış, "başkasının yerine geçebilsin" kutusu açık). Moderatör, Şef, Geliştirici,
+# kullanıcının @ ile açıkça çağırdığı Claude ve Claude'un kendi limiti dolunca olan eski devir bundan etkilenmez. Yerel model ve API
+# motorlarına kendiliğinden kaydırılmaz. Ayar DATA_DIR/yuk.json'da (varsayılan: dengeli = eski davranış); genel + proje başına.
+YUK_DOSYA = "yuk.json"
+YUK_KILIT = threading.Lock()
+YUK_HAZIRLAR = ("dengeli", "koru", "cok_koru")
+YUK_SECENEKLER = (
+    {"id": "dengeli", "ad": "Dengeli", "aciklama": "Her yapay zekâ kendi rolünü yapar (şimdiki düzen)."},
+    {"id": "koru", "ad": "Claude'u koru", "aciklama": "Claude yalnız zor işte (Güçlü seviye) ve kararı bağlayan kişide çalışır; öbür işi GPT yapar."},
+    {"id": "cok_koru", "ad": "Claude'u çok koru", "aciklama": "Odalardaki bütün işi GPT yapar; Claude yalnız Moderatör, Şef ve seni @ ile çağırdığında çalışır."},
+)
+YUK_ADLAR = {"koru": "Claude'u koru", "cok_koru": "Claude'u çok koru"}
+YUK_SAYAC = {"kaydirilan": 0}  # bu açılışta GPT'ye (ya da Gemini'ye) kaydırılan Claude çağrısı sayısı (ekranda yazar)
+
+
+def yuk_oku() -> dict[str, Any]:
+    """{"genel": ayar, "konular": {proje kimliği: ayar}}; dosya yoksa ya da bozuksa varsayılan (yazmaz)."""
+    try:
+        raw = json.loads((DATA_DIR / YUK_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    genel = raw.get("genel")
+    ham = raw.get("konular") if isinstance(raw.get("konular"), dict) else {}
+    return {
+        "genel": genel if isinstance(genel, str) and genel in YUK_HAZIRLAR else "dengeli",
+        "konular": {k: v for k, v in ham.items() if isinstance(k, str) and isinstance(v, str) and v in YUK_HAZIRLAR},
+    }
+
+
+def yuk_yaz(genel: Any = None, konu: str | None = None, deger: Any = None) -> None:
+    """Genel ayarı ya da bir projenin ayarını yazar. Projede deger boşsa proje genel ayarı izler (kayıt silinir)."""
+    if konu is None and genel is None:
+        raise ValueError("Neyin ayarlanacağı eksik.")
+    if konu is None and (not isinstance(genel, str) or genel not in YUK_HAZIRLAR):
+        raise ValueError("Ayar dengeli, koru ya da cok_koru olmalı.")
+    if konu is not None and deger not in (None, "") and (not isinstance(deger, str) or deger not in YUK_HAZIRLAR):
+        raise ValueError("Ayar dengeli, koru ya da cok_koru olmalı.")
+    with YUK_KILIT:
+        veri = yuk_oku()
+        if konu is None:
+            veri["genel"] = genel
+        elif deger in (None, ""):
+            veri["konular"].pop(konu, None)
+        else:
+            veri["konular"][konu] = deger
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(DATA_DIR / YUK_DOSYA, veri)
+
+
+def yuk_ayari(konu: str | None = None) -> str:
+    """Bu proje için geçerli ayar: projenin kendi seçimi, yoksa genel. konu verilmezse içinde çalışılan proje."""
+    if konu is None:
+        try:
+            konu = ctx().konu
+        except Exception:  # oda bilgisi okunamazsa genel ayar
+            konu = None
+    veri = yuk_oku()
+    return veri["konular"].get(konu) or veri["genel"]
+
+
+def yuk_hedef() -> str | None:
+    """Claude'un işini alabilecek yapay zekâ: önce GPT, olmazsa Gemini; bağlı, girişi geçerli, limiti dolmamış ve yedek kutusu açık olan."""
+    available = command_availability()
+    return next((m for m in ("gpt", "gemini") if motor_hazir(available, m) and yedek_izni(m)), None)
+
+
+def yuk_kaydir(engine: str, level: str = "", hakem: bool = False, directed: bool = False) -> str:
+    """Odadaki bir kişinin çağrısı hangi yapay zekâya gider. Yalnız Claude kişileri kayabilir; hedef hazır değilse Claude kalır.
+    directed: kullanıcı bu kişiyi @ ile açıkça çağırdı (yerinde kalır). hakem: kararı bağlayan, en sonda konuşan kişi."""
+    if engine != "claude" or directed:
+        return engine
+    ayar = yuk_ayari()
+    if ayar == "dengeli" or (ayar == "koru" and (level == "guclu" or hakem)):
+        return engine
+    if limit_aktif("claude"):  # Claude zaten dolu: eski devir yerini alır, "yük kaydırıldı" notu yanıltmasın
+        return engine
+    return yuk_hedef() or engine
+
+
+def yuk_durum() -> dict[str, Any]:
+    """GET /api/yuk: seçenekler, genel ayar, içinde çalışılan proje ve ayarı, şu an hedef olacak yapay zekâ. Yazmaz, model çağırmaz."""
+    veri = yuk_oku()
+    topic = None
+    try:
+        konu = ctx().konu
+        found = next((t for t in konular.list_all(KONULAR_DIR) if t["id"] == konu), None) if konu else None
+        if found and not is_front(found["id"]):
+            topic = {"id": found["id"], "ad": found["name"], "ayar": veri["konular"].get(found["id"], "")}
+    except Exception:
+        topic = None
+    return {
+        "genel": veri["genel"], "secenekler": list(YUK_SECENEKLER), "konu": topic, "hedef": yuk_hedef() or "",
+        "kaydirilan": YUK_SAYAC["kaydirilan"],
+    }
+
+
+def yuk_islem(body: Any) -> dict[str, Any]:
+    """POST /api/yuk: {"genel": ayar} ya da {"konu": kimlik, "ayar": ayar ya da ""}. Yalnız ekrandan; model çağırmaz."""
+    if not isinstance(body, dict):
+        raise ValueError("Geçersiz istek.")
+    if "konu" in body:
+        konu, ayar = body.get("konu"), body.get("ayar", "")
+        if not isinstance(konu, str) or not any(t["id"] == konu and not is_front(konu) for t in konular.list_all(KONULAR_DIR)):
+            raise ValueError("Bu proje bulunamadı ya da ayarı yok.")
+        yuk_yaz(konu=konu, deger=ayar)
+    else:
+        yuk_yaz(genel=body.get("genel"))
+    return yuk_durum()
 
 
 def call_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
@@ -3991,7 +4109,7 @@ def kadro_suggest(amac: str, sablon: str | None, ai: bool) -> dict[str, Any]:
     """Kadro önerisi. Varsayılan ücretsiz hazır tür; yalnız ai=True ve amaç yazılıysa 1 model çağrısı."""
     if not ai or not amac.strip():
         return {**konular.kadro_sablon_oneri(amac, sablon), "kaynak": "sablon", "not": ""}
-    engine = onerilen_motor()  # Ayarlar'da seçilen yapay zekâ; hazır değilse bağlı ve hazır olan ilk
+    engine = onerilen_motor(hafif=True)  # Ayarlar'da seçilen yapay zekâ; hazır değilse bağlı ve hazır olan ilk
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır kadroyu kullan.")
     with CALL_LOCK:
@@ -4367,7 +4485,7 @@ def senaryo_oner_hazirla(sahne: Any) -> tuple[str, str]:
 
 def senaryo_oner(sahne: str, prompt: str) -> dict[str, Any]:
     """Seçili sahne için taslak çekim listesi (1 çağrı). Kaydetmez; ekran "Listeye ekle" ile alır."""
-    engine = onerilen_motor()
+    engine = onerilen_motor(hafif=True)
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; çekimleri elle yazabilirsin.")
     with CALL_LOCK:
@@ -4623,7 +4741,9 @@ def mekan_baglam(mod: Any, sahne: Any, istek: Any, oran: Any, betik: Any, hata: 
 def _mekan_cagir(rol_id: str, step: str, context: dict[str, Any], available: dict[str, Any]) -> tuple[str, str]:
     """Bir adım = 1 çağrı. Rolün sevdiği yapay zekâ yoksa ilk bulunan kullanılır; çağrı sayısı değişmez."""
     wanted = konular.ROLLER[rol_id]["motor"]
-    engine = wanted if available.get(wanted, {}).get("available") else onerilen_motor()
+    engine = wanted if available.get(wanted, {}).get("available") else onerilen_motor(hafif=True)
+    if engine:
+        engine = yuk_kaydir(engine)  # "Claude'u koru" açıksa Claude'a yazılmış adım GPT'ye gider (0.93.0; çağrı sayısı aynı)
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; betiği elle yazıp çizebilirsin.")
     prompt = konular.mekan_istemi(step, context)
@@ -5129,6 +5249,7 @@ def run_speakers(
     people_by_name = {p["ad"]: p for p in participants(config)}
     refused: set[str] = set()
     approved: set[str] = set()
+    yuk_notlari: set[tuple[str, str]] = set()  # iş yükü notu her kişi için bir kez yazılır
 
     def thinking(names: list[str]) -> str:
         who = ", ".join(names)
@@ -5136,7 +5257,15 @@ def run_speakers(
 
     def speak(person: dict[str, Any], round_number: int, history: str, mode_rule: str) -> str | None:
         """Bir kişiyi konuşturur; yanıtını odaya yazar. Hata olursa None."""
-        engine = person["motor"]
+        level = person["seviye"] or levels.get(person["ad"], "")
+        planned = person["motor"]
+        engine = yuk_kaydir(planned, level, bool(person["hakem"]), bool(info["directed"]))  # iş yükü ayarı (0.93.0): çağrı sayısı aynı
+        if engine != planned:
+            with CALL_LOCK:
+                YUK_SAYAC["kaydirilan"] += 1
+            if (person["ad"], engine) not in yuk_notlari:
+                yuk_notlari.add((person["ad"], engine))
+                run_state.add_note(f"{YUK_ADLAR[yuk_ayari()]} açık: {person['ad']} bu turda {DISPLAY_NAMES[engine]} ile çalıştı.")
         cards_block = konular.cards_format(
             konular.cards_select(cards, user_message + "\n" + history[-CARD_CONTEXT_CHARS:])
         )
@@ -5158,7 +5287,6 @@ def run_speakers(
         )
         with CALL_LOCK:
             CALLS["toplam"] += 1
-        level = person["seviye"] or levels.get(person["ad"], "")
         started = time.time()
         result = call_model(engine, prompt, model_name_for(config, engine, level))
         record_usage(person["ad"], engine, result, prompt)
@@ -5166,7 +5294,8 @@ def run_speakers(
             run_state.add_note(result.note)
         if result.ok:
             append_message(
-                result.yapan or engine, result.text, label=person["label"], olay={"sure": time.time() - started}
+                result.yapan or engine, result.text, label=person["label"] or (person["ad"] if engine != planned else None),
+                olay={"sure": time.time() - started},
             )
             return result.text
         run_state.add_error(result.sade or result.error, teknik=result.error)
@@ -5820,7 +5949,7 @@ def setup_child_room(topic: str, parent: str | None, name: str, purpose: str, me
 
 def team_suggest(text: str) -> dict[str, Any]:
     """Moderatöre 1 çağrı: bu iş için hangi odalar ve kimler. Okunamazsa hazır genel ekip."""
-    engine = onerilen_motor()
+    engine = onerilen_motor(hafif=True)
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır genel ekibi kullan.")
     with CALL_LOCK:
@@ -5867,7 +5996,7 @@ def team_build(text: str, rooms: list[dict]) -> dict[str, Any]:
 
 def ortam_suggest(alan: str, text: str, tools: list[dict], ritim: str, kredi: str) -> dict[str, Any]:
     """Moderatöre 1 çağrı: bu kullanıcıya en uygun ortam. Okunamazsa alanın hazır başlangıcı."""
-    engine = onerilen_motor()
+    engine = onerilen_motor(hafif=True)
     if engine is None:
         raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır başlangıcı kullan.")
     with CALL_LOCK:
@@ -9015,6 +9144,19 @@ def _yedek_ayari(args, kaynak):
     return text, on and not load_config()["yedek"][engine], lambda: _genel_yaz(yedek={**load_config()["yedek"], engine: on})
 
 
+def _yuk_ayari(args, kaynak):
+    ayar = _secim(args, 0, (*YUK_HAZIRLAR, "genel"), "Ayar")
+    proje = args[1].strip() if len(args) > 1 else ""
+    if ayar == "genel" and not proje:
+        raise ValueError("\"genel\" yalnız bir proje için yazılır; bütün projeler için dengeli, koru ya da cok_koru yaz.")
+    topic = _projesi(args, kaynak, 1) if proje else None
+    ne = {"dengeli": "her yapay zekâ kendi rolünü yapsın", "koru": "Claude az çalışsın, işi GPT yapsın", "cok_koru": "Claude yalnız Moderatör ve Şef olsun, odalardaki işi GPT yapsın", "genel": "genel ayarı izlesin"}[ayar]
+    # Kart istemez: işin hangi bağlı yapay zekâya gideceğini "başkasının yerine geçebilsin" kutuları zaten sınırlar; hiçbir çağrı eklenmez.
+    if topic is None:
+        return f"İş yükü (bütün projeler): {ne}", False, lambda: yuk_yaz(genel=ayar)
+    return f"İş yükü ({topic['name']}): {ne}", False, lambda: yuk_yaz(konu=topic["id"], deger="" if ayar == "genel" else ayar)
+
+
 def _guncelle_kontrol(args, kaynak):
     def run():
         state = run_update_check()
@@ -10566,6 +10708,7 @@ _yonet("uygulama.sef", "claude|gpt|gemini", _sef_motoru, ayricalik=True)
 _yonet("uygulama.sef_baslat", "ac|kapat", _sef_baslat, ayricalik=True)
 _yonet("uygulama.sef_nobet", "ac|kapat", _sef_nobet, ayricalik=True)
 _yonet("uygulama.yedek", "claude|gpt|gemini, ac|kapat", _yedek_ayari, ayricalik=True)
+_yonet("uygulama.yuk", "Claude yükü dengeli|koru|cok_koru, proje", _yuk_ayari, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
 _yonet("uygulama.guncelle_uygula", "", _guncelle_uygula, risk="o")
 _yonet("uygulama.klasor_ac", "", _klasor_ac)
@@ -10663,7 +10806,8 @@ def yonet_ayar_ozeti() -> str:
         f"dil {profile['dil']}, Resolve {onoff(resolve['acik'])}, köprü {onoff(kopru_ayar()['klasor'])}, "
         f"Claude'a bağlı proje {len(baglar['baglar'])} (sohbeti paylaşılan {len(baglar['sohbet'])}), onaysız günlük sınır {baglar['gunluk']}, "
         f"Geliştirici {onoff(gelistirici_ayar()['acik'])}, yayın kipi {gelistirici_ayar()['yayin']}, "
-        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}"
+        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}, "
+        f"Claude iş yükü {yuk_oku()['genel']}"
     )
 
 
@@ -18805,6 +18949,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/yz":  # yerel model ve API'li yapay zekâlar (0.91.0): yalnız var/yok, anahtar hiçbir zaman gitmez
             self.send_json(yz_durum())
             return
+        if path == "/api/yuk":  # iş yükü ayarı (0.93.0): yalnız seçenekler ve ayar, model çağrısı yok
+            self.send_json(yuk_durum())
+            return
         if path == "/api/ogrenilen":
             self.send_json(ogrenilen_durumu())
             return
@@ -19669,6 +19816,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
+        if path == "/api/yuk":
+            try:
+                self.send_json(yuk_islem(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
         if path == "/api/yedek":
             try:
                 result = yedek_islem(body)
@@ -20212,7 +20366,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if not isinstance(wish, str) or not wish.strip() or len(wish) > konular.HARITA_ISTEK_MAX:
             self.send_json({"error": f"Ne istediğini yaz (en çok {konular.HARITA_ISTEK_MAX} karakter)."}, HTTPStatus.BAD_REQUEST)
             return
-        engine = onerilen_motor()
+        engine = onerilen_motor(hafif=True)
         if engine is None:
             self.send_json({"error": "Hiçbir yapay zekâ komutu bulunamadı; hazır şekilleri kullan."}, HTTPStatus.BAD_GATEWAY)
             return
