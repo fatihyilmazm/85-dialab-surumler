@@ -96,13 +96,30 @@ def _load_user_name() -> str:
             raw = (DATA_DIR / "kullanici_adi.txt").read_text(encoding="utf-8").splitlines()[0]
         except (OSError, IndexError, UnicodeDecodeError):
             raw = ""
+    return _temiz_ad(raw) or "Fatih"
+
+
+def _temiz_ad(raw: str) -> str:
+    """Görünen adın temizlenmiş hâli; kullanılamıyorsa boş."""
     name = re.sub(r"[^\w .'-]", "", raw).strip()[:30]
-    if not name or name.lower() in {"claude", "gpt", "gemini"}:
-        return "Fatih"
-    return name
+    return "" if name.lower() in {"claude", "gpt", "gemini"} else name
+
+
+def _ad_satirlari() -> list[str]:
+    try:
+        return (DATA_DIR / "kullanici_adi.txt").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def _load_old_names() -> list[str]:
+    """kullanici_adi.txt'nin ikinci satırından sonrası: eski adlar (eski sohbetler bunlarla okunur)."""
+    return [name for name in map(_temiz_ad, _ad_satirlari()[1:]) if name]
 
 
 USER_NAME = _load_user_name()
+# Sohbet başlığı bunlardan biriyse mesaj kullanıcınındır.
+KULLANICI_ADLARI = {USER_NAME, *_load_old_names()}
 DISPLAY_NAMES = {
     "fatih": USER_NAME,
     "gpt": "GPT",
@@ -215,7 +232,14 @@ MODEL_COMMANDS: dict[str, list[str]] = {
     "gemini": _command_from_env("gemini", GEMINI_AGY),
 }
 
-_ACTOR_ALT = "|".join(re.escape(name) for key, name in DISPLAY_NAMES.items() if key == "fatih" or key in MODEL_ORDER)
+def _aktor_alt() -> str:
+    return "|".join(
+        [re.escape(name) for name in sorted(KULLANICI_ADLARI)]
+        + [re.escape(DISPLAY_NAMES[model]) for model in MODEL_ORDER]
+    )
+
+
+_ACTOR_ALT = _aktor_alt()
 # Ek katılımcılar sohbet dosyasına "[Ad · Motor]" başlığıyla yazılır (ör. "[Diyalog ustası · Claude]"; 0.91.0'dan beri Yerel, Groq…).
 _EXTRA_HEADER = r"[^\[\]\n·]{1,30} · (?:" + "|".join(
     re.escape(name) for name in sorted((n for k, n in DISPLAY_NAMES.items() if k != "fatih"), key=len, reverse=True)
@@ -226,6 +250,35 @@ MAX_EXTRAS = 15
 MAX_CALL_CAP = 50  # "mesaj başına çağrı sınırı" en çok bu olabilir
 MENTION = re.compile(r"(?<![\w])@(claude|gpt|gemini)\b", re.IGNORECASE)
 file_lock = threading.RLock()
+
+
+def kullanici_basligi(baslik: str) -> bool:
+    return baslik in KULLANICI_ADLARI
+
+
+def kullanici_adi_kaydet(raw: Any) -> None:
+    """Yeni görünen adı kullanici_adi.txt'ye yazar ve hemen geçerli kılar; eski adlar altına eklenir.
+
+    Sohbet dosyalarına dokunulmaz. AI_CHAT_USER_NAME verilmişse o geçerli kalır.
+    """
+    global USER_NAME, KULLANICI_ADLARI, _ACTOR_ALT, _HEADER_ALT, ACTOR_LINE, PREMIERE_SOHBET_BASLIK
+    name = _temiz_ad(raw).strip() if isinstance(raw, str) else ""
+    if not name:
+        raise ValueError("Bu ad kullanılamaz; eski ad kaldı.")
+    with file_lock:
+        onceki = [_temiz_ad(line) for line in _ad_satirlari()]
+        eski = [n for n in dict.fromkeys([*onceki[1:], *onceki[:1], USER_NAME]) if n and n != name]
+        path = DATA_DIR / "kullanici_adi.txt"
+        temp = path.with_suffix(".txt.tmp")
+        temp.write_text("\n".join([name, *eski]) + "\n", encoding="utf-8")
+        temp.replace(path)
+        KULLANICI_ADLARI = {*KULLANICI_ADLARI, *eski, name}
+        USER_NAME = _load_user_name()
+        DISPLAY_NAMES["fatih"] = USER_NAME
+        _ACTOR_ALT = _aktor_alt()
+        _HEADER_ALT = f"{_ACTOR_ALT}|{_EXTRA_HEADER}"
+        ACTOR_LINE = re.compile(rf"^\[({_HEADER_ALT})\]\s*$", re.MULTILINE)
+        PREMIERE_SOHBET_BASLIK = _premiere_baslik()
 
 
 _TR_FOLD = str.maketrans("çğıöşüÇĞİÖŞÜI", "cgiosucgiosui")
@@ -743,6 +796,7 @@ def general_payload() -> dict[str, Any]:
         "profil": load_profile(),
         "is_alanlari": [{"id": key, "ad": name} for key, name in IS_ALANLARI.items() if key],
         "ad": USER_NAME,
+        "ad_ortamdan": bool(os.environ.get("AI_CHAT_USER_NAME", "").strip()),
         "veri_klasoru": str(DATA_DIR),
         "surum": APP_VERSION,
         "bildirim": config["bildirim"],
@@ -769,7 +823,7 @@ def trim_history(history: str, budget: int = HISTORY_CHAR_BUDGET) -> str:
         for index, match in enumerate(matches)
     ]
     pinned = max(
-        (i for i, block in enumerate(blocks) if block.startswith(f"[{USER_NAME}]")),
+        (i for i, block in enumerate(blocks) if block.startswith(tuple(f"[{n}]" for n in KULLANICI_ADLARI))),
         default=len(blocks) - 1,
     )
     keep = {pinned}
@@ -800,6 +854,7 @@ def parse_history(text: str | None = None) -> list[dict[str, str]]:
     matches = list(ACTOR_LINE.finditer(history))
     messages: list[dict[str, str]] = []
     reverse_names = {value: key for key, value in DISPLAY_NAMES.items()}
+    reverse_names.update(dict.fromkeys(KULLANICI_ADLARI, "fatih"))
     for index, match in enumerate(matches):
         start = match.end()
         end = matches[index + 1].start() if index + 1 < len(matches) else len(history)
@@ -11414,7 +11469,7 @@ def sef_takilma_bak(oda: Oda, basla: int, soz: str | None = None) -> str | None:
         return None
     terminal_sayilir = oda.konu != konular.gelistirme_konusu(KONULAR_DIR)  # Geliştirme odasında terminal konuşmak normal
     for head, body in sohbet_bloklari(fresh):
-        if head == DISPLAY_NAMES["fatih"] or head.startswith(konular.KAPI_AD):
+        if kullanici_basligi(head) or head.startswith(konular.KAPI_AD):
             continue
         label = konular.sef_takilma_isareti(body, terminal_sayilir)
         if label:
@@ -11894,7 +11949,7 @@ def ogrenilen_topla(chat: Path, offset: int) -> int:
     except OSError:
         return 0
     parts = ACTOR_LINE.split(fresh)  # [önce, başlık, gövde, başlık, gövde, ...]
-    replies = [body for header, body in zip(parts[1::2], parts[2::2]) if header != DISPLAY_NAMES["fatih"]]
+    replies = [body for header, body in zip(parts[1::2], parts[2::2]) if not kullanici_basligi(header)]
     added, _ = ogrenilen_ekle_metinden("\n".join(replies), konular.OGRENILEN_ALAN_BASI)
     return added
 
@@ -15574,7 +15629,11 @@ PREMIERE_SOHBET_OKU = 60_000  # sohbet dosyasının sonundan okunan bayt
 PREMIERE_SOHBET_YAZI = 5.0  # değişmese de anlık görüntüyü en az bu sıklıkta tazele (panel "Dialab kapalı" demesin)
 PREMIERE_SOHBET_ARALIK = 2.0
 PREMIERE_SOHBET_AD = re.compile(r"^[A-Za-z0-9._-]{1,80}\.json$")
-PREMIERE_SOHBET_BASLIK = re.compile(rf"^\[({_HEADER_ALT}|[^\[\]\n·]{{1,30}} · {re.escape(USER_NAME)})\]\s*$", re.MULTILINE)
+def _premiere_baslik() -> re.Pattern[str]:
+    return re.compile(rf"^\[({_HEADER_ALT}|[^\[\]\n·]{{1,30}} · {re.escape(USER_NAME)})\]\s*$", re.MULTILINE)
+
+
+PREMIERE_SOHBET_BASLIK = _premiere_baslik()
 PREMIERE_SOHBET_PLAN_BLOK = re.compile(r"```arac[ \t]*\n.*?```", re.S | re.I)
 PREMIERE_SOHBET: dict[str, Any] = {"bekleyen": None, "mesgul": False, "is": None, "hata": "", "yazildi": 0.0, "imza": ""}
 PREMIERE_SOHBET_KILIT = threading.RLock()
@@ -15742,7 +15801,7 @@ def premiere_sohbet_plan_ara(konu: str, offsetler: dict[str, int]) -> dict[str, 
             continue
         parcalar = ACTOR_LINE.split(taze)
         for baslik, govde in zip(parcalar[1::2], parcalar[2::2]):
-            if baslik == DISPLAY_NAMES["fatih"]:
+            if kullanici_basligi(baslik):
                 continue
             try:
                 ham = konular.arac_plan_ayikla(govde)
@@ -16070,7 +16129,7 @@ def premiere_sohbet_mesajlar(hedef: dict[str, str]) -> list[dict[str, str]]:
     for baslik, govde in zip(parcalar[1::2], parcalar[2::2]):
         if not govde.strip():
             continue
-        kim = "sen" if baslik == DISPLAY_NAMES["fatih"] else ("arac" if baslik.startswith("Araç sonucu") else "ekip")
+        kim = "sen" if kullanici_basligi(baslik) else ("arac" if baslik.startswith("Araç sonucu") else "ekip")
         cikti.append({"kim": kim, "ad": baslik, "metin": premiere_sohbet_metin(govde)})
     return cikti[-PREMIERE_SOHBET_SON:]
 
@@ -16445,7 +16504,7 @@ def kopru_tur_yaz(room: Oda, basla: dict[str, int] | None, message: str) -> str 
             fresh = handle.read().decode("utf-8", "replace")
     except OSError:
         fresh = ""
-    answers = [(head, body) for head, body in sohbet_bloklari(fresh) if head != DISPLAY_NAMES["fatih"]]
+    answers = [(head, body) for head, body in sohbet_bloklari(fresh) if not kullanici_basligi(head)]
     spent = max(0, calls_so_far() - basla["cagri"])
     if not answers and spent == 0:
         return None
@@ -17245,7 +17304,7 @@ def gelen_yanit_yaz(item: dict[str, Any], room: Oda, offset: int, calls_before: 
     except OSError:
         fresh = ""
     parts = ACTOR_LINE.split(fresh)
-    answers = [f"**{head}**\n{body.strip()}" for head, body in zip(parts[1::2], parts[2::2]) if head != DISPLAY_NAMES["fatih"] and body.strip()]
+    answers = [f"**{head}**\n{body.strip()}" for head, body in zip(parts[1::2], parts[2::2]) if not kullanici_basligi(head) and body.strip()]
     spent = max(0, calls_so_far() - calls_before)
     text = "\n\n".join(answers) if answers else "Yanıt oluşmadı (iş durduruldu ya da model yanıt vermedi)."
     with odada(room):
@@ -19901,6 +19960,8 @@ class AppHandler(BaseHTTPRequestHandler):
             try:
                 if action == "profil":
                     save_profile(body.get("profil"))
+                elif action == "ad":
+                    kullanici_adi_kaydet(body.get("ad"))
                 elif action == "ayar":
                     shared = {key: body[key] for key in GENERAL_ONLY if key in body}
                     if not shared:

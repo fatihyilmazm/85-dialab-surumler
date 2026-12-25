@@ -6162,7 +6162,8 @@ document.querySelector("#hesapDugme")?.addEventListener("click", async () => {
 
 function renderGeneral(data) {
   appSettings.profile = data.profil;
-  document.querySelector("#asName").textContent = data.ad;
+  document.querySelector("#pfAd").value = data.ad;
+  document.querySelector("#pfAdUyari").hidden = !data.ad_ortamdan;
   document.querySelector("#asAvatar").textContent = actorInitials.fatih;
   const select = document.querySelector("#pfIs");
   if (select.options.length === 1) {
@@ -6210,6 +6211,17 @@ for (const id of ["#pfHitap", "#pfHakkimda", "#pfTercihler"]) {
 for (const id of ["#pfIs", "#pfGonder"]) {
   document.querySelector(id).addEventListener("change", scheduleProfileSave);
 }
+// Ad yazdıkça değil, alan bitince kaydedilir: yarım adlar eski ad listesine girmesin.
+document.querySelector("#pfAd").addEventListener("change", async (event) => {
+  try {
+    const data = await api("/api/genel", { method: "POST", body: JSON.stringify({ islem: "ad", ad: event.target.value }) });
+    await loadAll();
+    renderGeneral(data);
+    asSay("Kaydedildi. Sonraki mesajda geçerli.");
+  } catch (error) {
+    asSay(error.message, true);
+  }
+});
 // Dil seçilince arayüz hemen değişir; seçim profile yazılır (model yanıtları da o dilde olur).
 document.querySelector("#pfDil").addEventListener("change", (event) => {
   DIL.ayarla(event.target.value);

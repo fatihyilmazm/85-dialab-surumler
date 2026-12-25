@@ -927,10 +927,10 @@
           <div class="as-scroll">
 
           <section class="as-sec" data-sec="profil" data-title="Profil">
-            <div class="as-row">
-              <div><b>Ad</b><small>Sohbette görünen adın. Kurulumda verildi; geçmiş sohbetler bu adla okunduğu için buradan değişmez.</small></div>
-              <span class="as-value"><span id="asAvatar" class="side-avatar" aria-hidden="true">F</span> <span id="asName"></span></span>
-            </div>
+            <label class="as-row">
+              <div><b>Sohbette görünen adın</b><small>Eski mesajların senin olarak kalır.</small><small id="pfAdUyari" hidden>AI_CHAT_USER_NAME ayarlı: o ad geçerli kalır.</small></div>
+              <span class="as-value"><span id="asAvatar" class="side-avatar" aria-hidden="true">F</span> <input id="pfAd" class="as-input" type="text" maxlength="30" autocomplete="off" /></span>
+            </label>
             <div class="as-row" id="hesapSatir" hidden>
               <div><b>85 House hesabı</b><small id="hesapAlt">Hesabınla giriş yaparsan adın ve e-postan bu bilgisayarda görünür. Sohbetlerin ve belgelerin hiçbir zaman gönderilmez.</small></div>
               <span class="as-value"><span id="hesapBilgi"></span> <button type="button" id="hesapDugme" class="ghost-button small">85 House ile giriş yap</button></span>
