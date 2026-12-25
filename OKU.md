@@ -78,14 +78,15 @@ Yeni açtığın her konu **moderatörlü** kurulur (eski konular aynen kalır; 
 - **📊 Verim:** her toplantıda her kişinin kartı: **Yeni** (söylediklerinin ne kadarı daha önce söylenmemişti), **Karara** (ne kadarı toparlayanın metnine girdi), **Temize** (ne kadarı kabul ettiğin temiz metinde), süresi ve toparlayanın yazdığı "kattığı". Odada çağrı ve karar sayısı, karar başına çağrı. Sözcük izinden kabaca ölçülür, model çağırmaz. Sıralama ve kazanan yoktur.
 - **⏵ Geri oynat:** genel akışta geçmiş bir toplantıyı seçip baştan, hızlandırarak izlersin.
 
-## Moderatör (tek muhatabın)
+## Şef (tek muhatabın)
 
-Solda en üstte **◆ Moderatör** durur. İlk açılışta (ya da ne yapacağını bilmiyorsan) onunla başlarsın: ne yapmak istediğini yaz, örneğin "Kliniğim için 10 Reels lazım" ya da "Senaryoyu bir toplantıda konuşalım". Moderatör anlar, bilmediğini en çok iki soruyla sorar, sonra işi uygulamanın içinde yapar: projeyi açar ve paketine göre odaları ve ekibi kurar, toplantı toplar ve seni oraya götürür, seni bir odaya ya da ekrana (Bağlantılar, Ayarlar, Harita…) götürür. Her mesajın 1 çağrıdır.
+Şef tek muhatabındır: solda en üstte, kendi düğmesinde (**◆ Şef**) durur. İlk açılışta (ya da ne yapacağını bilmiyorsan) onunla başlarsın: ne yapmak istediğini yaz, örneğin "Kliniğim için 10 Reels lazım" ya da "Senaryoyu bir toplantıda konuşalım". Şef anlar, bilmediğini en çok iki soruyla sorar, sonra işi uygulamanın içinde yapar: projeyi açar ve paketine göre odaları ve ekibi kurar, toplantı toplar ve seni oraya götürür, seni bir odaya ya da ekrana (Bağlantılar, Ayarlar, Harita…) götürür. Her mesajın 1 çağrıdır. Projelerin gidişatını sorarsan söyler; **Şirket** ekranında ortada (Ağaç görünümünde tepede) görünür.
 
-- **Ekibe iş vermek kredi harcar**, o yüzden önce bir kart çıkar: "Başlat · en çok N çağrı". Basınca ekip çalışır, sonuç Moderatör sohbetine tek ses olarak döner; ayrıntı için **Git →**.
-- **Kendin kurmak istersen** altta **Kendim kurarım: paket ya da toplantı seç** var: Reels, reklam, film, belgesel, sosyal medya, yazılım, kendi işin, inşaat… Paket seçince proje açılır ve kurulum ekranı o pakete hazır gelir (ücretsiz). İstediğin an Moderatör'e dönersin.
+- **Ekibe iş vermek kredi harcar**, o yüzden Şef önce bir kart çıkarır: "Başlat · en çok N çağrı". Sen başlatmadan ekip çalışmaz ve kredi harcamaz. Basınca ekip çalışır, sonuç Şef sohbetine tek ses olarak döner; ayrıntı için **Git →**.
+- **İstersen kendisi başlatır:** Şef'e "ekipleri kendin başlat" yaz ve çıkan karta bir kez dokun (kapalı gelir). Küçük işleri kendisi başlatır: iş başı en çok 30, günde en çok 100 çağrı; büyüğü yine kartta bekler.
+- **Kendin kurmak istersen** altta **Kendim kurarım: paket ya da toplantı seç** var: Reels, reklam, film, belgesel, sosyal medya, yazılım, kendi işin, inşaat… Paket seçince proje açılır ve kurulum ekranı o pakete hazır gelir (ücretsiz). İstediğin an Şef'e dönersin.
 - **Hata görürse** (ya da sen "çalışmıyor" dersen) teknik eleman hemen bakar (ücretsiz): bozuk ayarı düzeltir, kurulu olmayan yapay zekâyı kapatır, takılan toplantıyı çözer. Düzeltemediğini Geliştirme odasına yazar (çağrısız) ve **Teknik ekibe gönder** kartı açar; rapor gitmeden önce metni görürsün, sohbetin ve belgelerin girmez. "Geliştirme odası konuşsun" kartı ekibi o sorun üstünde konuşturur (kredi harcar, sorar).
-- Moderatör yalnız kendi sohbetini ve proje/oda adlarını görür; başka odaların sohbeti ona gitmez.
+- Şef projeleri, odaları ve kişileri görür; bir odanın mesajları ona yalnız sen sorarsan gider.
 
 ## Toplantı ekranı
 
