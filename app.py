@@ -2893,7 +2893,7 @@ YZ_TANIM: dict[str, dict[str, Any]] = {
     "deepseek": {
         "ad": "DeepSeek", "host": "api.deepseek.com", "taban": "", "gorsel": False,
         "anahtar_sayfa": "https://platform.deepseek.com/api_keys",
-        "veri": "Ücretli (çok ucuz), önce hesabına bakiye yüklenir. DeepSeek Çin merkezlidir ve gizlilik şartı belirsizdir: gizli ya da kişisel işi bu motorla gönderme.",
+        "veri": "Ücretli (çok uygun fiyatlı), önce hesabına bakiye yüklenir. DeepSeek Çin merkezlidir ve gizlilik şartı belirsizdir: gizli ya da kişisel işi bu motorla gönderme.",
     },
 }
 YZ_HOSTLAR = tuple(t["host"] for t in YZ_TANIM.values() if t.get("host"))
