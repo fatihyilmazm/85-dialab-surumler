@@ -170,6 +170,7 @@ Mesaj kutusunun üstündeki **📎 Belge ekle** düğmesiyle bir senaryo ya da m
 
 **Kabul edilenler ve sınırlar**
 
+- Dosyayı **📎 Belge ekle** ile seçebilir ya da pencerenin herhangi bir yerine **sürükleyip bırakabilirsin**; bir seferde bir belge eklenir (birden çok dosya bırakırsan ilki alınır). Video bırakırsan 🎞 Video yoluna gider.
 - Biçimler: PDF, Word (.docx), altyazı (.srt, .vtt, .sbv, .ass, .ssa, .sub), TXT, MD (Markdown), Fountain, Final Draft (.fdx), RTF, HTML, OpenDocument (.odt, .odp, .ods), PowerPoint (.pptx), Excel (.xlsx), CSV, JSON, XML ve benzeri metin dosyaları. Uzantısı tanınmayan ama içi metin olan dosya da düz metin olarak okunur. Eski Word/Excel/PowerPoint (.doc, .xls, .ppt) ve Pages, Numbers, Keynote dosyaları okunamaz: programdan PDF, DOCX ya da TXT olarak dışa aktar. Altyazıda her satır `[ss:dd:ss] metin` olur (zaman kalır, sıra numarası ve etiketler gider).
 - Dosya en çok **20 MB** (`AI_CHAT_MAX_UPLOAD_MB` ile değişir).
 - Çıkarılan metin en çok **1.000.000 karakter**; fazlası alınmaz ve arayüzde uyarı çıkar.

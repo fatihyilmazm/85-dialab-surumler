@@ -64,6 +64,9 @@ const ui = {
   docName: document.querySelector("#docName"),
   docMeta: document.querySelector("#docMeta"),
   docRemove: document.querySelector("#docRemove"),
+  dropHint: document.querySelector("#dropHint"),
+  videoInput: document.querySelector("#videoInput"),
+  videoAttach: document.querySelector("#videoAttach"),
   docHint: document.querySelector("#docHint"),
   docWarn: document.querySelector("#docWarn"),
   sidebar: document.querySelector("#sidebar"),
@@ -712,6 +715,7 @@ ui.approveNo.addEventListener("click", () => answerApproval("hayir"));
 
 const OTHER_JOBS = ["kadro-oneri", "ekip-oneri", "guncelleme", "belge-yukleme"];
 let lastStatus = null;
+let dropNote = null; // bırakma sonucu: durum yoklaması her saniye "Hazır." yazar, not birkaç saniye görünür kalsın
 
 function renderStatus(status) {
   running = Boolean(status.running);
@@ -735,8 +739,10 @@ function renderStatus(status) {
   if (Array.isArray(status.notlar) && status.notlar.length) {
     ui.statusText.textContent += ` Not: ${status.notlar.at(-1)}`;
   }
+  const held = Boolean(dropNote && !running && Date.now() < dropNote.until);
+  if (held) ui.statusText.textContent = dropNote.text;
   ui.statusDot.classList.toggle("running", running);
-  ui.statusDot.classList.toggle("error", !running && ["failed"].includes(status.phase));
+  ui.statusDot.classList.toggle("error", (!running && ["failed"].includes(status.phase)) || (held && dropNote.error));
   ui.stop.hidden = !running || otherJob;
   // Toplantı sürerken söz alınır: mesaj hemen odaya düşer, sıradakiler duyar (ya da sıraya girer).
   ui.send.disabled = otherJob;
@@ -2853,11 +2859,11 @@ function renderDocument(doc, limits) {
 }
 
 async function uploadDocument(file) {
-  if (!file || running) return;
+  if (!file || running) return false;
   if (docLimits && file.size > docLimits.max_upload_mb * 1024 * 1024) {
     ui.statusText.textContent = `Dosya çok büyük. En çok ${docLimits.max_upload_mb} MB yüklenebilir.`;
     ui.statusDot.classList.add("error");
-    return;
+    return false;
   }
   ui.docAttach.disabled = true;
   ui.statusDot.classList.remove("error");
@@ -2873,9 +2879,11 @@ async function uploadDocument(file) {
     });
     renderDocument(data.document, data.limits);
     ui.statusText.textContent = "Belge eklendi. Orijinal dosyana dokunulmadı.";
+    return true;
   } catch (error) {
     ui.statusText.textContent = error.message;
     ui.statusDot.classList.add("error");
+    return false;
   } finally {
     ui.docAttach.disabled = running;
     ui.docInput.value = "";
@@ -2883,6 +2891,70 @@ async function uploadDocument(file) {
 }
 
 ui.docAttach.addEventListener("click", () => ui.docInput.click());
+
+// ---- Sürükle-bırak: herhangi bir dosyayı pencereye bırakınca sohbet alır ----
+// Belge ve altyazı belge yoluna, video (video düğmesi açıksa) video yoluna gider; yeni sunucu yolu, model çağrısı ya da izin yok.
+// Bırakma pencerenin her yerinde çalışır: tarayıcı dosyayı kendisi açıp sayfayı terk etmesin diye preventDefault şart.
+const VIDEO_DROP_RE = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
+function dropPlan(files, { running, videoReady }) {
+  if (!files.length) return { action: "none" };
+  const file = files[0];
+  const extra = files.length > 1;
+  if (running) return { action: "wait", file, extra };
+  const isVideo = (file.type || "").startsWith("video/") || VIDEO_DROP_RE.test(file.name || "");
+  return { action: isVideo && videoReady ? "video" : "document", file, extra };
+}
+
+function dropMessage(text, error) {
+  dropNote = { text, error, until: Date.now() + 8000 };
+  ui.statusText.textContent = text;
+  ui.statusDot.classList.toggle("error", error);
+}
+
+async function handleDroppedFiles(files) {
+  const plan = dropPlan(files, { running, videoReady: !ui.videoAttach.hidden && !ui.videoAttach.disabled });
+  if (plan.action === "none") return;
+  if (plan.action === "wait") {
+    dropMessage("Model çalışırken dosya eklenemez. Bitince tekrar bırak.", true);
+    return;
+  }
+  if (plan.action === "video") {
+    const transfer = new DataTransfer();
+    transfer.items.add(plan.file);
+    ui.videoInput.files = transfer.files;
+    ui.videoInput.dispatchEvent(new Event("change")); // video.js kendi seçici akışını çalıştırır
+    return;
+  }
+  const added = await uploadDocument(plan.file);
+  // uploadDocument sonucu durum satırına yazar (hata dahil): oradan alıp birkaç saniye tutarız
+  dropMessage(added && plan.extra ? "İlk dosya eklendi. Bir seferde bir belge eklenir." : ui.statusText.textContent, !added);
+}
+
+let dragDepth = 0;
+const dragHasFiles = (event) => Array.from((event.dataTransfer && event.dataTransfer.types) || []).includes("Files");
+window.addEventListener("dragenter", (event) => {
+  if (!dragHasFiles(event)) return; // metin ya da bağlantı sürüklemesine karışma
+  event.preventDefault();
+  dragDepth += 1;
+  ui.dropHint.hidden = false;
+});
+window.addEventListener("dragover", (event) => {
+  if (!dragHasFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+});
+window.addEventListener("dragleave", (event) => {
+  if (!dragHasFiles(event)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) ui.dropHint.hidden = true;
+});
+window.addEventListener("drop", (event) => {
+  if (!dragHasFiles(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  ui.dropHint.hidden = true;
+  handleDroppedFiles(Array.from(event.dataTransfer.files));
+});
 
 // ---- Bilgilerimi getir: başka bir yapay zekâdaki bilgiyi ve brief'i çıkaran hazır prompt ----
 // Model çağırmaz. Gelen yanıt konunun belgesi olur; ekip onun üstüne çalışır, yerine başka bir şey koymaz.

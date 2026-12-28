@@ -1888,3 +1888,6 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .house-kapi-ayrinti { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; }
 @media (max-width: 720px) { .house-kule { grid-template-columns: minmax(0, 1fr); } }
 
+/* Dosya sürüklenirken sayfayı kaplar; bırakmayı engellemez (pointer-events yok). */
+.drop-hint { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; margin: 10px; border: 3px dashed var(--gpt); border-radius: 18px; background: rgba(17, 21, 19, 0.8); color: var(--text); font-size: 20px; pointer-events: none; }
+.drop-hint[hidden] { display: none; }
