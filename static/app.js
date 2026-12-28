@@ -60,10 +60,8 @@ const ui = {
   baglantiMesaj: document.querySelector("#baglantiMesaj"),
   docAttach: document.querySelector("#docAttach"),
   docInput: document.querySelector("#docInput"),
-  docChip: document.querySelector("#docChip"),
-  docName: document.querySelector("#docName"),
-  docMeta: document.querySelector("#docMeta"),
-  docRemove: document.querySelector("#docRemove"),
+  docBar: document.querySelector("#docBar"),
+  docChips: document.querySelector("#docChips"),
   dropHint: document.querySelector("#dropHint"),
   videoInput: document.querySelector("#videoInput"),
   videoAttach: document.querySelector("#videoAttach"),
@@ -749,7 +747,7 @@ function renderStatus(status) {
   ui.input.disabled = otherJob;
   ui.send.firstElementChild.textContent = running && !otherJob ? "Söz al" : "Gönder";
   ui.docAttach.disabled = running;
-  ui.docRemove.disabled = running;
+  for (const button of ui.docChips.querySelectorAll(".doc-remove")) button.disabled = running;
   document.querySelector("#bringAttach").disabled = running;
   document.body.classList.toggle("is-running", running);
   renderUpdateLock();
@@ -2709,13 +2707,14 @@ function renderRoomList() {
 ui.roomSearch.addEventListener("input", renderRoomList);
 
 // Bağlam sekmesi: konunun belgesi, kartları, bu odanın temiz metni, proje yolu.
-let lastDoc = null;
+let lastDocs = [];
 let contextTimer = null;
 
 async function renderContext(fetchCounts = false) {
   const docLine = document.querySelector("#ctxDoc");
-  docLine.textContent = lastDoc
-    ? `${lastDoc.name} · ${fmtNum(lastDoc.chars)} karakter${lastDoc.pages ? ` · ${fmtNum(lastDoc.pages)} sayfa` : ""}`
+  const pages = lastDocs.length === 1 && lastDocs[0].pages ? ` · ${fmtNum(lastDocs[0].pages)} sayfa` : "";
+  docLine.textContent = lastDocs.length
+    ? `${lastDocs.map((d) => d.name).join(", ")} · ${fmtNum(lastDocs.reduce((sum, d) => sum + d.chars, 0))} karakter${pages}`
     : "Belge yok. Yüklediğin belge bu konunun bütün odalarına gider (tamamı değil, ilgili bölümler).";
   const path = yolState && yolState.yol;
   const now = path && path.simdi >= 0 ? path.asamalar[path.simdi] : null;
@@ -2830,32 +2829,67 @@ ui.sideBackdrop.addEventListener("click", () => setSidebar(false));
 let docLimits = null;
 const fmtNum = (value) => Number(value).toLocaleString(DIL.tag());
 
-function renderDocument(doc, limits) {
-  if (limits) docLimits = limits;
-  lastDoc = doc || null;
-  renderContext(!ui.rightPanel.querySelector('[data-pane="baglam"]').hidden);
-  if (docLimits) {
-    ui.docHint.textContent = `PDF, Word, altyazı ve metin dosyaları · en çok ${docLimits.max_upload_mb} MB · metin en çok ${fmtNum(docLimits.max_chars)} karakter · modele belgenin tamamı değil, içindekiler ve mesajınla ilgili bölümler (en çok ~${fmtNum(docLimits.call_chars)} karakter) gider`;
-  }
-  ui.docChip.hidden = !doc;
-  ui.docAttach.textContent = doc ? "📎 Belgeyi değiştir" : "📎 Belge ekle";
-  if (!doc) {
-    ui.docName.textContent = "";
-    ui.docMeta.textContent = "";
-    ui.docWarn.hidden = true;
-    ui.docWarn.textContent = "";
-    return;
-  }
+function docMetaText(doc) {
   const unit = doc.mode === "sahne" ? "sahne" : "bölüm";
   const parts = [];
   if (doc.pages) parts.push(`${fmtNum(doc.pages)} sayfa`);
   parts.push(`${fmtNum(doc.sections)} ${unit}`, `${fmtNum(doc.chars)} karakter`);
-  ui.docName.textContent = doc.name;
-  ui.docName.title = doc.name;
-  ui.docMeta.textContent = parts.join(" · ");
-  const warnings = doc.warnings || [];
+  return parts.join(" · ");
+}
+
+// Sohbette duran her belge için bir çip; × yalnız o belgeyi sohbetten çıkarır (dosyası yerinde kalır).
+function docChip(doc) {
+  const chip = document.createElement("span");
+  chip.className = "doc-chip";
+  const name = document.createElement("span");
+  name.className = "doc-name";
+  name.textContent = doc.name;
+  name.title = doc.name;
+  const meta = document.createElement("span");
+  meta.className = "doc-meta";
+  meta.textContent = docMetaText(doc);
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "doc-remove";
+  remove.setAttribute("aria-label", "Eki kaldır");
+  remove.title = "Eki kaldır";
+  remove.textContent = "×";
+  remove.disabled = running;
+  remove.addEventListener("click", () => removeDocument(doc.id));
+  chip.append(name, meta, remove);
+  return chip;
+}
+
+function renderDocuments(docs, limits) {
+  if (limits) docLimits = limits;
+  lastDocs = Array.isArray(docs) ? docs : [];
+  renderContext(!ui.rightPanel.querySelector('[data-pane="baglam"]').hidden);
+  if (docLimits) {
+    ui.docHint.textContent = `PDF, Word, altyazı ve metin dosyaları · en çok ${docLimits.max_upload_mb} MB · metin en çok ${fmtNum(docLimits.max_chars)} karakter · modele belgenin tamamı değil, içindekiler ve mesajınla ilgili bölümler (en çok ~${fmtNum(docLimits.call_chars)} karakter) gider`;
+  }
+  ui.docChips.replaceChildren(...lastDocs.map(docChip));
+  ui.docBar.classList.toggle("has-docs", lastDocs.length > 0);
+  const warnings = [...new Set(lastDocs.flatMap((doc) => doc.warnings || []))];
   ui.docWarn.hidden = warnings.length === 0;
-  ui.docWarn.textContent = warnings.join(" ");
+  ui.docWarn.replaceChildren(
+    ...warnings.map((text) => {
+      const line = document.createElement("span");
+      line.textContent = `${text} `;
+      return line;
+    }),
+  );
+}
+
+async function removeDocument(id) {
+  if (running) return;
+  try {
+    const data = await api("/api/document/remove", { method: "POST", body: JSON.stringify({ id }) });
+    renderDocuments(data.documents, data.limits);
+    ui.statusText.textContent = "Belge kaldırıldı. Orijinal dosya belgeler klasöründe duruyor.";
+  } catch (error) {
+    ui.statusText.textContent = error.message;
+    ui.statusDot.classList.add("error");
+  }
 }
 
 async function uploadDocument(file) {
@@ -2877,8 +2911,10 @@ async function uploadDocument(file) {
       },
       body: file,
     });
-    renderDocument(data.document, data.limits);
-    ui.statusText.textContent = "Belge eklendi. Orijinal dosyana dokunulmadı.";
+    renderDocuments(data.documents, data.limits);
+    ui.statusText.textContent = (data.documents || []).length > 1
+      ? "Belge eklendi, öncekiler de sohbette duruyor. Orijinal dosyana dokunulmadı."
+      : "Belge eklendi. Orijinal dosyana dokunulmadı.";
     return true;
   } catch (error) {
     ui.statusText.textContent = error.message;
@@ -2898,11 +2934,11 @@ ui.docAttach.addEventListener("click", () => ui.docInput.click());
 const VIDEO_DROP_RE = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
 function dropPlan(files, { running, videoReady }) {
   if (!files.length) return { action: "none" };
-  const file = files[0];
-  const extra = files.length > 1;
-  if (running) return { action: "wait", file, extra };
-  const isVideo = (file.type || "").startsWith("video/") || VIDEO_DROP_RE.test(file.name || "");
-  return { action: isVideo && videoReady ? "video" : "document", file, extra };
+  if (running) return { action: "wait", file: files[0], files };
+  const isVideo = (f) => (f.type || "").startsWith("video/") || VIDEO_DROP_RE.test(f.name || "");
+  if (videoReady && isVideo(files[0])) return { action: "video", file: files[0], files: [files[0]] };
+  const docs = videoReady ? files.filter((f) => !isVideo(f)) : files; // video düğmesi açıkken videolar belge sayılmaz
+  return { action: "document", file: docs[0], files: docs };
 }
 
 function dropMessage(text, error) {
@@ -2925,9 +2961,17 @@ async function handleDroppedFiles(files) {
     ui.videoInput.dispatchEvent(new Event("change")); // video.js kendi seçici akışını çalıştırır
     return;
   }
-  const added = await uploadDocument(plan.file);
-  // uploadDocument sonucu durum satırına yazar (hata dahil): oradan alıp birkaç saniye tutarız
-  dropMessage(added && plan.extra ? "İlk dosya eklendi. Bir seferde bir belge eklenir." : ui.statusText.textContent, !added);
+  // Bırakılan her dosya sohbete eklenir (Claude'daki gibi); sırayla yüklenir, biri olmazsa nedeni görünür kalır.
+  let added = 0;
+  for (const file of plan.files) {
+    // uploadDocument sonucu durum satırına yazar (hata dahil): oradan alıp birkaç saniye tutarız
+    if (!(await uploadDocument(file))) {
+      dropMessage(ui.statusText.textContent, true);
+      return;
+    }
+    added += 1;
+  }
+  dropMessage(added > 1 ? `${added} belge eklendi, hepsi sohbette duruyor.` : ui.statusText.textContent, false);
 }
 
 let dragDepth = 0;
@@ -3068,17 +3112,6 @@ bring.attach.addEventListener("click", async () => {
   }
 });
 ui.docInput.addEventListener("change", () => uploadDocument(ui.docInput.files[0]));
-ui.docRemove.addEventListener("click", async () => {
-  if (running) return;
-  try {
-    const data = await api("/api/document/remove", { method: "POST", body: "{}" });
-    renderDocument(data.document, data.limits);
-    ui.statusText.textContent = "Belge kaldırıldı. Orijinal dosya belgeler klasöründe duruyor.";
-  } catch (error) {
-    ui.statusText.textContent = error.message;
-    ui.statusDot.classList.add("error");
-  }
-});
 
 // ---- Model seviyeleri (Güçlü, Dengeli, Hızlı) ----
 const MODERATOR_NAME = "Yönetici";
@@ -6148,7 +6181,7 @@ async function loadAll() {
     renderMeet();
     restoreDraft();
     refreshCost();
-    renderDocument(data.document, data.limits);
+    renderDocuments(data.documents, data.limits);
     resizeInput();
     ui.input.focus();
     window.scrollTo(0, document.body.scrollHeight);
@@ -7277,7 +7310,7 @@ function renderFrontCard(card) {
   } else if (card.tur === "belge") {
     title.textContent = card.baslik;
     if (waiting) {
-      text.textContent = "Dosyayı sen seç: PDF, Word, altyazı ya da metin dosyası. Projede belge varsa yerine geçer.";
+      text.textContent = "Dosyayı sen seç: PDF, Word, altyazı ya da metin dosyası. Projedeki öbür belgelerin yanına eklenir.";
       actions.append(
         cardButton("Belge seç", () => pickDocumentFor(card), true),
         cardButton("Vazgeç", () => frontCardAction(card, "vazgec")),

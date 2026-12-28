@@ -10834,20 +10834,21 @@ def _belge_yaz(args, kaynak):
     text = _satirli(args[2:])
     if not text:
         raise ValueError("Belge metni boş.")
-    replaces = belge.active_info(docs) is not None
+    # 0.115.0: yeni belge öbürlerinin yanına eklenir; yalnız aynı adlı belge yerine geçer (onay ister).
+    replaces = any(info["name"].casefold() == f"{title}.md".casefold() for info in belge.active_infos(docs))
 
     @_kilitli
     def run():
         _bosta()
         belge.add_document(docs, f"{title}.md", text.encode("utf-8"))
 
-    return f"{topic['name']}: \"{title}\" belgesi yazılsın{' (var olanın yerine)' if replaces else ''}", replaces, run
+    return f"{topic['name']}: \"{title}\" belgesi yazılsın{' (aynı adlı belgenin yerine)' if replaces else ''}", replaces, run
 
 
 def _belge_kaldir(args, kaynak):
     topic, docs = _belge_projesi(args, kaynak)
-    info = belge.active_info(docs)
-    if info is None:
+    infos = belge.active_infos(docs)
+    if not infos:
         raise ValueError(f"{topic['name']} projesinde belge yok.")
 
     @_kilitli
@@ -10855,7 +10856,10 @@ def _belge_kaldir(args, kaynak):
         _bosta()
         belge.clear_active(docs)
 
-    return f"{topic['name']}: \"{info['name']}\" belgesi kaldırılsın (dosyası yerinde kalır)", True, run
+    if len(infos) == 1:
+        return f"{topic['name']}: \"{infos[0]['name']}\" belgesi kaldırılsın (dosyası yerinde kalır)", True, run
+    names = ", ".join(f"\"{info['name']}\"" for info in infos)
+    return f"{topic['name']}: {len(infos)} belge kaldırılsın: {names} (dosyaları yerinde kalır)", True, run
 
 
 def _kart_ekle(args, kaynak):
@@ -12080,7 +12084,14 @@ def run_front(user_message: str, appended: bool = False, kaynak: Oda | None = No
     run_state.update(phase="running", model=engine, kisi=konular.KAPI_AD, notice="Şef düşünüyor…")
     tanitim = user_message.lstrip().startswith(TANITIM_BASI)
     state = front_state("" if tanitim else user_message, kaynak)  # nottaki sözcükler bir odanın sohbetini okutmasın
-    prompt = konular.kapi_istemi(state, user_message, trim_history(history_before, konular.KAPI_GECMIS))
+    # Kullanıcı bu sohbete belge eklediyse Şef de görür (0.113.0; "yüklediğim şey sohbete yüklensin"). Tanıtım notu hiçbir şey okutmaz.
+    belge_blok = ""
+    if not tanitim:
+        try:
+            belge_blok = belge.context_for(ctx().docs, user_message)
+        except Exception as exc:  # belge sorunu Şef'i durdurmasın
+            run_state.add_error(f"Belge bağlamı eklenemedi: {exc}")
+    prompt = konular.kapi_istemi(state, user_message, trim_history(history_before, konular.KAPI_GECMIS), belge_blok)
     with CALL_LOCK:
         CALLS["toplam"] += 1
     result = call_model(engine, prompt, model_name_for(config, engine, level))
@@ -21585,6 +21596,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         "availability": command_availability(),
                         "status": run_state.snapshot(),
                         "document": belge.active_info(DOCS_DIR),
+                        "documents": belge.active_infos(DOCS_DIR),
                         "limits": belge.limits(),
                         "user_name": USER_NAME,
                         "guncelleme": update_payload(),
@@ -21758,7 +21770,13 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json(SES.events_since(since))
             return
         if path == "/api/document":
-            self.send_json({"document": belge.active_info(DOCS_DIR), "limits": belge.limits()})
+            self.send_json(
+                {
+                    "document": belge.active_info(DOCS_DIR),
+                    "documents": belge.active_infos(DOCS_DIR),
+                    "limits": belge.limits(),
+                }
+            )
             return
         self.serve_static(path)
 
@@ -21809,7 +21827,7 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         finally:
             run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
-        self.send_json({"document": info, "limits": belge.limits()})
+        self.send_json({"document": info, "documents": belge.active_infos(docs), "limits": belge.limits()})
 
     def handle_topics(self, body: Any) -> None:
         """Konu ve oda işlemleri: yeni, seç, ad değiştir, arşivle, alt oda, taşı. Silme yok.
@@ -22676,9 +22694,19 @@ class AppHandler(BaseHTTPRequestHandler):
             if run_state.snapshot()["running"]:
                 self.send_json({"error": "Akış çalışırken belge kaldırılamaz."}, HTTPStatus.CONFLICT)
                 return
+            one = body.get("id") if isinstance(body, dict) else None
             with file_lock:
-                belge.clear_active(DOCS_DIR)
-            self.send_json({"document": None, "limits": belge.limits()})
+                if isinstance(one, str) and one:
+                    belge.detach(DOCS_DIR, one)  # yalnız o belge sohbetten çıkar, dosyası yerinde kalır
+                else:
+                    belge.clear_active(DOCS_DIR)
+            self.send_json(
+                {
+                    "document": belge.active_info(DOCS_DIR),
+                    "documents": belge.active_infos(DOCS_DIR),
+                    "limits": belge.limits(),
+                }
+            )
             return
 
         if path == "/api/destek":

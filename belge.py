@@ -33,6 +33,7 @@ MAX_DOC_CHARS = 1_000_000
 # Her model çağrısına giden seçilmiş bölümlerin üst sınırı (karakter).
 DOC_CHAR_BUDGET = int(os.environ.get("AI_CHAT_DOC_CHARS", "12000"))
 OUTLINE_CHAR_LIMIT = 4000
+MAX_ACTIVE_DOCS = 6  # bir sohbette birlikte duran en çok belge (0.115.0); fazlası listeden düşer, dosyası kalır
 MAX_SECTION_CHARS = 6000
 CHUNK_TARGET = 3000
 PDF_PAGE_LIMIT = 2000
@@ -79,6 +80,7 @@ def limits() -> dict[str, Any]:
         "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
         "max_chars": MAX_DOC_CHARS,
         "call_chars": DOC_CHAR_BUDGET,
+        "max_docs": MAX_ACTIVE_DOCS,
         "outline_chars": OUTLINE_CHAR_LIMIT,
     }
 
@@ -726,9 +728,15 @@ def add_document(docs_dir: Path, filename: str, data: bytes) -> dict[str, Any]:
             "page_starts": page_starts,
             "sections": sections,
         }
+        kept, left_out = _next_active(docs_dir, name, doc_id)
+        if left_out:
+            meta["warnings"].append(
+                f"Sohbette en çok {MAX_ACTIVE_DOCS} belge durur; en eskisi ({left_out}) listeden çıktı, "
+                "dosyası yerinde duruyor."
+            )
         _write_atomic(folder / "metin.txt", text)
         _write_atomic(folder / "belge.json", json.dumps(meta, ensure_ascii=False))
-        _write_atomic(docs_dir / "aktif.txt", doc_id)
+        _write_active(docs_dir, kept)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -771,12 +779,74 @@ def _load(docs_dir: Path, doc_id: str) -> Document | None:
     return doc
 
 
-def load_active(docs_dir: Path) -> Document | None:
+# Sohbette duran belgeler (0.115.0). `aktifler.json` sıralı kimlik listesidir (en yeni sonda);
+# `aktif.txt` hep en yeni belgenin kimliğini taşır: eski sürümler yalnız onu okur, tek belge görür.
+# Listeyi okumak hiçbir dosya yazmaz ya da silmez; belge klasörlerine hiç dokunulmaz.
+
+def _pointer_id(docs_dir: Path) -> str:
     try:
-        doc_id = (docs_dir / "aktif.txt").read_text(encoding="utf-8").strip()
+        return (docs_dir / "aktif.txt").read_text(encoding="utf-8").strip()
     except OSError:
-        return None
-    return _load(docs_dir, doc_id)
+        return ""
+
+
+def _listed_ids(docs_dir: Path) -> list[str]:
+    try:
+        raw = json.loads((docs_dir / "aktifler.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [i for i in raw if isinstance(i, str)] if isinstance(raw, list) else []
+
+
+def active_docs(docs_dir: Path) -> list[Document]:
+    """Sohbetteki belgeler, yüklenme sırasıyla (en yenisi sonda)."""
+    pointer = _pointer_id(docs_dir)
+    if not pointer:  # eski sürümün ya da kullanıcının "kaldır"ı: sohbette belge yok
+        return []
+    ids = _listed_ids(docs_dir)
+    if pointer not in ids:  # liste bilmeyen (eski) bir sürümde yüklenmiş belge: en yeni sayılır
+        ids.append(pointer)
+    docs: list[Document] = []
+    for doc_id in dict.fromkeys(ids):
+        doc = _load(docs_dir, doc_id)
+        if doc is not None:
+            docs.append(doc)
+    return docs[-MAX_ACTIVE_DOCS:]
+
+
+def active_ids(docs_dir: Path) -> list[str]:
+    return [doc.id for doc in active_docs(docs_dir)]
+
+
+def _write_active(docs_dir: Path, ids: list[str]) -> None:
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    if ids:
+        _write_atomic(docs_dir / "aktifler.json", json.dumps(ids))
+        _write_atomic(docs_dir / "aktif.txt", ids[-1])
+        return
+    _write_atomic(docs_dir / "aktifler.json", "[]")
+    try:
+        (docs_dir / "aktif.txt").unlink()
+    except OSError:
+        pass
+
+
+def _next_active(docs_dir: Path, name: str, new_id: str) -> tuple[list[str], str]:
+    """Yeni belgeyle birlikte sohbette kalacak kimlikler ve sınırdan düşen en eski belgenin adı."""
+    same = name.casefold()
+    kept = [doc for doc in active_docs(docs_dir) if doc.name.casefold() != same]  # aynı ad: yenisi eskisinin yerine
+    ids = [doc.id for doc in kept] + [new_id]
+    left_out = ""
+    if len(ids) > MAX_ACTIVE_DOCS:
+        left_out = ", ".join(doc.name for doc in kept[: len(ids) - MAX_ACTIVE_DOCS])
+        ids = ids[-MAX_ACTIVE_DOCS:]
+    return ids, left_out
+
+
+def load_active(docs_dir: Path) -> Document | None:
+    """En yeni belge (tek belgeli eski yerler ve senaryo ekranı için)."""
+    docs = active_docs(docs_dir)
+    return docs[-1] if docs else None
 
 
 def active_info(docs_dir: Path) -> dict[str, Any] | None:
@@ -784,13 +854,33 @@ def active_info(docs_dir: Path) -> dict[str, Any] | None:
     return doc.info() if doc else None
 
 
+def active_infos(docs_dir: Path) -> list[dict[str, Any]]:
+    return [doc.info() for doc in active_docs(docs_dir)]
+
+
+def detach(docs_dir: Path, doc_id: str) -> bool:
+    """Bir belgeyi sohbetten çıkar; dosyaları yerinde kalır, öbür belgeler durur."""
+    ids = active_ids(docs_dir)
+    if doc_id not in ids:
+        return False
+    _write_active(docs_dir, [i for i in ids if i != doc_id])
+    return True
+
+
 def clear_active(docs_dir: Path) -> bool:
-    """Belgeyi bağlamdan çıkar. Dosyalar (orijinal dahil) yerinde kalır."""
+    """Bütün belgeleri sohbetten çıkar. Dosyalar (orijinal dahil) yerinde kalır."""
+    had = bool(active_ids(docs_dir))
     try:
         (docs_dir / "aktif.txt").unlink()
-        return True
+        had = True
     except OSError:
-        return False
+        pass
+    if had:
+        try:
+            _write_active(docs_dir, [])
+        except OSError:
+            pass
+    return had
 
 
 # ---------------------------------------------------------------- ilgili bölümü seçme
@@ -925,9 +1015,12 @@ def _outline(doc: Document, limit: int) -> str:
     return "\n".join(lines)
 
 
-def build_context(doc: Document, query: str, budget: int | None = None) -> str:
+def build_context(
+    doc: Document, query: str, budget: int | None = None, outline_limit: int | None = None
+) -> str:
     """Model çağrısına eklenecek belge bloğu."""
     budget = DOC_CHAR_BUDGET if budget is None else budget
+    outline_limit = OUTLINE_CHAR_LIMIT if outline_limit is None else outline_limit
     unit = "sahne" if doc.mode == "sahne" else "bölüm"
     head = f'YÜKLENEN BELGE: "{doc.name}" ({_fmt(doc.chars)} karakter, {len(doc.sections)} {unit}'
     head += f", {doc.pages} sayfa)" if doc.pages else ")"
@@ -953,14 +1046,37 @@ def build_context(doc: Document, query: str, budget: int | None = None) -> str:
         "Belge büyük olduğu için tamamı gönderilmedi; içindekiler ve kullanıcının mesajına göre "
         f"seçilen bölümler aşağıda ({reason}). Başka bir bölüm gerekirse kullanıcıdan numarasını iste "
         f'(ör. "{unit} 12" ya da "sayfa 40"). {guard}\n{notes}'
-        f"--- İÇİNDEKİLER ---\n{_outline(doc, OUTLINE_CHAR_LIMIT)}\n"
+        f"--- İÇİNDEKİLER ---\n{_outline(doc, outline_limit)}\n"
         f"--- SEÇİLEN BÖLÜMLER ---\n" + "\n\n".join(blocks) + "\n---\n\n"
     )
 
 
+def _shares(sizes: list[int], total: int) -> list[int]:
+    """Bütçeyi belgeler arasında adil böl: küçük belge tamamını alır, artan pay büyüklere gider."""
+    shares = [0] * len(sizes)
+    left = total
+    waiting = len(sizes)
+    for index in sorted(range(len(sizes)), key=lambda i: sizes[i]):
+        shares[index] = min(sizes[index], left // waiting)
+        left -= shares[index]
+        waiting -= 1
+    return shares
+
+
 def context_for(docs_dir: Path, query: str) -> str:
-    doc = load_active(docs_dir)
-    return build_context(doc, query) if doc else ""
+    """Sohbetteki bütün belgelerin bloğu. Tek belgede eskisiyle aynı; çoklu belgede bütçe paylaşılır."""
+    docs = active_docs(docs_dir)
+    if not docs:
+        return ""
+    if len(docs) == 1:
+        return build_context(docs[0], query)
+    shares = _shares([doc.chars for doc in docs], DOC_CHAR_BUDGET)
+    outline = max(600, OUTLINE_CHAR_LIMIT // len(docs))
+    blocks = [
+        build_context(doc, query, budget=max(share, 1), outline_limit=outline)
+        for doc, share in zip(docs, shares)
+    ]
+    return f"Bu sohbette {len(docs)} belge var (yüklenme sırasıyla):\n\n" + "".join(blocks)
 
 
 # ---------------------------------------------------------------- PDF metni

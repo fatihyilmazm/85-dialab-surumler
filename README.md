@@ -166,11 +166,11 @@ Yeni konular `konu.json` içinde `yapi: "moderatorlu"` ve `ana_oda` ile kurulur;
 
 ## Belge ekleme (senaryo, PDF)
 
-Mesaj kutusunun üstündeki **📎 Belge ekle** düğmesiyle bir senaryo ya da metin yüklersin. Dosya adı ve boyutu kutunun üstünde görünür; **×** ile eki kaldırırsın. Aynı anda tek belge etkindir; yenisini eklersen öncekinin yerine geçer.
+Mesaj kutusunun üstündeki **📎 Belge ekle** düğmesiyle bir senaryo ya da metin yüklersin. Eklediğin her belge kutunun üstünde bir çip olarak görünür (ad ve boyut); **×** yalnız o belgeyi sohbetten çıkarır, dosyası yerinde kalır. Belgeler birlikte durur, yenisini eklemek öncekini düşürmez (Claude'daki gibi): bir sohbette en çok 6 belge, fazlası en eskiden başlayarak listeden çıkar. Aynı adlı dosyayı yeniden eklersen eskisinin yerine geçer. Şef ve ekip bütün belgeleri görür; model çağrısına giden belge metni sınırı (~12.000 karakter) belgeler arasında paylaşılır.
 
 **Kabul edilenler ve sınırlar**
 
-- Dosyayı **📎 Belge ekle** ile seçebilir ya da pencerenin herhangi bir yerine **sürükleyip bırakabilirsin**; bir seferde bir belge eklenir (birden çok dosya bırakırsan ilki alınır). Video bırakırsan 🎞 Video yoluna gider.
+- Dosyayı **📎 Belge ekle** ile seçebilir ya da pencerenin herhangi bir yerine **sürükleyip bırakabilirsin**; birden çok dosya bırakırsan hepsi sırayla eklenir. Video bırakırsan 🎞 Video yoluna gider.
 - Biçimler: PDF, Word (.docx), altyazı (.srt, .vtt, .sbv, .ass, .ssa, .sub), TXT, MD (Markdown), Fountain, Final Draft (.fdx), RTF, HTML, OpenDocument (.odt, .odp, .ods), PowerPoint (.pptx), Excel (.xlsx), CSV, JSON, XML ve benzeri metin dosyaları. Uzantısı tanınmayan ama içi metin olan dosya da düz metin olarak okunur. Eski Word/Excel/PowerPoint (.doc, .xls, .ppt) ve Pages, Numbers, Keynote dosyaları okunamaz: programdan PDF, DOCX ya da TXT olarak dışa aktar. Altyazıda her satır `[ss:dd:ss] metin` olur (zaman kalır, sıra numarası ve etiketler gider).
 - Dosya en çok **20 MB** (`AI_CHAT_MAX_UPLOAD_MB` ile değişir).
 - Çıkarılan metin en çok **1.000.000 karakter**; fazlası alınmaz ve arayüzde uyarı çıkar.

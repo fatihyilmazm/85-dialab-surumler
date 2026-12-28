@@ -318,6 +318,8 @@ h2 { letter-spacing: -0.03em; }
 .attach-button:disabled, .doc-remove:disabled { opacity: 0.4; cursor: default; }
 .doc-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 6px 4px 10px; border: 1px solid #3a443c; border-radius: 9px; background: #202621; }
 .doc-chip[hidden] { display: none; }
+.doc-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.doc-chips:empty { display: none; }
 .doc-name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 650; }
 .doc-meta { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .doc-remove { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; line-height: 1; }
@@ -1290,7 +1292,10 @@ body.front-active .composer-wrap { background: var(--bg); } /* tanıtım kutusu 
 .pack-box input[type="text"] { width: 100%; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); color: var(--text); font-size: 12.5px; box-sizing: border-box; }
 body.front-active #mapButton, body.front-active #verimButton, body.front-active #yolButton,
 body.front-active #kadroButton, body.front-active #cardsButton, body.front-active #cleanButton,
-body.front-active #meetButton, body.front-active #docBar, body.front-active .take-clean:not(.read-aloud) { display: none; }
+body.front-active #meetButton, body.front-active .take-clean:not(.read-aloud) { display: none; }
+/* Şef'in odasında ek düğmeleri yok, ama sürükleyip bıraktığın belgelerin çipleri görünür (× ile çıkarırsın). */
+body.front-active #docBar:not(.has-docs) { display: none; }
+body.front-active #docBar > :not(#docChips) { display: none; }
 
 /* ---- Toplantı ekranı: görüntülü arama gibi ---- */
 .meet-stage { display: grid; gap: 12px; margin: 4px 0 14px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: radial-gradient(circle at 50% 0%, rgba(134, 174, 242, 0.08), transparent 70%), #121614; box-shadow: var(--shadow); }
