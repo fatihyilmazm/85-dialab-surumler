@@ -12824,6 +12824,14 @@ def vekil_kural(card: dict[str, Any], icinden: bool = False) -> str | None:
         return None
 
 
+def vekil_acilis() -> None:
+    """Uygulama (güncelleme yeniden başlatması dahil) açılınca vekil açıksa bekleyen son 24 saatin kartlarına bir kez bakar: yeniden başlatma
+    vekilin bellekteki bekleyişini ve işaretlerini siler, kart bekleyip kalmasın."""
+    time.sleep(90)  # sunucu, Şef konusu ve bağlı yapay zekâ durumu otursun
+    if sef_ayar().get("vekil") and not RESTART.is_set():
+        vekil_tara()
+
+
 def vekil_tara() -> None:
     """Vekil açılınca bekleyen kartlara bakar (arka plan): yalnız son 24 saatte açılanlar, daha önce bakılmamışlar. Ayar kartı kuralla, iş kartı
     her zamanki tek çağrıyla karara bağlanır; sınırlar (günlük çağrı, onaysız hak) aynen geçerli."""
@@ -23832,6 +23840,7 @@ def main() -> None:
     threading.Thread(target=gelen_loop, daemon=True, name="gelen-kutusu").start()
     threading.Thread(target=yedek_loop, daemon=True, name="yedek-dongusu").start()
     threading.Thread(target=acilis_loop, daemon=True, name="acilis-denetimi").start()
+    threading.Thread(target=vekil_acilis, daemon=True, name="vekil-acilis").start()  # vekil açıksa yeniden başlatmadan önce bekleyen kartlara bakar
     threading.Thread(target=ollama_acilista, daemon=True, name="yerel-model-acilis").start()  # yalnız tek dokunuşla kurulum kaydı varsa bir şey açar
     threading.Thread(target=premiere_sohbet_loop, daemon=True, name="premiere-sohbeti").start()
     global YOL_GENISLET
