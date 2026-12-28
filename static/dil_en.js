@@ -600,6 +600,7 @@ window.DIL_EN = {
 "Bir akış çalışırken geri dönülemez; bitmesini bekle.": "Can't go back while a run is in progress; wait for it to finish.",
 "Bir akış çalışırken güncellenemez.": "Can't update while a feed is running.",
 "Bir akış çalışırken güncellenemez; bitmesini bekle.": "Can't update while a run is in progress; wait for it to finish.",
+"Geliştirici bir işte (kod yazıyor, test koşuyor ya da yayınlıyor). Bitince güncelle ya da Geliştirici'de işi durdur.": "The developer is busy with a task (writing code, running tests or publishing). Update when it finishes, or stop the task in Developer.",
 "Bir akış çalışıyor; bitince seçenek iste.": "A run is in progress; ask for options when it's done.",
 "Bir akış çalışıyor; bitince öneri iste.": "A run is in progress; ask for suggestions when it's done.",
 "Bir iş sürüyor; bitince başlat.": "A task is running; start it when it's done.",

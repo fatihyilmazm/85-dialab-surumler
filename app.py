@@ -7136,11 +7136,20 @@ def gelistirici_kontrol() -> list[dict[str, str]]:
     return checks
 
 
+def gelistirici_mesgul() -> bool:
+    """Geliştirici kod yazıyor, test koşuyor ya da yayınlıyor. Bu iş `run_state`i tutmaz (sohbetle yan yana sürer); yeniden başlatma
+    getiren her yol (güncelleme) bunu ayrıca sormalı, yoksa uygulama "boşta" sayılıp iş yarıda ölür (28 Ara: testler sürerken güncellendi)."""
+    return bool(GEL["calisiyor"] or GEL.get("yayin"))
+
+
+GEL_GUNCELLEME_ENGEL = "Geliştirici bir işte (kod yazıyor, test koşuyor ya da yayınlıyor). Bitince güncelle ya da Geliştirici'de işi durdur."
+
+
 def gelistirici_durum() -> dict[str, Any]:
     return {
         "ayar": gelistirici_ayar(),
         "is": gelistirici_is_oku(),
-        "calisiyor": bool(GEL["calisiyor"] or GEL.get("yayin")),
+        "calisiyor": gelistirici_mesgul(),
         "yayinda": bool(GEL.get("yayin")),
     }
 
@@ -10101,6 +10110,8 @@ def _guncelle_kontrol(args, kaynak):
 
 def _guncelle_uygula(args, kaynak):
     def run():
+        if gelistirici_mesgul():
+            raise MesgulHata(GEL_GUNCELLEME_ENGEL)
         if not run_state.begin("guncelleme"):
             raise MesgulHata("Bir iş sürerken güncellenemez.")
         restarting = False
@@ -13644,7 +13655,7 @@ def mark_activity() -> None:
 
 def app_idle() -> bool:
     snap = run_state.snapshot()
-    return not snap.get("running") and time.time() - SON_ETKINLIK["z"] >= OTO_BOSTA
+    return not snap.get("running") and not gelistirici_mesgul() and time.time() - SON_ETKINLIK["z"] >= OTO_BOSTA
 
 
 def auto_update_enabled() -> bool:
@@ -23143,6 +23154,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if action != "uygula":
             self.send_json({"error": "Bilinmeyen güncelleme işlemi."}, HTTPStatus.BAD_REQUEST)
+            return
+        if gelistirici_mesgul():
+            self.send_json({"error": GEL_GUNCELLEME_ENGEL}, HTTPStatus.CONFLICT)
             return
         if not run_state.begin("guncelleme"):
             self.send_json(
