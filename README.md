@@ -170,7 +170,7 @@ Mesaj kutusunun üstündeki **📎 Belge ekle** düğmesiyle bir senaryo ya da m
 
 **Kabul edilenler ve sınırlar**
 
-- Biçimler: PDF, TXT, MD (Markdown), Fountain.
+- Biçimler: PDF, Word (.docx), altyazı (.srt, .vtt, .sbv, .ass, .ssa, .sub), TXT, MD (Markdown), Fountain, Final Draft (.fdx), RTF, HTML, OpenDocument (.odt, .odp, .ods), PowerPoint (.pptx), Excel (.xlsx), CSV, JSON, XML ve benzeri metin dosyaları. Uzantısı tanınmayan ama içi metin olan dosya da düz metin olarak okunur. Eski Word/Excel/PowerPoint (.doc, .xls, .ppt) ve Pages, Numbers, Keynote dosyaları okunamaz: programdan PDF, DOCX ya da TXT olarak dışa aktar. Altyazıda her satır `[ss:dd:ss] metin` olur (zaman kalır, sıra numarası ve etiketler gider).
 - Dosya en çok **20 MB** (`AI_CHAT_MAX_UPLOAD_MB` ile değişir).
 - Çıkarılan metin en çok **1.000.000 karakter**; fazlası alınmaz ve arayüzde uyarı çıkar.
 - Modellere her çağrıda belgenin tamamı **gitmez**: içindekiler (en çok 4.000 karakter) ve mesajınla ilgili bölümler (en çok **12.000 karakter**, `AI_CHAT_DOC_CHARS` ile değişir). Belge 12.000 karakterden kısaysa tamamı gider.
@@ -295,7 +295,7 @@ Uygulama açılırken GitHub'daki `guncelleme.json` bildirimine bakar (arka plan
 - Modeller uygulama klasöründe değil, **boş bir geçici klasörde** başlar (iş bitince silinir). Yüklediğiniz bir belgenin içindeki bir yönerge, modeli sohbet, ayar ve belge dosyalarınızı okumaya yöneltemez.
 - Codex, bu uygulamada `--sandbox read-only` ve `--ephemeral` seçenekleriyle çağrılır; Claude araçsız çalışır. Gemini'yi açarsanız Antigravity CLI (`agy`) baskısız (headless) çalışır; onay isteyen araç adımları kendiliğinden reddedilir, öbür ayarları `agy`'nin kendi ayarlarıdır.
 - **Bağla** düğmesi yalnız sabit bir tablodaki resmi kurulum ve giriş komutlarını içeren bir `.command` betiği yazıp Terminal'de açar; istekten gelen hiçbir metin komuta girmez.
-- Yüklenen dosyalar yalnız `belgeler/<rastgele-kimlik>/` altına yazılır; dosya adı yol olarak kullanılmaz. Yüklemede tür (PDF, TXT, MD, Fountain) ve boyut (20 MB) sınırı vardır; istek gövdeleri 1 MB ile sınırlıdır.
+- Yüklenen dosyalar yalnız `belgeler/<rastgele-kimlik>/` altına yazılır; dosya adı yol olarak kullanılmaz. Yüklemede tür (okunabilir belge ya da metin; program, resim, ses ve video değil) ve boyut (20 MB) sınırı vardır; Office dosyalarında açılmış boyut da sınırlıdır; istek gövdeleri 1 MB ile sınırlıdır.
 - Güncelleme adresi yalnız `https` olabilir (yönlendirmeyle `http`'ye düşürülemez); indirilen her dosya bildirimdeki SHA-256 ile doğrulanır, yalnız izinli program dosyaları yazılır, sürüm numarası geriye gidemez.
 - Aynı anda yalnızca bir model akışı çalışabilir.
 - Başlatıcı, eşzamanlı tıklamalarda bir kilit kullanır ve `/api/health` ile doğru sunucuyu doğrular.

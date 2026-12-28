@@ -10,6 +10,8 @@ kullanıcının son mesajına göre seçilen bölümler gider.
 from __future__ import annotations
 
 import bisect
+import codecs
+import html as _html
 import io
 import json
 import os
@@ -35,6 +37,10 @@ MAX_SECTION_CHARS = 6000
 CHUNK_TARGET = 3000
 PDF_PAGE_LIMIT = 2000
 PDF_STREAM_LIMIT = 64 * 1024 * 1024
+# Office dosyası zip'tir: açılmış boyutu sınırlanır (zip bombası).
+MAX_ZIP_MEMBER_BYTES = 64 * 1024 * 1024
+MAX_ZIP_TOTAL_BYTES = 128 * 1024 * 1024
+MAX_ZIP_MEMBERS = 5000
 FORMATS = {
     ".pdf": "pdf",
     ".txt": "text",
@@ -42,6 +48,19 @@ FORMATS = {
     ".markdown": "markdown",
     ".fountain": "fountain",
 }
+# 0.109.0: metin gibi okunanlar (içi zaten düz metin)
+for _ext in (".text", ".log", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".toml",
+             ".tex", ".rst", ".org", ".lrc"):
+    FORMATS[_ext] = "text"
+# Okunamayacak biçimler: uzantıdan bellidir, içeriğe bakmadan reddedilir.
+BLOCKED_EXTS = frozenset(
+    (".exe", ".dll", ".msi", ".dmg", ".pkg", ".app", ".apk", ".jar", ".dylib", ".so", ".bin", ".iso", ".com", ".scr")
+)
+LEGACY_EXTS = frozenset((".doc", ".xls", ".ppt", ".pages", ".numbers", ".key"))
+UNSUPPORTED_MESSAGE = "Bu dosya türü desteklenmiyor. PDF, Word (.docx), altyazı (.srt, .vtt) ya da düz metin dosyası yükle."
+LEGACY_MESSAGE = "Bu biçim doğrudan okunamıyor. Programında PDF, DOCX ya da TXT olarak dışa aktarıp onu yükle."
+OFFICE_OPEN_MESSAGE = "Dosya açılamadı. Bozuk ya da şifreli olabilir; şifresiz kaydedip yeniden yükle."
+OFFICE_BIG_MESSAGE = "Dosya açılınca çok büyük çıkıyor. Daha küçük bir dosya yükle."
 NO_TEXT_MESSAGE = (
     "Bu PDF'den metin okunamadı. Taranmış bir görüntü olabilir (metin katmanı yok) "
     "ya da şifreli olabilir. Metni senaryo programından .fountain veya .txt olarak "
@@ -56,7 +75,7 @@ class DocumentError(ValueError):
 
 def limits() -> dict[str, Any]:
     return {
-        "formats": sorted(FORMATS),
+        "formats": sorted(set(FORMATS) | set(CONVERTERS)),
         "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
         "max_chars": MAX_DOC_CHARS,
         "call_chars": DOC_CHAR_BUDGET,
@@ -104,12 +123,377 @@ def _clean_page(text: str, collapse: bool) -> str:
 
 
 def _decode_text(data: bytes) -> str:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):  # Windows'ta kaydedilmiş UTF-16 (BOM'u kendisi atılır)
+        try:
+            return data.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
     for encoding in ("utf-8-sig", "cp1254"):
         try:
             return data.decode(encoding)
         except UnicodeDecodeError:
             continue
     return data.decode("latin-1", errors="replace")
+
+
+# ---------------------------------------------------------------- altyazı, Office, RTF, HTML (0.109.0)
+# Yalnız standart kütüphane. Office dosyaları XML ayrıştırıcıya verilmez (varlık patlatma): metin düzenli ifadeyle alınır.
+
+def _hms(hours: int, minutes: int, seconds: int) -> str:
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def _cue_text(lines: list[str]) -> str:
+    text = re.sub(r"<[^>]*>|\{[^}]*\}", "", " ".join(lines))
+    return re.sub(r"\s+", " ", _html.unescape(text).replace("\xa0", " ")).strip()
+
+
+# srt "00:00:01,000 --> 00:00:03,500", vtt "00:01.000 --> 00:03.500 align:start", sbv "0:00:01.000,0:00:04.000"
+_CUE_TIME = re.compile(
+    r"^\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{2})(?:[.,]\d{1,3})?\s*(?:-->|,)\s*(?:\d{1,3}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?"
+)
+
+
+def _subtitle_text(data: bytes) -> str:
+    """srt, vtt, sbv: her ipucu `[ss:dd:ss] metin` olur; sıra numarası, etiket ve not atılır."""
+    raw = _decode_text(data)
+    cues: list[tuple[str, list[str]]] = []
+    current: tuple[str, list[str]] | None = None
+    for line in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        match = _CUE_TIME.match(line)
+        if match:
+            if current is not None:
+                if current[1] and current[1][-1].strip().isdigit():
+                    current[1].pop()  # biçimi bozuk dosyada boş satır yoksa sıra numarası önceki ipucuna kaçar
+                cues.append(current)
+            current = (_hms(int(match.group(1) or 0), int(match.group(2)), int(match.group(3))), [])
+        elif current is None:
+            continue  # WEBVTT başlığı, NOTE ve STYLE blokları, sıra numarası, kimlik
+        elif not line.strip():
+            cues.append(current)
+            current = None
+        else:
+            current[1].append(line)
+    if current is not None:
+        cues.append(current)
+    out = [f"[{when}] {text}" for when, lines in cues if (text := _cue_text(lines))]
+    return "\n".join(out) if out else raw
+
+
+def _ass_text(data: bytes) -> str:
+    raw = _decode_text(data)
+    start_at, text_at = 1, 9
+    out: list[str] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        low = line.lower()
+        if low.startswith("format:"):
+            fields = [f.strip().lower() for f in line[7:].split(",")]
+            if "text" in fields and "start" in fields:
+                start_at, text_at = fields.index("start"), fields.index("text")
+        elif low.startswith("dialogue:"):
+            parts = line[9:].split(",", text_at)
+            if len(parts) <= text_at:
+                continue
+            when = re.match(r"\s*(\d+):(\d{2}):(\d{2})", parts[start_at])
+            text = re.sub(r"\{[^}]*\}", "", parts[text_at])
+            text = _cue_text([re.sub(r"\\[Nn]|\\h", " ", text)])
+            if when and text:
+                out.append(f"[{_hms(int(when.group(1)), int(when.group(2)), int(when.group(3)))}] {text}")
+    return "\n".join(out) if out else raw
+
+
+_MICRODVD = re.compile(r"^\{(\d+)\}\{(\d*)\}(.*)$")
+
+
+def _sub_text(data: bytes) -> str:
+    """.sub: MicroDVD (kare numaralı) metin altyazısı; değilse düz metin olarak okunur."""
+    out: list[str] = []
+    fps = 25.0
+    for line in _decode_text(data).splitlines():
+        match = _MICRODVD.match(line.strip())
+        if not match:
+            continue
+        frame, body = int(match.group(1)), match.group(3).strip()
+        if frame <= 1 and re.fullmatch(r"\d+(?:\.\d+)?", body):
+            fps = float(body) or fps  # ilk satır kare hızını verir
+            continue
+        text = _cue_text([body.replace("|", " ")])
+        if text:
+            seconds = int(frame / fps)
+            out.append(f"[{_hms(seconds // 3600, seconds % 3600 // 60, seconds % 60)}] {text}")
+    return "\n".join(out) if out else _subtitle_text(data)
+
+
+def _markup_text(data: bytes) -> str:
+    """HTML, XML, TTML: etiketler gider, satır kırıcı etiketler satır olur, tablo hücreleri sekmeyle ayrılır."""
+    text = _decode_text(data)
+    text = re.sub(r"(?is)<!--.*?-->|<(script|style|head|noscript)\b.*?</\1\s*>", " ", text)
+    text = re.sub(r"(?i)</t[dh]\s*>", "\t", text)
+    text = re.sub(
+        r"(?i)</?(?:p|div|br|li|ul|ol|tr|table|h[1-6]|section|article|blockquote|pre|hr|header|footer|nav|form|dt|dd)\b[^>]*>",
+        "\n",
+        text,
+    )
+    text = _html.unescape(re.sub(r"<[^>]*>", "", text)).replace("\xa0", " ")
+    lines = (re.sub(r"[ \f\v]+", " ", line).strip(" ") for line in text.split("\n"))
+    return "\n".join(line for line in lines if line.strip())
+
+
+def _fdx_text(data: bytes) -> str:
+    """Final Draft (.fdx): paragraf türüne göre boşluklu senaryo metni; konuşma satırları bitişik kalır."""
+    xml = _decode_text(data)
+    out = ""
+    for match in re.finditer(r"(?s)<Paragraph\b([^>]*?)(?:/>|>(.*?)</Paragraph>)", xml):
+        parts = re.findall(r"(?s)<Text\b[^>]*>(.*?)</Text>", match.group(2) or "")
+        line = _html.unescape(re.sub(r"<[^>]*>", "", "".join(parts))).strip()
+        if not line:
+            continue
+        kind = re.search(r'Type="([^"]*)"', match.group(1))
+        glued = bool(kind) and kind.group(1) in ("Dialogue", "Parenthetical")  # type: ignore[union-attr]
+        out += ("\n" if glued else "\n\n") + line if out else line
+    return out
+
+
+_RTF_SKIP = frozenset(
+    "fonttbl colortbl stylesheet info pict header footer headerl headerr headerf footerl footerr footerf filetbl "
+    "listtable listoverridetable rsidtbl themedata colorschememapping datastore latentstyles xmlnstbl fldinst "
+    "object template private revtbl pgptbl operator".split()
+)
+_RTF_CHARS = {
+    "par": "\n", "line": "\n", "page": "\n", "sect": "\n", "tab": "\t", "emdash": "—", "endash": "–",
+    "lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”", "bullet": "•",
+    "emspace": " ", "enspace": " ", "qmspace": " ",
+}
+_RTF_TOKEN = re.compile(r"\\'([0-9a-fA-F]{2})|\\([a-zA-Z]+)(-?\d+)? ?|\\([^a-zA-Z0-9'])|([{}])|([^\\{}]+)")
+
+
+def _rtf_text(data: bytes) -> str:
+    raw = data.decode("latin-1")
+    page = re.search(r"\\ansicpg(\d{3,5})", raw[:4096])
+    codec = f"cp{page.group(1)}" if page else "cp1252"
+    try:
+        codecs.lookup(codec)
+    except LookupError:
+        codec = "cp1252"
+    out: list[str] = []
+    depth, skip, fresh, unicode_skip, pending = 0, None, False, 1, 0
+    for match in _RTF_TOKEN.finditer(raw):
+        hexa, word, number, symbol, brace, plain = match.groups()
+        if brace == "{":
+            depth, fresh = depth + 1, True
+            continue
+        if brace == "}":
+            if skip is not None and depth <= skip:
+                skip = None
+            depth, fresh = depth - 1, False
+            continue
+        if skip is not None:
+            continue
+        starting, fresh = fresh, False
+        if hexa is not None:
+            if pending:
+                pending -= 1
+            else:
+                out.append(bytes([int(hexa, 16)]).decode(codec, errors="replace"))
+        elif word is not None:
+            if starting and word in _RTF_SKIP:
+                skip = depth
+            elif word == "u" and number is not None:
+                value = int(number)
+                out.append(chr(value + 65536 if value < 0 else value))
+                pending = unicode_skip
+            elif word == "uc" and number is not None:
+                unicode_skip = int(number)
+            else:
+                out.append(_RTF_CHARS.get(word, ""))
+        elif symbol is not None:
+            if symbol == "*" and starting:
+                skip = depth
+            elif symbol in "\\{}":
+                out.append(symbol)
+            elif symbol in "\r\n":
+                out.append("\n")
+            elif symbol == "~":
+                out.append(" ")
+        elif plain is not None:
+            text = plain.replace("\r", "").replace("\n", "")
+            if pending:
+                cut = min(pending, len(text))
+                text, pending = text[cut:], pending - cut
+            out.append(text)
+    return "".join(out)
+
+
+class _Pack:
+    """Office dosyası (zip): her parça sınırlı okunur, bozuk ya da şifreli dosya sade hata verir."""
+
+    def __init__(self, data: bytes):
+        try:
+            self.zf = zipfile.ZipFile(io.BytesIO(data))
+            self.names = self.zf.namelist()
+        except (zipfile.BadZipFile, ValueError, OSError):
+            raise DocumentError(OFFICE_OPEN_MESSAGE) from None
+        if len(self.names) > MAX_ZIP_MEMBERS:
+            raise DocumentError(OFFICE_BIG_MESSAGE)
+        self.left = MAX_ZIP_TOTAL_BYTES
+
+    def read(self, name: str) -> str | None:
+        try:
+            info = self.zf.getinfo(name)
+        except KeyError:
+            return None
+        limit = min(MAX_ZIP_MEMBER_BYTES, self.left)
+        if info.file_size > limit:
+            raise DocumentError(OFFICE_BIG_MESSAGE)
+        try:
+            with self.zf.open(info) as handle:
+                raw = handle.read(limit + 1)
+        except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError):
+            raise DocumentError(OFFICE_OPEN_MESSAGE) from None
+        if len(raw) > limit:
+            raise DocumentError(OFFICE_BIG_MESSAGE)
+        self.left -= len(raw)
+        return raw.decode("utf-8", errors="replace")
+
+    def need(self, name: str) -> str:
+        text = self.read(name)
+        if text is None:
+            raise DocumentError(OFFICE_OPEN_MESSAGE)
+        return text
+
+    def numbered(self, pattern: str) -> list[tuple[int, str]]:
+        found = [(int(m.group(1)), n) for n in self.names if (m := re.fullmatch(pattern, n))]
+        return sorted(found)
+
+
+def _plain(xml_text: str) -> str:
+    return _html.unescape(re.sub(r"<[^>]*>", "", xml_text))
+
+
+def _docx_text(data: bytes) -> str:
+    xml = _Pack(data).need("word/document.xml")
+    lines = []
+    for para in re.finditer(r"(?s)<w:p(?:\s[^>]*)?(?<!/)>(.*?)</w:p>", xml):
+        parts = []
+        for run in re.finditer(r"(?s)<w:t(?:\s[^>]*)?(?<!/)>(.*?)</w:t>|(<w:tab\s*/>)|(<w:(?:br|cr)\b[^>]*/?>)", para.group(1)):
+            parts.append(run.group(1) if run.group(1) is not None else "\t" if run.group(2) else "\n")
+        line = _html.unescape("".join(parts)).strip(" ")
+        if line.strip():
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _odf_text(data: bytes) -> str:
+    """odt, odp, ods: content.xml içindeki paragraf ve başlıklar."""
+    xml = _Pack(data).need("content.xml")
+    lines = []
+    for para in re.finditer(r"(?s)<text:(p|h)\b[^>]*(?<!/)>(.*?)</text:\1>", xml):
+        inner = re.sub(r'<text:s\b(?:[^>]*?\btext:c="(\d+)")?[^>]*/>', lambda m: " " * int(m.group(1) or 1), para.group(2))
+        inner = re.sub(r"<text:tab\b[^>]*/>", "\t", inner)
+        inner = re.sub(r"<text:line-break\b[^>]*/>", "\n", inner)
+        line = _plain(inner).strip(" ")
+        if line.strip():
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _pptx_text(data: bytes) -> str:
+    pack = _Pack(data)
+    slides = pack.numbered(r"ppt/slides/slide(\d+)\.xml")
+    if not slides:
+        raise DocumentError(OFFICE_OPEN_MESSAGE)
+    out = []
+    for number, name in slides:
+        lines = []
+        for para in re.finditer(r"(?s)<a:p(?:\s[^>]*)?(?<!/)>(.*?)</a:p>", pack.need(name)):
+            runs = re.finditer(r"(?s)<a:t(?:\s[^>]*)?(?<!/)>(.*?)</a:t>|(<a:br\b[^>]*/?>)", para.group(1))
+            line = _html.unescape("".join(r.group(1) if r.group(1) is not None else "\n" for r in runs)).strip()
+            if line:
+                lines.append(line)
+        out.append(f"Slayt {number}\n" + "\n".join(lines))
+    return "\n\n".join(out)
+
+
+def _xlsx_text(data: bytes) -> str:
+    """Her sayfa: satır satır, hücreler sekmeyle ayrılı (boş hücre boş kalır)."""
+    pack = _Pack(data)
+    sheets = pack.numbered(r"xl/worksheets/sheet(\d+)\.xml")
+    if not sheets:
+        raise DocumentError(OFFICE_OPEN_MESSAGE)
+    shared: list[str] = []
+    for match in re.finditer(r"(?s)<si\b[^>]*?(?:/>|>(.*?)</si>)", pack.read("xl/sharedStrings.xml") or ""):
+        item = re.sub(r"(?s)<rPh\b.*?</rPh>", "", match.group(1) or "")
+        shared.append(_plain("".join(re.findall(r"(?s)<t(?:\s[^>]*)?(?<!/)>(.*?)</t>", item))))
+    titles = [_html.unescape(t) for t in re.findall(r'<sheet\b[^>]*?\bname="([^"]*)"', pack.read("xl/workbook.xml") or "")]
+    out = []
+    for position, (number, name) in enumerate(sheets):
+        title = titles[position] if len(titles) == len(sheets) else f"Sayfa {number}"
+        rows = []
+        for row in re.finditer(r"(?s)<row\b[^>]*?(?:/>|>(.*?)</row>)", pack.need(name)):
+            cells: dict[int, str] = {}
+            for index, cell in enumerate(re.finditer(r"(?s)<c\b([^>]*?)(?:/>|>(.*?)</c>)", row.group(1) or "")):
+                attrs, body = cell.group(1), cell.group(2) or ""
+                ref = re.search(r'\br="([A-Z]+)\d*"', attrs)
+                if ref:
+                    column = 0
+                    for letter in ref.group(1):
+                        column = column * 26 + ord(letter) - 64
+                    index = column - 1
+                kind = re.search(r'\bt="(\w+)"', attrs)
+                kind = kind.group(1) if kind else ""
+                value = re.search(r"(?s)<v>(.*?)</v>", body)
+                value = value.group(1) if value else ""
+                if kind == "s":
+                    text = shared[int(value)] if value.isdigit() and int(value) < len(shared) else ""
+                elif kind == "inlineStr":
+                    text = _plain("".join(re.findall(r"(?s)<t(?:\s[^>]*)?(?<!/)>(.*?)</t>", body)))
+                elif kind == "b":
+                    text = "TRUE" if value == "1" else "FALSE"
+                else:
+                    text = _html.unescape(value)
+                if text.strip() and index < 300:
+                    cells[index] = text.replace("\t", " ").replace("\n", " ")
+            if cells:
+                rows.append("\t".join(cells.get(i, "") for i in range(max(cells) + 1)))
+        out.append(f"{title}\n" + "\n".join(rows))
+    return "\n\n".join(out)
+
+
+# uzantı → (okuyucunun adı, dönüştürücü). Hepsi düz metne çevirir; orijinal dosya aynen saklanır.
+CONVERTERS: dict[str, tuple[str, Any]] = {
+    ".srt": ("altyazı", _subtitle_text),
+    ".vtt": ("altyazı", _subtitle_text),
+    ".sbv": ("altyazı", _subtitle_text),
+    ".ass": ("altyazı", _ass_text),
+    ".ssa": ("altyazı", _ass_text),
+    ".sub": ("altyazı", _sub_text),
+    ".docx": ("Word (.docx)", _docx_text),
+    ".odt": ("OpenDocument", _odf_text),
+    ".odp": ("OpenDocument", _odf_text),
+    ".ods": ("OpenDocument", _odf_text),
+    ".pptx": ("PowerPoint (.pptx)", _pptx_text),
+    ".xlsx": ("Excel (.xlsx)", _xlsx_text),
+    ".rtf": ("RTF", _rtf_text),
+    ".fdx": ("Final Draft (.fdx)", _fdx_text),
+    ".html": ("web sayfası", _markup_text),
+    ".htm": ("web sayfası", _markup_text),
+    ".xhtml": ("web sayfası", _markup_text),
+    ".xml": ("web sayfası", _markup_text),
+    ".ttml": ("altyazı", _markup_text),
+    ".dfxp": ("altyazı", _markup_text),
+}
+
+
+def _looks_like_text(data: bytes) -> bool:
+    """Bilinmeyen uzantıda içeriğe bakılır: boş bayt ya da çok denetim karakteri varsa ikili dosyadır."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff", b"\xef\xbb\xbf")):
+        return True
+    sample = data[:8192]
+    if b"\x00" in sample:
+        return False
+    odd = sum(1 for byte in sample if byte < 32 and byte not in (9, 10, 12, 13, 27))
+    return odd * 50 <= len(sample)
 
 
 # ---------------------------------------------------------------- bölümleme
@@ -260,15 +644,24 @@ def add_document(docs_dir: Path, filename: str, data: bytes) -> dict[str, Any]:
     """Dosyayı belgeler klasörüne koy, metnini çıkar, bölümle ve etkin belge yap."""
     name = safe_name(filename)
     ext = Path(name).suffix.lower()
+    if ext in BLOCKED_EXTS:
+        raise DocumentError(UNSUPPORTED_MESSAGE)
+    if ext in LEGACY_EXTS:
+        raise DocumentError(LEGACY_MESSAGE)
     kind = FORMATS.get(ext)
-    if kind is None:
-        raise DocumentError("Bu dosya türü desteklenmiyor. PDF, TXT, MD veya Fountain yükle.")
+    convert = CONVERTERS.get(ext)
     if not data:
         raise DocumentError("Dosya boş.")
     if len(data) > MAX_UPLOAD_BYTES:
         raise DocumentError(
             f"Dosya çok büyük. En çok {MAX_UPLOAD_BYTES // (1024 * 1024)} MB yüklenebilir."
         )
+    if kind is None:
+        if convert is None and not _looks_like_text(data):
+            raise DocumentError(UNSUPPORTED_MESSAGE)
+        kind = "text"  # bilinmeyen uzantı ama içi metin: düz metin gibi okunur
+    if not re.fullmatch(r"\.[a-z0-9]{1,10}", ext):
+        ext = ""  # saklama adı yol ya da çalıştırılabilir ad olmasın
 
     doc_id = uuid.uuid4().hex[:12]
     folder = docs_dir / doc_id
@@ -295,8 +688,11 @@ def add_document(docs_dir: Path, filename: str, data: bytes) -> dict[str, Any]:
                 )
             page_count = len(pages)
         else:
-            extractor = "metin"
-            pages = [_clean_page(_decode_text(data), collapse=False)]
+            if convert:
+                extractor, raw = convert[0], convert[1](data)
+            else:
+                extractor, raw = "metin", _decode_text(data)
+            pages = [_clean_page(raw, collapse=False)]
             plain = len(re.sub(r"\s", "", pages[0]))
             page_count = 0
         if plain < 1:

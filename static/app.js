@@ -2829,7 +2829,7 @@ function renderDocument(doc, limits) {
   lastDoc = doc || null;
   renderContext(!ui.rightPanel.querySelector('[data-pane="baglam"]').hidden);
   if (docLimits) {
-    ui.docHint.textContent = `PDF, TXT, MD, Fountain · en çok ${docLimits.max_upload_mb} MB · metin en çok ${fmtNum(docLimits.max_chars)} karakter · modele belgenin tamamı değil, içindekiler ve mesajınla ilgili bölümler (en çok ~${fmtNum(docLimits.call_chars)} karakter) gider`;
+    ui.docHint.textContent = `PDF, Word, altyazı ve metin dosyaları · en çok ${docLimits.max_upload_mb} MB · metin en çok ${fmtNum(docLimits.max_chars)} karakter · modele belgenin tamamı değil, içindekiler ve mesajınla ilgili bölümler (en çok ~${fmtNum(docLimits.call_chars)} karakter) gider`;
   }
   ui.docChip.hidden = !doc;
   ui.docAttach.textContent = doc ? "📎 Belgeyi değiştir" : "📎 Belge ekle";
@@ -7199,7 +7199,7 @@ function renderFrontCard(card) {
   } else if (card.tur === "belge") {
     title.textContent = card.baslik;
     if (waiting) {
-      text.textContent = "Dosyayı sen seç: PDF, TXT, MD ya da Fountain. Projede belge varsa yerine geçer.";
+      text.textContent = "Dosyayı sen seç: PDF, Word, altyazı ya da metin dosyası. Projede belge varsa yerine geçer.";
       actions.append(
         cardButton("Belge seç", () => pickDocumentFor(card), true),
         cardButton("Vazgeç", () => frontCardAction(card, "vazgec")),
