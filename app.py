@@ -11023,17 +11023,18 @@ def _gel_baslat(args, kaynak):
 # Kartsız başlaması için şartların HEPSİ tutmalı, biri tutmazsa iş eskisi gibi kartta bekler ve kart nedenini yazar:
 #  - Geliştirme odası köprüye bağlı ve kullanıcı onu "Onaysız" işaretlemiş (varsayılan kapalı, işareti yalnız kullanıcı koyar),
 #    Geliştirici açık, tarif küçük (en çok GEL_KOPRU_TARIF_MAX karakter);
-#  - tarifte riskli bir iş türü geçmiyor: silme, ücretli servis, anahtar/şifre, program kurulumu, dışarıya veri (hep kart);
+#  - (28 Ara, kullanıcı kartta "Başlangıç kartı + kurallara ekleme" seçti: tarifte silme, ücretli servis, anahtar/şifre, program kurulumu ya da
+#    dışarıya veri sözü geçmesi artık kart açmaz; güvence yayın denetimi, testler ve aşağıdaki sınırlardır. GEL_KOPRU_RISK yalnız vekilde kalır.)
 #  - günlük onaysız çağrı sınırı (kullanıcının ayarı, varsayılan 200) dolmuyor VE hakkın dörtte biri kalmadı (yavaşlama);
 #  - son iki iş üst üste başarısız değil ve tarif az önce başarısız olanın aynısı değil (bir iş bitince, kartla onaylanan bile, düzelir).
 # Geliştirici ayarları (açık, motor, yayın kipi), testler, denetim ve yayın kipi değişmez; Moderatör'den gelen istek hep kartta.
-# Bu sınırları gevşetmek (riskli türü kartsız geçirmek, çağrı sınırını ya da yavaşlamayı kaldırmak) "Dur ve sor" listesindedir.
+# Bu sınırları gevşetmek (çağrı sınırını ya da yavaşlamayı kaldırmak) "Dur ve sor" listesindedir.
 GEL_KOPRU_SAYAC = "kopru_gel_sayac.json"
 GEL_KOPRU_TARIF_MAX = 2500
 GEL_KOPRU_CAGRI = 2  # bir iş en çok bu kadar model çağrısı (kodla + bir yeniden deneme); günlük onaysız çağrı sınırından düşer
 GEL_KOPRU_YAVAS_BOLU = 4  # kalan çağrı hakkı günlük sınırın bu kadarda biri ve altına inince yeni işler kartta bekler
 GEL_KOPRU_ART_ARDA = 2  # üst üste bu kadar iş başarısız olunca yeni işler kartta bekler
-# Riskli iş türleri (yalnız tarif metnine bakar, ASCII'ye katlanmış küçük harfle; tutarsa her zaman kart): (ad, kalıp)
+# Riskli iş türleri (yalnız tarif metnine bakar, ASCII'ye katlanmış küçük harfle; köprünün kartsız kuralı artık bakmaz, yalnız Şef'in vekili bakar): (ad, kalıp)
 GEL_KOPRU_RISK = (
     ("silme", r"\bsil(?:\b|me|in|sin|mek|dir|ip|er)|\bdelete\b|\brm\s+-|\bkaldir|kalici olarak"),
     ("ücretli servis", r"\bucret|\bodeme|\bfatura|\babonelik|satin al|\bpaid\b|\bbilling\b|\bpayment"),
@@ -11082,15 +11083,19 @@ def gel_kopru_ozet(text: str) -> str:
 
 # "silmek yerine arşive taşı", "silinmeden", "silmeyin", "instead of deleting": işin silmemesini söyleyen sözler silme sayılmaz (25 Ara:
 # köprüden gelen "kayıtları silmek yerine arşive taşı" işi bu yüzden karta düştü). Gerçek silme sözü (başka bir yerde) yine yakalanır.
+# 28 Ara: "hiçbir arşiv kaydı silinmez", "silme kuralı koyma", "zip ve silmeme", "eskisi gibi silinir" (değişmeyen davranışı anlatır) ve
+# "yeni bağımlılık yok" da riskli iş sayılıp aynı arşiv işini karta düşürdü. Bunlar da işin silmediğini ya da kurmadığını söyler.
 GEL_KOPRU_SILME_DEGIL = re.compile(
     r"\bsil(?:mek|me|inmek|inme)\s+yerine\b|\bsil(?:meden|meksizin|meyin|meyiniz|meyecek|memek|memeli|meyip|mesin|inmeden|inmesin|inmeyecek|inmemeli)\b|"
-    r"\bsilmeyi?\s+(?:birak|durdur|kaldir|engelle)\w*|\b(?:instead of|without|never|do not|don't)\s+delet\w*"
+    r"\bsilmeyi?\s+(?:birak|durdur|kaldir|engelle)\w*|\b(?:instead of|without|never|do not|don't)\s+delet\w*|"
+    r"\bsil(?:inmez|mez|meme)\b|\bhic\s+sil(?:me|inme|inmez)\b|\bsilme\s+kural\w*\s+(?:koyma|ekleme|yazma)\w*|\beskisi gibi\s+silin\w*"
 )
+GEL_KOPRU_KURULUM_DEGIL = re.compile(r"\byeni bagimlilik\s+(?:yok|olmasin|olmayacak|eklenmesin|eklenmez)\b")
 
 
 def gel_kopru_risk(text: str) -> str:
     """Tarifte riskli bir iş türü geçiyorsa adı (silme, ücretli servis, anahtar ya da şifre, program kurulumu, dışarıya veri); yoksa boş."""
-    folded = GEL_KOPRU_SILME_DEGIL.sub(" ", konular.bilgi_fold(text))
+    folded = GEL_KOPRU_KURULUM_DEGIL.sub(" ", GEL_KOPRU_SILME_DEGIL.sub(" ", konular.bilgi_fold(text)))
     return next((name for name, pattern in GEL_KOPRU_RISK if re.search(pattern, folded)), "")
 
 
@@ -11179,9 +11184,6 @@ def gel_kopru_kartsiz(text: str) -> tuple[bool, str]:
         return False, "Geliştirme odası Onaysız işaretli değil."
     if len(text) > GEL_KOPRU_TARIF_MAX:
         return False, f"İş tarifi küçük değil ({GEL_KOPRU_TARIF_MAX} karakterden uzun)."
-    risk = gel_kopru_risk(text)
-    if risk:
-        return False, f"tarifte {risk} işi geçiyor; bu tür işler her zaman kartta bekler."
     used, daily = gelen_oto_sayac()["cagri"], state["gunluk"]
     if used + GEL_KOPRU_CAGRI > daily:
         return False, f"günlük onaysız çağrı sınırı dolacak ({used}/{daily})."
@@ -18603,7 +18605,7 @@ def kopru_durum_metni() -> str:
         if topic.get("gelistirme"):
             if topic["id"] in state["oto"] and state["gunluk"] > 0:
                 lines += ["", "Bu oda uygulamayı ve kodu yönetir. Kullanıcı Onaysız işaretledi: görevin kartsız başlar (çağrı sınırları geçerli). Kodun yazılması ve yayını yine Geliştirici'nin testlerinden, denetiminden ve yayın kipinden geçer; Geliştirici ayarlarını bu yoldan değiştiremezsin.",
-                          f"Küçük bir Geliştirici işini yonet işlemiyle kartsız başlatabilirsin: YONET: gelistirici.baslat | iş tarifi (iş sayısı sınırı yok; tarif en çok {GEL_KOPRU_TARIF_MAX} karakter, her iş en çok {GEL_KOPRU_CAGRI} çağrı). Silme, ücretli servis, anahtar ya da şifre, program kurulumu ve dışarıya veri gönderme geçen tarifler, çağrı hakkı azalınca ve üst üste başarısız işlerden sonra her iş kullanıcının kartını bekler; kart nedenini yazar."]
+                          f"Küçük bir Geliştirici işini yonet işlemiyle kartsız başlatabilirsin: YONET: gelistirici.baslat | iş tarifi (iş sayısı sınırı yok; tarif en çok {GEL_KOPRU_TARIF_MAX} karakter, her iş en çok {GEL_KOPRU_CAGRI} çağrı). Çağrı hakkı azalınca ve üst üste başarısız işlerden sonra her iş kullanıcının kartını bekler; kart nedenini yazar. Yayında kullanıcıya yine sorulur: silinen dosya, veri biçimi, güvenlik ayarı, korumalı dosya ve kural dosyasından silinen ya da değişen satır (kural dosyasına yalnız satır eklemek beklemez)."]
             else:
                 lines += ["", "Bu oda uygulamayı ve kodu yönetir: kullanıcı Onaysız işaretlemedikçe görevler kullanıcının kart onayını bekler."]
         lines.append("")

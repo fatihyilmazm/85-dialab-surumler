@@ -6184,15 +6184,42 @@ def _gel_sayi(version: str) -> tuple[int, ...]:
     return tuple(int(p) for p in re.findall(r"\d+", version or "")[:4])
 
 
+def _gel_yalniz_eklenen(fark: str) -> set[str]:
+    """Dosya başına fark içinde yalnız satır EKLENEN dosyalar (tek bir silinen ya da değişen satır yoksa). Dosya başlığı ("diff --git") yoksa
+    kanıtlanamaz, boş döner (denetim sorar). 28 Ara, kullanıcı kartta seçti: kural dosyasına yalnız satır ekleyen iş "Yine de yayınla" beklemez."""
+    result: set[str] = set()
+    path, header, added, removed = "", True, 0, 0
+
+    def close() -> None:
+        if path and added and not removed:
+            result.add(path)
+
+    for line in fark.splitlines():
+        head = re.match(r"diff --git a/.* b/(.*)$", line)
+        if head:
+            close()
+            path, header, added, removed = head.group(1), True, 0, 0
+        elif line.startswith("@@"):
+            header = False
+        elif not header and line.startswith("+"):
+            added += 1
+        elif not header and line.startswith("-"):
+            removed += 1
+    close()
+    return result
+
+
 def gelistirici_denetle(degisen: list[tuple[str, str]], fark: str, onceki_surum: str, yeni_surum: str, ozet: dict) -> list[str]:
     """Yayından önce kullanıcıya sorulması gereken durumlar (boşsa güvenli). degisen: (git durumu, yol)."""
     reasons: list[str] = []
+    only_added = _gel_yalniz_eklenen(fark)
     for status, path in degisen:
         code = status[:1]
         if code == "D":
             reasons.append(f"Dosya silindi: {path}")
         if path in GELISTIRICI_KORUMALI or path.startswith(GELISTIRICI_KORUMALI_KLASOR):
-            reasons.append(f"Korumalı dosya değişti: {path}")
+            if not (code == "M" and path.startswith("kurallar/") and path in only_added):
+                reasons.append(f"Korumalı dosya değişti: {path}")
         if code in ("A", "R", "C"):
             if "/" not in path:
                 reasons.append(f"Yeni üst düzey dosya: {path}")
