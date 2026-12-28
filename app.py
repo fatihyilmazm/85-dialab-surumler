@@ -10003,15 +10003,22 @@ def _sef_baslat(args, kaynak):
     return text, on, lambda: sef_yaz(baslatir=on)
 
 
+def _vekil_yaz(on: bool) -> None:
+    sef_yaz(vekil=on)
+    if on:
+        sef_arka_plan(vekil_tara)  # açılınca bekleyen kartlara hemen bak (son 24 saat)
+
+
 def _sef_vekil(args, kaynak):
     on = _acik(args)
     text = (
         "Şef'in vekili onay kartlarına senin yerine baksın: Geliştirici ve ekip işi kartlarını kendisi onaylasın, sana bıraksın ya da "
-        f"vazgeçsin, nedenini yazsın (karar başına 1 güçlü çağrı, günde en çok {VEKIL_GUNLUK}); ayar, yetki, anahtar, ücret ve gerçek silme kartları sende kalır"
+        f"vazgeçsin, nedenini yazsın (karar başına 1 güçlü çağrı, günde en çok {VEKIL_GUNLUK}); belge, kart ve not yazma gibi zararsız ayar kartlarını "
+        "çağrı harcamadan kendisi onaylasın; son bir günde bekleyen kartlara da hemen baksın. Yetki, paylaşım, kredi, anahtar, ücret, kurulum ve silme kartları sende kalır"
         if on
         else "Şef'in vekili kapansın; onay kartlarına yine sen bakarsın"
     )
-    return text, on, lambda: sef_yaz(vekil=on)  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
+    return text, on, lambda: _vekil_yaz(on)  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
 
 
 def _sef_ikinci(args, kaynak):
@@ -11808,6 +11815,9 @@ def yonet_calistir(action: dict[str, Any], kaynak: str = "moderator", onayli: bo
             needs_tap = True
         if (needs_tap or sorulsun or (entry["risk"] == "o" and not own_call)) and not onayli:
             card = add_front_card("yonet", YONET_KART_AD, metin=text, degisiklik={"anahtar": name, "arg": args}, kaynak=kaynak, okundu=bool(sorulsun))
+            done = vekil_kural(card, icinden=True)  # vekil açıksa zararsız ayarı kodla onaylar ve yapar (model çağrısı yok)
+            if done:
+                return done
             vekil_planla(card)
             ikinci_planla(card)  # ikinci göz açıksa öbür yapay zekâ karta bir kez bakar (arka planda, 1 çağrı, yalnız görüş)
             return f"• {text}: onayını bekliyorum."
@@ -12699,6 +12709,14 @@ VEKIL_BEKLE = 600  # saniye: başka bir iş sürüyorsa onayı en çok bu kadar 
 VEKIL_ADIM = 5
 VEKIL_ANAHTARLAR = ("gelistirici.baslat",)
 VEKIL_BAKILAN: set[str] = set()  # bu açılışta bakılan kartlar: aynı karta ikinci çağrı yok
+# 0.112.0 (kullanıcı 28 Ara'da: "her yerde bekleyen onaylar var, ben yapamam, Şef benim yerime onaylasın"): vekil açıksa "Ayar" kartlarından
+# yalnız aşağıdaki zararsız yazı ayarlarını KODLA, model çağrısı olmadan, anında onaylar. Anahtar/şifre (risk "y"), silme, kurulum, kredi ve
+# geri alınamayan işler (risk "o"), her yetki/paylaşım/kredi ayarı (`ayricalik`) ve planın kendisi onay isteyenler (var olanın yerine yazmak,
+# çağrıyı artırmak) kullanıcıda kalır; nedeni kartta yazar. Bu listeyi büyütmek ya da yasakları gevşetmek "Dur ve sor" listesindedir.
+VEKIL_YONET_IZIN = ("belge.yaz", "kart.ekle", "temiz.yaz", "kopru.yaz", "telsiz.ad")
+VEKIL_KURAL_GUNLUK = 100  # kuralla onayın günlük tavanı (çağrı yok; köprüden gelen bir döngü sınırsız onay almasın). Bellekte, gün dönünce sıfırlanır
+VEKIL_KURAL: dict[str, Any] = {"gun": "", "say": 0}
+VEKIL_TARAMA_SURE = 24 * 3600  # vekil açılınca yalnız son bir günde açılmış bekleyen kartlara bakılır
 
 
 def vekil_not(karar: str, neden: str, **extra: Any) -> dict[str, Any]:
@@ -12731,13 +12749,96 @@ def vekil_kapsam(card: dict[str, Any]) -> tuple[str, str, bool]:
             return "sende", "Geliştirici kapalı; sen bak.", False
         ok, why, silme = gel_vekil_uygun(vekil_tarif(card))
         return ("uygun" if ok else "sende"), why, silme
+    if kind == "yonet":
+        return vekil_yonet_kapsam(card, change)
     return "disinda", "", False
+
+
+def vekil_yonet_kapsam(card: dict[str, Any], change: dict[str, Any]) -> tuple[str, str, bool]:
+    """"Ayar" kartı (Geliştirici işi dışında): ("kural": vekil kodla onaylar | "sende": kullanıcıda kalır, nedeni kartta yazar | "disinda").
+    Yasaklar önce bakılır, plan sonra: yasaklı ayar için hiçbir şey çalıştırılmaz."""
+    name = change.get("anahtar")
+    entry = YONETIM.get(name) if isinstance(name, str) else None
+    if entry is None or entry["okuma"]:
+        return "disinda", "", False
+    if entry["risk"] == "y":
+        return "sende", "Anahtar ya da şifre işi; sen bak.", False
+    if entry["risk"] == "o":
+        return "sende", "Silme, kurulum, kredi ya da geri alınamayan iş; sen bak.", False
+    if entry["ayricalik"] and name not in VEKIL_YONET_IZIN:
+        return "sende", "Yetki, paylaşım ya da kredi ayarı; sen bak.", False
+    try:
+        _text, plan_taps, _run = entry["plan"](list(change.get("arg") or []), card.get("kaynak", "moderator"))
+    except Exception:  # noqa: BLE001 - plan doğrulayamıyorsa (proje yok, değer geçersiz) kart kullanıcıda kalır
+        return "sende", "Şu an yapılamıyor; sen bak.", False
+    if plan_taps:
+        return "sende", "Var olanı değiştirir ya da çağrıyı artırır; sen bak.", False
+    return "kural", "", False
 
 
 def vekil_yer(card: dict[str, Any]) -> str:
     if card.get("tur") == "gorev":
         return str(card.get("baslik") or "ekip işi")
+    if card.get("tur") == "yonet" and (card.get("degisiklik") or {}).get("anahtar") not in VEKIL_ANAHTARLAR:
+        return "Ayar: " + " ".join(str(card.get("metin") or "").split())[:80]
     return "Geliştirici işi: " + " ".join(vekil_tarif(card).split())[:80]
+
+
+def vekil_kural(card: dict[str, Any], icinden: bool = False) -> str | None:
+    """Zararsız ayar kartını vekil kodla onaylar ve yapar (model çağrısı yok). Yapıldıysa sohbet satırı döner; vekil kapalıysa, kapsam dışıysa ya da
+    kart kullanıcıda kalıyorsa None. `icinden`: kart az önce `yonet_calistir` içinde açıldı (satır oradan döner); değilse kart eski, onay `front_yonet_uygula` yolundan."""
+    try:
+        if not sef_ayar().get("vekil") or run_state.otomatik or not isinstance(card, dict):
+            return None
+        if vekil_kapsam(card)[0] != "kural":
+            return None
+        with file_lock:
+            today = time.strftime("%Y-%m-%d")
+            if VEKIL_KURAL["gun"] != today:
+                VEKIL_KURAL.update(gun=today, say=0)
+            if VEKIL_KURAL["say"] >= VEKIL_KURAL_GUNLUK:
+                front_card_alan(card["id"], vekil=vekil_not("birakti", f"Vekilin bugünkü {VEKIL_KURAL_GUNLUK} ayar onayı sınırı doldu; sen bak.", bakmadi=True))
+                return None
+            VEKIL_KURAL["say"] += 1
+        claimed = claim_front_card(card["id"], "uygulaniyor")
+        if claimed is None:
+            return None  # kullanıcı bu arada kendisi karar verdi
+        try:
+            if icinden:
+                line = yonet_calistir(claimed["degisiklik"], claimed.get("kaynak", "moderator"), onayli=True)
+                set_front_card(card["id"], "yapildi")
+            else:
+                line = front_yonet_uygula(claimed, "vekil")  # sohbete yazar, köprüden geldiyse köprüye de bildirir
+        except MesgulHata:
+            set_front_card(card["id"], "bekliyor")  # kullanıcı da bu kartı sonra onaylayabilir
+            front_card_alan(card["id"], vekil=vekil_not("birakti", "Başka bir iş sürüyor; sen bak.", bakmadi=True))
+            return None
+        done = line.startswith("✓")
+        front_card_alan(card["id"], vekil=vekil_not("onayladi", "Zararsız ayar; kuralla onayladı, çağrı harcamadı." if done else f"Onayladı ama yapılamadı: {line.lstrip('• ')[:120]}"))
+        line = f"{line} (Vekil onayladı, çağrı yok.)"
+        if icinden and claimed.get("kaynak", "moderator") != "moderator":
+            front_post(line)  # köprüden gelen isteği kullanıcı Şef sohbetinde de görsün (köprüye dönen satır ayrıca gider)
+        return line
+    except Exception as exc:  # noqa: BLE001 - vekil hiçbir zaman kartı oluşturan akışı düşürmez
+        hata_kaydet("moderatör", f"Vekil ayar kartına bakamadı: {exc}")
+        return None
+
+
+def vekil_tara() -> None:
+    """Vekil açılınca bekleyen kartlara bakar (arka plan): yalnız son 24 saatte açılanlar, daha önce bakılmamışlar. Ayar kartı kuralla, iş kartı
+    her zamanki tek çağrıyla karara bağlanır; sınırlar (günlük çağrı, onaysız hak) aynen geçerli."""
+    try:
+        now = time.time()
+        for card in front_cards():
+            created = card.get("z")
+            if card.get("durum") != "bekliyor" or card.get("vekil") or not isinstance(created, (int, float)) or now - created > VEKIL_TARAMA_SURE:
+                continue
+            if card.get("tur") == "yonet" and vekil_kapsam(card)[0] == "kural":
+                vekil_kural(card)
+            else:
+                vekil_planla(card)
+    except Exception as exc:  # noqa: BLE001 - arka plan taraması süreci düşürmez
+        hata_kaydet("moderatör", f"Vekil taraması: {exc}")
 
 
 def vekil_planla(card: dict[str, Any]) -> bool:
