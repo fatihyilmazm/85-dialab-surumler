@@ -17792,12 +17792,17 @@ def premiere_sohbet_loop() -> None:
 # Resolve uygulama sonucu ve kullanıcının bir yanıtın altındaki düğmeyle gönderdiği metin. Sohbet geçmişi
 # yalnız kullanıcı bir projede "Sohbeti paylaş"ı açarsa yazılır (kısa tur özeti ve istenen son mesajlar); belgeler ASLA yazılmaz.
 # Dosyalar tarih sıralı adlıdır; SON.md en yenilerin listesidir. Yalnız kendi yazdığımız dosyalar silinir.
+# Köprü kökünde en çok KOPRU_TUTULAN kayıt kalır; fazlası SİLİNMEZ, arsiv/ klasörüne taşınır (0.114.0, kullanıcı 28 Ara'da: "silmek kesinlikle yok arşivle").
+# Yalnız tur ve sohbet kayıtları (sohbet özeti içerir) arşive girmez, eskisi gibi silinir.
 KOPRU_DOSYA = "kopru.json"
 KOPRU_TUTULAN = 100
 KOPRU_LISTE = 25
 KOPRU_METIN_MAX = 40_000
 KOPRU_TURLER = ("rapor", "resolve", "not", "yanit", "islem", "tur", "sohbet")
 KOPRU_AD_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?-(?:rapor|resolve|not|yanit|islem|tur|sohbet)\.md$")
+KOPRU_ARSIV = "arsiv"
+KOPRU_ARSIV_SONEK = ("-rapor.md", "-resolve.md", "-not.md", "-yanit.md", "-islem.md")
+KOPRU_ARSIV_AD_RE = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?-([a-z]+\.md)$")
 KOPRU_YASAK_YOL = ("/System", "/usr", "/bin", "/sbin", "/etc", "/Library", "/private/etc", "/var/root", "/Applications")
 KOPRU_KILIT = threading.Lock()
 
@@ -17856,12 +17861,42 @@ def kopru_klasor_hazirla() -> str:
     return kopru_ayar_yaz({"klasor": str(kopru_varsayilan_klasor())})["klasor"]
 
 
+def kopru_arsive_tasi(folder: Path, old: Path) -> bool:
+    """Köprü kökündeki bir kaydı arsiv/ klasörüne TAŞIR (silmez; ad çakışırsa numara, var olan dosya ezilmez).
+    Arşiv klasörü kullanılamıyorsa (dosya, bağ, yazılamıyor) ya da taşıma başarısızsa False: kayıt yerinde kalır. KOPRU_KILIT altında çağrılır."""
+    arsiv = folder / KOPRU_ARSIV
+    try:
+        if arsiv.is_symlink() or (arsiv.exists() and not arsiv.is_dir()):
+            return False
+        arsiv.mkdir(exist_ok=True)
+        hedef = arsiv / old.name
+        if hedef.exists() or hedef.is_symlink():
+            parca = KOPRU_ARSIV_AD_RE.match(old.name)
+            if not parca:
+                return False
+            sayi = 2
+            while True:
+                hedef = arsiv / f"{parca.group(1)}-{sayi}-{parca.group(2)}"
+                if not (hedef.exists() or hedef.is_symlink()):
+                    break
+                sayi += 1
+        os.replace(old, hedef)
+        return True
+    except OSError:
+        return False
+
+
 def kopru_son_yenile(folder: Path, tutulan: int | None = None) -> None:
-    """Eski kayıtları siler (en çok KOPRU_TUTULAN kalır) ve SON.md'yi yeniden yazar. KOPRU_KILIT altında çağrılır."""
+    """Köprü kökünde en çok `tutulan` kayıt bırakır ve SON.md'yi yeniden yazar. KOPRU_KILIT altında çağrılır.
+    Fazla kayıtlar SİLİNMEZ: rapor, resolve, not, yanıt ve işlem kayıtları arsiv/ klasörüne taşınır (taşınamazsa yerinde kalır);
+    yalnız tur ve sohbet kayıtları (sohbet özeti içerir) eskisi gibi silinir."""
     files = sorted((p for p in folder.iterdir() if p.is_file() and KOPRU_AD_RE.match(p.name)), key=lambda p: p.name)
     if tutulan:
         for old in files[:-tutulan]:
-            old.unlink()
+            if old.name.endswith(KOPRU_ARSIV_SONEK):
+                kopru_arsive_tasi(folder, old)
+            else:
+                old.unlink()
         files = files[-tutulan:]
     rows = []
     for path in reversed(files[-KOPRU_LISTE:]):
