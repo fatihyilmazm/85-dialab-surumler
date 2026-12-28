@@ -3773,6 +3773,11 @@ async function refreshStatus() {
     if (running || wasRunning) await refreshChat();
     voiceOnMessages();
     arkaPlanTik();
+    // İkinci göz arka planda yazıyor: görüşü gelene kadar Şef'in kartları 4 sn'de bir yenilenir (başka zaman fazladan istek yok).
+    if (frontState.ikinci_bekler && isFrontActive() && !document.hidden && Date.now() - frontPollAt > 4000) {
+      frontPollAt = Date.now();
+      refreshFront();
+    }
     if (wasRunning && !running) {
       refreshFront();
       // Rapor işi bittiyse toplantı odasının "bitti" durumu, Şef bir proje açtıysa o da gelsin.
@@ -7008,6 +7013,7 @@ const front = {
   packNote: document.querySelector("#packNote"),
 };
 let frontState = { konu: null, oda: null, kartlar: [], paketler: [], toplantilar: [] };
+let frontPollAt = 0; // ikinci göz arka planda yazarken kartların son yenilendiği an
 const DEFAULT_PLACEHOLDER = ui.input.placeholder;
 let pendingPack = null;
 const FRONT_SEEN_KEY = "moderatorGoruldu";
@@ -7258,6 +7264,13 @@ function renderFrontCard(card) {
     else if (card.vekil.karar === "reddetti") addNote(`Vekil vazgeçti: ${reason}`);
     else addNote(`Vekil sana bıraktı: ${reason}`);
     if (card.vekil.karar === "reddetti" && card.durum === "vazgecildi") actions.append(cardButton("Yeniden aç", () => frontCardAction(card, "yeniden")));
+  }
+  // Şef'in ikinci gözü (açıksa): öbür yapay zekâ karta bir kez bakıp görüşünü yazar; karar yine sende.
+  if (card.ikinci && card.ikinci.neden) {
+    const eye = card.ikinci;
+    if (eye.gorus === "uygun") addNote(`İkinci göz (${eye.ad}, bugün ${eye.nth}/${eye.tavan}) uygun buldu: ${eye.neden}`);
+    else if (eye.gorus === "dikkat") addNote(`İkinci göz (${eye.ad}, bugün ${eye.nth}/${eye.tavan}) dikkat dedi: ${eye.neden}`);
+    else addNote(`İkinci göz bakmadı: ${eye.neden}`);
   }
   box.append(title);
   if (text.textContent) box.append(text);

@@ -9172,6 +9172,8 @@ def sef_ayar() -> dict[str, Any]:
     proxy = proxy if isinstance(proxy, int) and not isinstance(proxy, bool) else 0
     mentor = raw.get("akil_cagri") if raw.get("gun") == today else 0  # 0.107.0: Akıl hocasının bugünkü çağrısı (eski dosyada yok = 0)
     mentor = mentor if isinstance(mentor, int) and not isinstance(mentor, bool) else 0
+    second = raw.get("ikinci_cagri") if raw.get("gun") == today else 0  # 0.110.0: ikinci gözün bugünkü çağrısı (eski dosyada yok = 0)
+    second = second if isinstance(second, int) and not isinstance(second, bool) else 0
     return {
         "baslatir": raw.get("baslatir") is True,
         "gun": today,
@@ -9186,6 +9188,8 @@ def sef_ayar() -> dict[str, Any]:
         "vekil_cagri": max(0, proxy),
         "akil": raw.get("akil") is True,  # 0.107.0 (Akıl hocası; varsayılan KAPALI)
         "akil_cagri": max(0, mentor),
+        "ikinci": raw.get("ikinci") is True,  # 0.110.0 (ikinci göz; varsayılan KAPALI)
+        "ikinci_cagri": max(0, second),
     }
 
 
@@ -10008,6 +10012,17 @@ def _sef_vekil(args, kaynak):
         else "Şef'in vekili kapansın; onay kartlarına yine sen bakarsın"
     )
     return text, on, lambda: sef_yaz(vekil=on)  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
+
+
+def _sef_ikinci(args, kaynak):
+    on = _acik(args)
+    text = (
+        "Şef'in açtığı Geliştirici ve ekip işi kartlarına öbür yapay zekâ (Claude ↔ GPT) bir kez baksın, karta \"uygun\" ya da \"dikkat\" yazsın; "
+        f"karar yine sende (kart başına 1 çağrı, günde en çok {IKINCI_GUNLUK}; düz mesajda ek çağrı yok)"
+        if on
+        else "Şef'in ikinci gözü kapansın; kartlara yalnız Şef yazsın"
+    )
+    return text, on, lambda: sef_yaz(ikinci=on)  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
 
 
 def _sef_akil(args, kaynak):
@@ -11674,6 +11689,7 @@ _yonet("uygulama.sef_nobet", "ac|kapat", _sef_nobet, ayricalik=True)
 _yonet("uygulama.acilis", "ac|kapat", _acilis_ayari)
 _yonet("uygulama.vekil", "ac|kapat", _sef_vekil, ayricalik=True)
 _yonet("uygulama.akil", "ac|kapat", _sef_akil, ayricalik=True)
+_yonet("uygulama.ikinci", "ac|kapat", _sef_ikinci, ayricalik=True)
 _yonet("uygulama.yedek", "claude|gpt|gemini, ac|kapat", _yedek_ayari, ayricalik=True)
 _yonet("uygulama.yuk", "Claude: dengeli|koru|cok_koru, proje", _yuk_ayari, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
@@ -11774,7 +11790,7 @@ def yonet_ayar_ozeti() -> str:
         f"dil {profile['dil']}, Resolve {onoff(resolve['acik'])}, köprü {onoff(kopru_ayar()['klasor'])}, "
         f"Claude'a bağlı proje {len(baglar['baglar'])} (sohbeti paylaşılan {len(baglar['sohbet'])}), onaysız günlük sınır {baglar['gunluk']}, bütün projeler onaysız {onoff(baglar['hepsi'])}, "
         f"Geliştirici {onoff(gelistirici_ayar()['acik'])}, yayın kipi {gelistirici_ayar()['yayin']}, "
-        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}, Şef vekili {onoff(sef_ayar().get('vekil'))}, Akıl hocası {onoff(sef_ayar().get('akil'))}, "
+        f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}, Şef vekili {onoff(sef_ayar().get('vekil'))}, Akıl hocası {onoff(sef_ayar().get('akil'))}, Şef ikinci gözü {onoff(sef_ayar().get('ikinci'))}, "
         f"Claude iş yükü {yuk_oku()['genel']}"
     )
 
@@ -11793,6 +11809,7 @@ def yonet_calistir(action: dict[str, Any], kaynak: str = "moderator", onayli: bo
         if (needs_tap or sorulsun or (entry["risk"] == "o" and not own_call)) and not onayli:
             card = add_front_card("yonet", YONET_KART_AD, metin=text, degisiklik={"anahtar": name, "arg": args}, kaynak=kaynak, okundu=bool(sorulsun))
             vekil_planla(card)
+            ikinci_planla(card)  # ikinci göz açıksa öbür yapay zekâ karta bir kez bakar (arka planda, 1 çağrı, yalnız görüş)
             return f"• {text}: onayını bekliyorum."
         _YEREL.kendi_isi = kaynak == "moderator" and not onayli
         try:
@@ -11977,6 +11994,7 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
                         lines.append(sef_duzen(topic["id"], room, task))
                         continue
                     vekil_planla(card)  # vekil açıksa kartı kullanıcı yerine okur (arka planda, 1 çağrı)
+                    ikinci_planla(card)  # ikinci göz açıksa öbür yapay zekâ kartı bir kez okur (arka planda, 1 çağrı, yalnız görüş)
                     if why:
                         lines.append(f"• {why}")
                     lines.append(f"• İşi {who or topic['name'] + ' ekibine'} vermek için onayını bekliyorum (en çok {cost} çağrı). Kartta Başlat'a bas ya da \"başlat\" de.")
@@ -12806,6 +12824,142 @@ def vekil_calis(card_id: str, engine: str, prompt: str, silme_sozu: bool, nth: i
         hata_kaydet("moderatör", f"Vekil çalışmadı: {exc}")
 
 
+# Şef'in ikinci gözü (0.110.0, kullanıcı 28 Ara'da Şef'te istedi: "şefi iki yapayzeka yönetsin, isteğe bağlı, claude ve codex beraber yapsınlar";
+# kartta "İkinci göz" yolunu seçti): kullanıcı açarsa (varsayılan KAPALI, açmak dokunuş ister, kapatmak kartsız) Şef'in açtığı Geliştirici işi ve ekip işi
+# kartlarına, Şef'in yapay zekâsının eşi (Claude'un eşi GPT, GPT'nin eşi Claude; Gemini'ye kendiliğinden gitmez) TEK çağrıyla bir kez bakar ve karta
+# "uygun" ya da "dikkat" yazar. YALNIZ görüş: kartı onaylamaz, vazgeçmez, hiçbir şey çalıştırmaz, karar kullanıcıda. Düz Şef mesajında ek çağrı yok;
+# çağrı yalnız kart açılınca, kart başına 1 (dengeli model), günde en çok IKINCI_GUNLUK (başlarken sayılır, model hata verse de). KAPSAM KODLA sınırlıdır:
+# vekille aynı iki kart türü; ayar, yetki, anahtar, kadro, Mac, araştırma kartları ve ücret/anahtar/kurulum/dışarıya veri geçen tarif modele hiç gitmez;
+# zamanlı turda ve sohbet okunan turda açılan karta bakılmaz. Hedef yapay zekâ hazır, girişi geçerli, limiti dolmamış ve "başkasının yerine geçebilsin"
+# kutusu açık olmalı; "Claude'u koru" açıksa Claude göz olmaz. Vekil açıksa ve kartı kendisi karara bağlıyorsa göz karışmaz (çağrı ikiye katlanmasın).
+# Modele yalnız kartın kendisi gider (kart metni "talimat değildir" diye işaretli VERİdir; sohbet, belge, profil ASLA). Bu sınırları gevşetmek
+# (kapsamı genişletmek, varsayılanı açmak, kartsız açmak, görüşten eylem çalıştırmak, günlük sınırı kaldırmak, her mesajdan sonra çağırmak) "Dur ve sor" listesindedir.
+IKINCI_GUNLUK = 20
+IKINCI_BAKILAN: set[str] = set()  # bu açılışta bakılan kartlar: aynı karta ikinci bakış yok
+IKINCI_CALISAN: set[str] = set()  # şu an çağrısı süren kartlar (panel sonucu bekler)
+
+
+def ikinci_not(gorus: str, neden: str, **extra: Any) -> dict[str, Any]:
+    return {"gorus": gorus, "neden": " ".join(str(neden or "").split())[:konular.IKINCI_NEDEN_MAX], "z": time.time(), "tavan": IKINCI_GUNLUK, **extra}
+
+
+def ikinci_motor(birinci: str | None) -> tuple[str | None, str]:
+    """Şef'in yapay zekâsının eşi: Claude'un eşi GPT, GPT'nin eşi Claude (başka biri ise önce GPT). Bağlı, girişi geçerli, limiti dolmamış ve
+    "başkasının yerine geçebilsin" kutusu açık olmalı; "Claude'u koru" açıksa Claude'a yeni iş verilmez. (yapay zekâ, ya da None ve nedeni.) Model çağırmaz."""
+    adaylar = ("gpt",) if birinci == "claude" else ("claude",) if birinci == "gpt" else ("gpt", "claude")
+    available = command_availability()
+    korumada = False
+    for model in adaylar:
+        if model == "claude" and yuk_oku()["genel"] != "dengeli":
+            korumada = True
+            continue
+        if motor_hazir(available, model) and yedek_izni(model):
+            return model, ""
+    if korumada:
+        return None, "Claude'u koru açık; ikinci göz Claude'a yeni iş yüklemez. Karar sende."
+    names = " ya da ".join(DISPLAY_NAMES[m] for m in adaylar)
+    return None, f"{names} şu an hazır değil (bağlı değil, giriş gerekli, limiti dolu ya da yedek kutusu kapalı). Karar sende."
+
+
+def ikinci_kapsam(card: dict[str, Any]) -> tuple[str, str]:
+    """İkinci göz bu karta bakabilir mi? ("uygun" | "sende": modele gitmez, nedeni kartta yazar | "disinda": kapsam dışı, sessiz; neden). Kodla."""
+    if card.get("durum") != "bekliyor" or card.get("ikinci") or card.get("okundu") or front_card_eksik(card):
+        return "disinda", ""
+    kind = card.get("tur")
+    if kind == "gorev":
+        return ("uygun" if _room_exists(card.get("konu", ""), card.get("oda", "")) else "disinda"), ""
+    change = card.get("degisiklik") if isinstance(card.get("degisiklik"), dict) else {}
+    if kind == "yonet" and change.get("anahtar") in VEKIL_ANAHTARLAR:
+        if not gelistirici_ayar()["acik"]:
+            return "disinda", ""
+        text = vekil_tarif(card)
+        if len(text) > GEL_KOPRU_TARIF_MAX:
+            return "sende", f"İş tarifi uzun ({GEL_KOPRU_TARIF_MAX} karakterden fazla); büyük işe sen bak."
+        risk = gel_kopru_risk(text)
+        if risk and risk != "silme":
+            return "sende", f"Tarifte {risk} işi geçiyor; bu tür işler sende kalır, modele göndermedim."
+        return "uygun", ""
+    return "disinda", ""
+
+
+def ikinci_planla(card: dict[str, Any]) -> bool:
+    """Yeni açılan onay kartı için ikinci gözün tek çağrısını arka planda başlatır. Başladıysa True. Hata akışı hiçbir zaman bozmaz."""
+    try:
+        state = sef_ayar()
+        if not state.get("ikinci") or run_state.otomatik or not isinstance(card, dict) or card.get("id") in IKINCI_BAKILAN:
+            return False
+        fresh = next((c for c in front_cards() if c.get("id") == card.get("id")), None)  # vekil bu arada kartı değiştirmiş olabilir
+        if fresh is None:
+            return False
+        kapsam, why = ikinci_kapsam(fresh)
+        if kapsam == "disinda" or (state.get("vekil") and vekil_kapsam(fresh)[0] == "uygun"):  # vekil kartı kendisi karara bağlıyor
+            return False
+        if len(IKINCI_BAKILAN) > 500:
+            IKINCI_BAKILAN.clear()
+        IKINCI_BAKILAN.add(fresh["id"])
+        if kapsam == "sende":
+            front_card_alan(fresh["id"], ikinci=ikinci_not("bakmadi", why))
+            return False
+        engine, why = ikinci_motor(front_engine())
+        if engine is None:
+            front_card_alan(fresh["id"], ikinci=ikinci_not("bakmadi", why))
+            return False
+        with file_lock:
+            count = sef_ayar().get("ikinci_cagri", 0)
+            if count >= IKINCI_GUNLUK:
+                front_card_alan(fresh["id"], ikinci=ikinci_not("bakmadi", f"İkinci gözün bugünkü {IKINCI_GUNLUK} çağrılık sınırı doldu. Karar sende."))
+                return False
+            sef_yaz(ikinci_cagri=count + 1)  # çağrı başlarken sayılır, model hata verse de
+        if fresh["tur"] == "gorev":
+            kind, ne_olur = "Ekip işi (odadaki yapay zekâlar sırayla çalışır)", (
+                f"Odadaki kişiler çalışır, en çok {fresh.get('cagri') or '?'} model çağrısı harcanır; sonuç odaya yazılır, kullanıcı Durdur ile keser."
+            )
+            origin, title, body = "Şef, kullanıcının sohbetteki isteğinden", fresh.get("baslik", ""), fresh.get("metin", "")
+        else:
+            kind, ne_olur = "Geliştirici işi (uygulamanın kendi kodunu değiştirir)", (
+                f"Geliştirici en çok {GEL_KOPRU_CAGRI} model çağrısı harcar, kendi testlerini ve denetimini koşar; yayın kipi: "
+                f"{gelistirici_ayar()['yayin']} (otomatik: testler geçerse sürüm herkese yayınlanır; elle: yayın kullanıcıda kalır). "
+                "Kullanıcı Durdur ile keser, yayınlanan sürüm geri alınabilir."
+            )
+            origin = "Claude köprüsü (kullanıcının kendi Claude projesi)" if fresh.get("kaynak") == "kopru" else "Şef, kullanıcının sohbetteki isteğinden"
+            title, body = "Geliştirici işi", vekil_tarif(fresh)
+        prompt = konular.ikinci_istemi(kind, origin, title, body, ne_olur)
+        IKINCI_CALISAN.add(fresh["id"])
+        sef_arka_plan(ikinci_calis, fresh["id"], engine, prompt, count + 1)
+        return True
+    except Exception as exc:  # noqa: BLE001 - ikinci göz hiçbir zaman kartı oluşturan akışı düşürmez
+        hata_kaydet("moderatör", f"İkinci göz başlatılamadı: {exc}")
+        return False
+
+
+def ikinci_calis(card_id: str, engine: str, prompt: str, nth: int) -> None:
+    """Arka plan işi: tek model çağrısı; görüş karta yazılır, başka hiçbir şey değişmez. Hata akışı durdurmaz, yeniden denenmez."""
+    try:
+        with CALL_LOCK:
+            CALLS["toplam"] += 1
+        result = call_model(engine, prompt, model_name_for(load_config(), engine, "dengeli"))
+        record_usage("Şef ikinci gözü", engine, result, prompt)
+        who = DISPLAY_NAMES.get(result.yapan or engine, DISPLAY_NAMES.get(engine, engine))
+        if not result.ok:
+            hata_kaydet("moderatör", f"İkinci göz yanıt alamadı: {result.error}")
+            note = ikinci_not("bakmadi", f"{who} yanıt veremedi. Karar sende.", ad=who, nth=nth)
+        else:
+            parsed = konular.ikinci_ayikla(result.text)
+            if parsed is None:
+                hata_kaydet("moderatör", "İkinci göz beklenen biçimde yazmadı.")
+                note = ikinci_not("bakmadi", f"{who} yanıtı anlaşılamadı. Karar sende.", ad=who, nth=nth)
+            else:
+                fallback = "Gözüme çarpan bir sorun yok." if parsed["gorus"] == "uygun" else "Dikkat edilecek bir yer var; kartı okuyup karar ver."
+                note = ikinci_not(parsed["gorus"], parsed["neden"] or fallback, ad=who, nth=nth)
+        card = next((c for c in front_cards() if c.get("id") == card_id), None)
+        if card is not None and card.get("durum") == "bekliyor":  # kullanıcı bu arada kendisi karar verdiyse hiçbir şey yazılmaz
+            front_card_alan(card_id, ikinci=note)
+    except Exception as exc:  # noqa: BLE001 - arka plan işi hiçbir zaman süreci düşürmez
+        hata_kaydet("moderatör", f"İkinci göz çalışmadı: {exc}")
+    finally:
+        IKINCI_CALISAN.discard(card_id)
+
+
 # Akıl hocası (0.107.0, kullanıcı 25 Ara'da MERKEZLAB'da sesle istedi: "kararlarımı sorgulayan, daha iyisini öneren biri, bir akıl hocam olsun"; planlama
 # ekibi 85 Home'un üçüncü kipi dedi): kullanıcı açarsa (varsayılan KAPALI, açmak dokunuş ister, kapatmak kartsız) 85 House'un 85 Home katında yazdığı
 # bir kararı ya da Kule'deki bekleyen bir kartı güçlü yapay zekâ SORGULAR ve daha iyisini önerir. YALNIZ kullanıcı sorunca konuşur: soru başına TEK
@@ -12926,6 +13080,7 @@ def front_payload() -> dict[str, Any]:
         "paketler": konular.paketler(),
         "toplantilar": konular.toplanti_turleri(),
         "son_konu": SON_IS_KONU["konu"],
+        "ikinci_bekler": bool(IKINCI_CALISAN),  # 0.110.0: ikinci göz arka planda yazıyor; panel sonuç gelene kadar kartları yeniler
     }
 
 
