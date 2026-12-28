@@ -10630,7 +10630,7 @@ def _arac_oku(args, kaynak):
 def _bag_yaz(**degisen: Any) -> None:
     state = kopru_baglar()
     body = {"konular": state["baglar"], "yonet": state["yonet"], "oto": state["oto"], "gunluk": state["gunluk"],
-            "ayar": state["ayar"], "sohbet": state["sohbet"], "ayna": state["ayna"], **degisen}
+            "ayar": state["ayar"], "sohbet": state["sohbet"], "ayna": state["ayna"], "hepsi": state["hepsi"], **degisen}
     alive = {t["id"] for t in konular.list_all(KONULAR_DIR) if gelen_baglanabilir(t)}  # arşivlenen bağ düşer
     body["konular"] = [i for i in body["konular"] if i in alive]
     body["oto"] = [i for i in body["oto"] if i in body["konular"]]
@@ -10666,6 +10666,14 @@ def _kopru_coz(args, kaynak):
 
 
 def _kopru_onaysiz(args, kaynak):
+    if args and konular._ad_anahtar(str(args[0])) == "hepsi":  # 28 Ara: bağlı bütün projeler; açmak yetki genişletir (kart), kapatmak hemen
+        everyone = _acik(args, 1)
+
+        @_kilitli
+        def run_all():
+            _bag_yaz(hepsi=everyone)
+
+        return f"Claude'a bağlı bütün projeler: görevler {'onaysız çalışsın' if everyone else 'kendi işaretine göre çalışsın'}", everyone, run_all
     topic, on = _projesi(args, "moderator"), _acik(args, 1)
     if on and topic["id"] not in kopru_baglar()["baglar"]:
         raise ValueError(f"Önce {topic['name']} projesini Claude'a bağla.")
@@ -11708,7 +11716,7 @@ _yonet("arac.oku", "|".join(konular.ARAC_KATALOG), _arac_oku, okuma=True)
 _yonet("kopru.klasor", "yol | kapat", _kopru_klasor, ayricalik=True)
 _yonet("kopru.bagla", "proje", _kopru_bagla, ayricalik=True)
 _yonet("kopru.coz", "proje", _kopru_coz)
-_yonet("kopru.onaysiz", "proje, ac|kapat", _kopru_onaysiz, ayricalik=True)
+_yonet("kopru.onaysiz", "proje|hepsi, ac|kapat", _kopru_onaysiz, ayricalik=True)
 _yonet("kopru.sohbet", "proje, ac|kapat", _kopru_sohbet, ayricalik=True)
 _yonet("kopru.ayna", "proje, ac|kapat", _kopru_ayna, ayricalik=True)
 _yonet("kopru.gunluk", "sayı", _kopru_gunluk, ayricalik=True)
@@ -11764,7 +11772,7 @@ def yonet_ayar_ozeti() -> str:
         f"araçlar: {tools}, "
         f"bildirim {onoff(config['bildirim'])}, yanıt uzunluğu {config['uzunluk']}, oto güncelleme {onoff(config['oto_guncelle'])}, "
         f"dil {profile['dil']}, Resolve {onoff(resolve['acik'])}, köprü {onoff(kopru_ayar()['klasor'])}, "
-        f"Claude'a bağlı proje {len(baglar['baglar'])} (sohbeti paylaşılan {len(baglar['sohbet'])}), onaysız günlük sınır {baglar['gunluk']}, "
+        f"Claude'a bağlı proje {len(baglar['baglar'])} (sohbeti paylaşılan {len(baglar['sohbet'])}), onaysız günlük sınır {baglar['gunluk']}, bütün projeler onaysız {onoff(baglar['hepsi'])}, "
         f"Geliştirici {onoff(gelistirici_ayar()['acik'])}, yayın kipi {gelistirici_ayar()['yayin']}, "
         f"Şef ekibi kendisi başlatır {onoff(sef_ayar()['baslatir'])}, Şef oda nöbeti {onoff(sef_ayar().get('nobet'))}, Şef vekili {onoff(sef_ayar().get('vekil'))}, Akıl hocası {onoff(sef_ayar().get('akil'))}, "
         f"Claude iş yükü {yuk_oku()['genel']}"
@@ -18138,7 +18146,9 @@ def kopru_baglar() -> dict[str, Any]:
     share = [i for i in share if isinstance(i, str) and i in ids] if isinstance(share, list) else []
     mirror = raw.get("ayna")  # 0.104.0: eş oda aynası; anahtarı olmayan eski dosyada hiçbir proje aynalanmaz
     mirror = [i for i in mirror if isinstance(i, str) and i in ids] if isinstance(mirror, list) else []
-    return {"baglar": ids, "yonet": raw.get("yonet") is True, "oto": auto, "gunluk": daily, "ayar": settings_ok, "sohbet": share, "ayna": mirror}
+    # 28 Ara: "bağlı bütün projeler Onaysız" anahtarı; anahtarı olmayan eski dosyada kapalı (her proje kendi işaretiyle)
+    return {"baglar": ids, "yonet": raw.get("yonet") is True, "oto": auto, "gunluk": daily, "ayar": settings_ok, "sohbet": share, "ayna": mirror,
+            "hepsi": raw.get("hepsi") is True}
 
 
 def gelen_baglanabilir(topic: dict[str, Any]) -> bool:
@@ -18170,6 +18180,9 @@ def kopru_baglar_yaz(body: Any) -> dict[str, Any]:
     settings_ok = body.get("ayar", before["ayar"])
     if not isinstance(settings_ok, bool):
         raise ValueError("Ayar izni açık ya da kapalı olmalı.")
+    everyone = body.get("hepsi", before["hepsi"])  # gönderilmeyen alan mevcut seçimi korur
+    if not isinstance(everyone, bool):
+        raise ValueError("Bütün projeler onaysız anahtarı açık ya da kapalı olmalı.")
     topics = {t["id"]: t for t in konular.list_all(KONULAR_DIR)}
     for topic_id in ids:
         if topic_id not in topics or not gelen_baglanabilir(topics[topic_id]):
@@ -18185,6 +18198,7 @@ def kopru_baglar_yaz(body: Any) -> dict[str, Any]:
             "ayar": settings_ok,
             "sohbet": list(dict.fromkeys(share)),
             "ayna": list(dict.fromkeys(mirror)),
+            "hepsi": everyone,
         },
     )
     closed = [i for i in before["sohbet"] if i not in share]
@@ -18324,7 +18338,8 @@ def gelen_yukle(path: Path, baglar: dict[str, Any], topics: list[dict[str, Any]]
     if item["islem"] == "gorev":
         room = find(item["oda"]) if item["oda"] else (topic.get("ana_oda") or topic["rooms"][0]["id"])
         item.update(oda=room, oda_ad=rooms[room], ust="", ust_ad="")
-        item["oto"] = topic["id"] in baglar["oto"] and baglar["gunluk"] > 0
+        # 28 Ara: "bağlı bütün projeler Onaysız" açıksa işaretsiz proje de kartsızdır; Geliştirme odası kendi işaretini ister
+        item["oto"] = (topic["id"] in baglar["oto"] or (baglar["hepsi"] and not topic.get("gelistirme"))) and baglar["gunluk"] > 0
         return item
     try:
         new_name = konular.clean_name(item["oda"] or item["baslik"])
@@ -18701,7 +18716,7 @@ def gelen_liste() -> dict[str, Any]:
             "ayar": state["ayar"],
             "klasor": kopru_ayar()["klasor"],
             "uyandir": kopru_uyandir_durum(),
-            "oto": {"projeler": state["oto"], "gunluk": state["gunluk"], "bugun": gelen_oto_sayac()},
+            "oto": {"projeler": state["oto"], "gunluk": state["gunluk"], "hepsi": state["hepsi"], "bugun": gelen_oto_sayac()},
         }
 
 
