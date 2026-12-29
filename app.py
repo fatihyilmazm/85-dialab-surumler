@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import csv
 import datetime
 import errno
 import functools
@@ -14275,6 +14276,7 @@ def yedek_loop() -> None:
             hata_kaydet("yedek", f"Yedek adımı: {exc}")
         if RESTART.is_set():
             return
+        kopru_arsiv_gece_adim()
         time.sleep(YEDEK_TUR)
 
 
@@ -17910,6 +17912,189 @@ def kopru_son_yenile(folder: Path, tutulan: int | None = None) -> None:
         "yalnız yeni olanlara bak (kredi harcar).\n\n" + "\n".join(rows) + "\n",
         encoding="utf-8",
     )
+
+
+# ---- Köprü gece düzeni. Dizin yalnız seçili köprünün arşivinde kalır. ----
+KOPRU_ARSIV_DIZIN = "dizin.tsv"
+KOPRU_ARSIV_KOLON = ("kod", "tarih", "proje", "tür", "ilk satır", "dosya", "durum", "yerine")
+KOPRU_ARSIV_HARF = {"rapor": "r", "resolve": "v", "not": "n", "yanit": "y", "islem": "i"}
+KOPRU_ARSIV_KOD_RE = re.compile(r"([a-z0-9-]+-[a-z])([1-9][0-9]*)")
+
+
+def _kopru_arsiv_yolu() -> Path | None:
+    folder = Path(kopru_ayar()["klasor"])
+    arsiv = folder / KOPRU_ARSIV
+    if folder.is_absolute() and not arsiv.is_symlink() and arsiv.is_dir():
+        return arsiv
+    return None
+
+
+def _kopru_arsiv_bilgi(path: Path) -> tuple[datetime.datetime, str, str, list[str]] | None:
+    ad = KOPRU_ARSIV_AD_RE.fullmatch(path.name)
+    if not ad or not path.name.endswith(KOPRU_ARSIV_SONEK) or path.is_symlink() or not path.is_file():
+        return None
+    try:
+        tarih = datetime.datetime.strptime(ad[1], "%Y%m%d-%H%M%S")
+        satirlar = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except (OSError, ValueError):
+        return None
+    proje = next((satir[len("- Proje:"):].strip() for satir in satirlar if satir.startswith("- Proje:")), "")
+    return tarih, ad[2][:-3], unicodedata.normalize("NFC", proje) or "projesiz", satirlar
+
+
+def _kopru_arsiv_rafla(arsiv: Path, bilinen: set[Path]) -> None:
+    for eski in sorted(arsiv.iterdir()):
+        bilgi = _kopru_arsiv_bilgi(eski)
+        if bilgi is None:
+            continue
+        tarih, tur, proje, _ = bilgi
+        try:
+            raf = arsiv
+            for parca in (konular._slug(proje), tarih.strftime("%Y-%m"), tur):
+                raf = raf / parca
+                if raf.is_symlink():
+                    break
+                raf.mkdir(exist_ok=True)
+            else:
+                hedef = raf / eski.name
+                numara = 2
+                while hedef in bilinen or hedef.exists() or hedef.is_symlink():
+                    hedef = raf / f"{eski.name[:15]}-{numara}-{tur}.md"
+                    numara += 1
+                os.replace(eski, hedef)
+        except OSError:
+            continue  # Taşınamayan kayıt daha sonra yeniden denenir.
+
+
+def _kopru_arsiv_dizin_oku(dizin: Path) -> dict[str, dict[str, str]]:
+    if dizin.is_symlink() or (dizin.exists() and not dizin.is_file()):
+        raise ValueError("Köprü arşivi dizini kullanılamıyor.")
+    rows: dict[str, dict[str, str]] = {}
+    try:
+        with dizin.open(encoding="utf-8", newline="") as file:
+            reader = csv.DictReader(file, delimiter="\t", strict=True)
+            if reader.fieldnames != list(KOPRU_ARSIV_KOLON):
+                raise ValueError("Köprü arşivi dizini okunamadı.")
+            for row in reader:
+                kod = row["kod"]
+                if None in row or None in row.values() or not KOPRU_ARSIV_KOD_RE.fullmatch(kod) or kod in rows:
+                    raise ValueError("Köprü arşivi dizini okunamadı.")
+                rows[kod] = row
+    except FileNotFoundError:
+        pass
+    return rows
+
+
+def _kopru_arsiv_dizinle(arsiv: Path, rows: dict[str, dict[str, str]], bilinen: set[Path]) -> None:
+    siralar: dict[str, int] = {}
+    for kod in rows:
+        one, sira = KOPRU_ARSIV_KOD_RE.fullmatch(kod).groups()
+        siralar[one] = max(siralar.get(one, 0), int(sira))
+    yeni = []
+    # Önceki dizin yazımı yarıda kaldıysa raftaki kayıtlar burada yeniden bulunur.
+    for folder, alt, adlar in os.walk(arsiv):
+        raf = Path(folder)
+        if len(raf.relative_to(arsiv).parts) == 3:
+            alt.clear()
+            if raf.name in KOPRU_ARSIV_HARF:
+                yeni.extend(raf / ad for ad in adlar if raf / ad not in bilinen)
+    for yol in sorted(yeni, key=lambda path: (path.name, path.as_posix())):
+        bilgi = _kopru_arsiv_bilgi(yol)
+        if bilgi is None:
+            continue
+        tarih, tur, proje, satirlar = bilgi
+        one = f"{konular._slug(proje)}-{KOPRU_ARSIV_HARF[tur]}"
+        sira = siralar.get(one, 0) + 1
+        siralar[one] = sira
+        kod = f"{one}{sira}"
+        for satir in satirlar[:12]:
+            duzeltme = re.fullmatch(r"\s*düzeltme:\s*([a-z0-9-]+)\s*", satir, re.I)
+            if duzeltme and duzeltme[1].lower() in rows:
+                rows[duzeltme[1].lower()].update(durum="geçersiz", yerine=kod)
+                break
+        rows[kod] = {
+            "kod": kod, "tarih": tarih.isoformat(sep=" "), "proje": proje, "tür": tur,
+            "ilk satır": satirlar[0][:120] if satirlar else "",
+            "dosya": yol.relative_to(arsiv).as_posix(), "durum": "aktif", "yerine": "",
+        }
+
+
+def _kopru_arsiv_dizin_yaz(dizin: Path, rows: dict[str, dict[str, str]]) -> None:
+    file = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=dizin.parent, delete=False)
+    gecici = Path(file.name)
+    try:
+        with file:
+            writer = csv.DictWriter(file, fieldnames=KOPRU_ARSIV_KOLON, delimiter="\t", lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows.values())
+        os.replace(gecici, dizin)
+    finally:
+        gecici.unlink(missing_ok=True)
+
+
+def kopru_arsiv_gece_adim(simdi: datetime.datetime | None = None) -> None:
+    """Yerel 02:00'den sonra, boşta ve günde bir kez. Son başarılı tur dizinin yazım tarihidir."""
+    now = simdi or datetime.datetime.now()
+    if now.hour < 2:
+        return
+    try:
+        with KOPRU_KILIT:
+            arsiv = _kopru_arsiv_yolu()
+            if arsiv is None or not app_idle():
+                return
+            dizin = arsiv / KOPRU_ARSIV_DIZIN
+            if not dizin.is_symlink() and dizin.is_file():
+                son = datetime.date.fromtimestamp(dizin.stat().st_mtime)
+                if son >= now.date():
+                    return
+            rows = _kopru_arsiv_dizin_oku(dizin)
+            bilinen = {arsiv / row["dosya"] for row in rows.values()}
+            _kopru_arsiv_rafla(arsiv, bilinen)
+            _kopru_arsiv_dizinle(arsiv, rows, bilinen)
+            _kopru_arsiv_dizin_yaz(dizin, rows)
+    except (OSError, ValueError, csv.Error):
+        return  # Yeniden denemede eski dizin ya da raftaki kayıtlar kullanılır.
+
+
+def kopru_arsiv_ara(sorgu: str) -> list[dict[str, str]]:
+    """Aktif kayıtlarda her sorgu kelimesini tam kelime ya da önek olarak ara."""
+    sorgu = belge.fold(unicodedata.normalize("NFC", sorgu.strip()))
+    kelimeler = re.findall(r"[^\W_]+", sorgu)
+    if not kelimeler:
+        return []
+    tam_kod = KOPRU_ARSIV_KOD_RE.fullmatch(sorgu)
+    sonuc = []
+    try:
+        with KOPRU_KILIT:
+            arsiv = _kopru_arsiv_yolu()
+            if arsiv is None:
+                return []
+            rows = _kopru_arsiv_dizin_oku(arsiv / KOPRU_ARSIV_DIZIN)
+            adaylar = (rows.get(sorgu),) if tam_kod else rows.values()
+            for row in adaylar:
+                if row is None or row["durum"] != "aktif":
+                    continue
+                yol = Path(row["dosya"])
+                if yol.is_absolute() or ".." in yol.parts or len(yol.parts) != 4:
+                    continue
+                if any((arsiv / parca).is_symlink() for parca in (*reversed(yol.parents), yol)):
+                    continue
+                kayit = arsiv / yol
+                if not kayit.is_file():
+                    continue
+                if tam_kod:
+                    return [row]
+                try:
+                    metin = kayit.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                metin = f"{row['kod']} {row['proje']} {row['tür']} {metin}"
+                sozcukler = re.findall(r"[^\W_]+", belge.fold(unicodedata.normalize("NFC", metin)))
+                if all(any(sozcuk.startswith(kelime) for sozcuk in sozcukler) for kelime in kelimeler):
+                    sonuc.append(row)
+    except (OSError, ValueError, csv.Error):
+        return []
+    return sonuc
 
 
 def kopru_yaz(tur: str, baslik: str, metin: str, *, gorev: str = "", yer: str | None = None, uyandir: bool = False) -> str | None:

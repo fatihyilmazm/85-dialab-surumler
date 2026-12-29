@@ -3068,6 +3068,7 @@ window.DIL_EN = {
 "Ücretli (çok uygun fiyatlı), önce hesabına bakiye yüklenir. DeepSeek Çin merkezlidir ve gizlilik şartı belirsizdir: gizli ya da kişisel işi bu motorla gönderme.": "Paid (very affordable). Add credit to your account first. DeepSeek is based in China and its privacy terms are unclear. Do not send private or personal work with this engine.",
 "Şef ekip kurarken haritadaki hazır şekillerden birini kendisi seçebiliyor (ör. \"toparlamadan önce bana sor\" ya da \"en uygun fiyatlı olanı\"). Ücretsiz, çağrı artmıyor, istersen haritadan değiştirirsin.": "When putting a team together, the Chief can choose one of the map's presets (for example, \"ask me before wrapping up\" or \"the most affordable option\"). It's free, it uses no extra calls, and you can change it on the map.",
 "Önce anahtarı kaydet.": "Save the key first.",
+"Köprü arşivi her gün yerel saatle 02.00’den sonra ilk boşta kaldığı anda kayıtları proje, ay ve türe göre düzenleyip aranabilir bir dizin oluşturuyor.": "Each day, the next time the app is idle after 2 a.m. local time, it sorts bridge archive records by project, month, and type and creates a searchable index.",
 "Ollama'yı bu bilgisayarda kendin aç; sonra 'Yeniden bak'a bas.": "Open Ollama yourself on this computer, then press 'Check again'.",
 "Ollama bu Mac'te bulunamadı: önce indirip kur.": "Ollama was not found on this Mac: download and install it first.",
 "Ollama açılamadı. Uygulamalar klasöründen kendin aç.": "Ollama could not be opened. Open it yourself from the Applications folder.",
