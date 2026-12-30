@@ -801,6 +801,13 @@ function renderCost() {
     ui.costLine.title = "Şef sekmesinden yazdığın mesajı yalnız Şef yanıtlar. İş gerekirse Şef arka plana görev verir; bunun için ekip ek çağrı harcar (kartta ya da Şef'in kendiliğinden başlatma ayarında yazar).";
     return;
   }
+  if (lastEstimate.santral) {
+    // Santral odası: söz model çağırmadan telsize gider
+    ui.costLine.textContent = "Santral: 0 çağrı · sözün model çağırmadan telsize gider";
+    ui.costLine.classList.toggle("high", false);
+    ui.costLine.title = "Alıcıyı başa söyle (örnek: kamera, ışığı kontrol et). Söylemezsen rol kartlarına bakılır.";
+    return;
+  }
   if (lastEstimate.kapi) {
     ui.costLine.textContent = lastEstimate.motor
       ? lastEstimate.oto

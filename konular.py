@@ -6846,6 +6846,34 @@ def kapi_isaretle(root: Path, topic_id: str) -> None:
     _write_json(folder / "konu.json", meta)
 
 
+# Santral (0.118.0): telsiz ağının Dialab'daki konuşma yeri. Sıradan bir proje gibi durur (kendi odası, kendi sohbeti); yalnız `konu.json`da
+# "santral" işareti vardır. Odaya yazılan söz model çağırmadan telsize gider, telsizden gelen haberler oraya düşer.
+SANTRAL_AD = "Santral"
+SANTRAL_ODA = "Telsiz"
+SANTRAL_KARSILAMA = (
+    "Burası Santral: telsiz ağının Dialab'daki yeri. Buraya yazdığın söz model çağırmadan, hiç çağrı harcamadan hemen ilgili birime gider.\n\n"
+    "Nasıl: alıcıyı başa söyle, sonra sözünü. Örnek: \"kamera, ışığı kontrol et\". Alıcıyı söylemezsen rol kartlarına bakarım; emin olamazsam sorarım. "
+    "Telsizden sana gelenler ve odaların haberleşmecisinin haberleri (iş bitti, onay bekliyor, takıldı) bu odaya düşer; mesajın içeriği değil, yalnız ad, durum ve ilk satırdan konu."
+)
+
+
+def santral_konusu(root: Path) -> str | None:
+    """Santral projesinin kimliği (yoksa ya da arşivdeyse None)."""
+    if not root.is_dir():
+        return None
+    for entry in sorted(root.iterdir()):
+        if entry.is_dir() and not entry.name.startswith("_") and _read_json(entry / "konu.json").get("santral"):
+            return entry.name
+    return None
+
+
+def santral_isaretle(root: Path, topic_id: str) -> None:
+    folder = topic_dir(root, topic_id)
+    meta = _read_json(folder / "konu.json")
+    meta["santral"] = True
+    _write_json(folder / "konu.json", meta)
+
+
 def paketler() -> list[dict]:
     """Elle seçilen meslek paketleri: aşamalı proje yolu (film, kampanya) ve ortamlar (alanlar)."""
     rows = [

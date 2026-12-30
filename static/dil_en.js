@@ -556,6 +556,8 @@ window.DIL_EN = {
 "Bağlanıyor…": "Connecting…",
 "Bağlı": "Connected",
 "Bağlı yapay zekâ yok: Şef yalnız yol gösterir (ücretsiz).": "No AI connected: Chief only guides (free).",
+"Santral: 0 çağrı · sözün model çağırmadan telsize gider": "Switchboard: 0 calls · your words go to the radio without calling a model",
+"Alıcıyı başa söyle (örnek: kamera, ışığı kontrol et). Söylemezsen rol kartlarına bakılır.": "Say the recipient first (for example: camera, check the light). If you don't, the role cards are checked.",
 "Bağımsız düşün, sonra toparla": "Think independently, then wrap up",
 "Baş Yazar": "Head Writer",
 "Başka araç varsa virgülle yaz: ör. Logo, Primavera": "If there's another tool, write it separated by commas: e.g. Logo, Primavera",

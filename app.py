@@ -1213,6 +1213,11 @@ class RunState:
             self.approval_id = uuid.uuid4().hex[:8]
             self.approval.clear()
             self.data.update(phase="onay", onay={**payload, "id": self.approval_id}, model=None, notice=notice, updated_at=time.time())
+            yer = self.data.get("yer")
+        try:  # odanın haberleşmecisi: iş kullanıcının onayını bekliyor (çağrısız; haber kapalıysa ya da oda yoksa hiçbir şey olmaz)
+            santral_onay_haberi(yer)
+        except Exception:
+            pass
         while not self.approval.wait(0.2):
             if self.cancel_event.is_set():
                 break
@@ -6224,6 +6229,7 @@ def run_job(
         tur = None if skip_tur else kopru_tur_basla(room_now)
         skip_tur = False
         takilma_basla = sef_takilma_basla(room_now) if not sef_bu else None  # üye "erişemiyorum" derse Şef fark eder (çağrısız)
+        santral_basla = time.time()
         with odada(room_now):
             run_state.update(yer=room_label(room_now))
             try:
@@ -6265,6 +6271,11 @@ def run_job(
                         konular.video_gonderildi(KONULAR_DIR, room_now.konu, room_now.oda)
                 except (OSError, konular.TopicError):
                     pass
+        try:  # odanın haberleşmecisi: iş bitti ya da takıldı (çağrısız; oda adı, durum ve süre; ham hata ve sohbet metni yok)
+            snap_son = run_state.snapshot()
+            santral_oda_haberi(room_now, time.time() - santral_basla, snap_son.get("phase") or "", snap_son.get("errors") or [])
+        except Exception as exc:
+            hata_kaydet("santral", f"Oda haberi yazılamadı: {exc}")
         try:
             resolve_oto(room_now)
         except Exception as exc:  # otomatik adım akışı bozmasın
@@ -8786,7 +8797,7 @@ def is_front(topic: str | None) -> bool:
 def first_use() -> bool:
     """İlk kullanım mı: moderatör ve Geliştirme odası dışında hiçbir odada tek mesaj yok."""
     for topic in konular.list_all(KONULAR_DIR):
-        if topic.get("gelistirme") or topic["id"] == FRONT["konu"]:
+        if topic.get("gelistirme") or topic["id"] == FRONT["konu"] or topic["id"] == santral_konu_id():
             continue
         for room in topic["rooms"]:
             try:
@@ -8907,7 +8918,7 @@ def front_post(text: str, engine: str = "claude") -> None:
 
 
 def remember_work_topic(topic: str | None) -> None:
-    if topic and not is_front(topic) and topic != konular.gelistirme_konusu(KONULAR_DIR):
+    if topic and not is_front(topic) and topic != konular.gelistirme_konusu(KONULAR_DIR) and topic != santral_konu_id():
         SON_IS_KONU["konu"] = topic
 
 
@@ -11633,8 +11644,10 @@ def _telsiz_ayar(args, kaynak):
     """bildirim: tek özet uyarı ve günlük rapor (Şef sohbetine; model çağrısı yok; varsayılan açık).
     tekrar: otomatik tekrar (ALDIM gelmeyen mesaj bir kez yeniden yazılır; varsayılan KAPALI). Tekrarı açmak kullanıcı dokunuşu ister (alıcının çağrısı harcanır); kapatmak kartsız.
     nobetci: teşhis basamağına takılan mesajı bir model kısaca yorumlar (SORUN, ÇÖZÜM, KİM; günde en çok 20 çağrı; varsayılan KAPALI). Açmak kullanıcı dokunuşu ister; kapatmak kartsız."""
-    which = _secim(args, 0, ("bildirim", "tekrar", "nobetci"), "Ayar")
+    which = _secim(args, 0, ("bildirim", "haber", "tekrar", "nobetci"), "Ayar")
     on = _acik(args, 1)
+    if which == "haber":
+        return "Santral'e telsiz ve oda haberleri " + ("yazılsın" if on else "yazılmasın"), False, lambda: santral_haber_ayar(on)
     if which == "bildirim":
         return "Telsiz uyarısı ve günlük rapor " + ("açılsın" if on else "kapansın"), False, lambda: telsiz_ayar_yaz(bildirim=on)
     if which == "nobetci":
@@ -11768,7 +11781,7 @@ _yonet("telsiz.ad", "ad, proje, oda, kişi", _telsiz_ad, ayricalik=True)
 _yonet("telsiz.ad_sil", "ad", _telsiz_ad_sil, risk="o")
 _yonet("telsiz.rol", "ad, rol, insan", _telsiz_rol)
 _yonet("telsiz.durum", "", _telsiz_durum)
-_yonet("telsiz.ayar", "bildirim|tekrar|nobetci, ac|kapat", _telsiz_ayar, ayricalik=True)
+_yonet("telsiz.ayar", "bildirim|haber|tekrar|nobetci, ac|kapat", _telsiz_ayar, ayricalik=True)
 _yonet("telsiz.tekrar", "no ya da sonu", _telsiz_tekrar, risk="o")
 _yonet("telsiz.devret", "no, ad", _telsiz_devret, risk="o")
 _yonet("yedek.simdi", "", _yedek_simdi, ayricalik=True)
@@ -18896,7 +18909,7 @@ def kopru_baglar() -> dict[str, Any]:
 def gelen_baglanabilir(topic: dict[str, Any]) -> bool:
     """Moderatör (kapı) Claude'a hiçbir zaman bağlanmaz: uygulamayı yönetir. Geliştirme odası 0.42.0'dan beri bağlanabilir
     (kullanıcı istedi); kullanıcı "Onaysız" işaretlerse (varsayılan kapalı, 0.55.1'den beri, kullanıcı istedi) görevi kartsız başlar."""
-    return not topic.get("kapi") and topic["id"] != FRONT["konu"]
+    return not topic.get("kapi") and topic["id"] != FRONT["konu"] and topic["id"] != santral_konu_id()  # Santral odasında ekip çalışmaz: göreve de bağlanmaz (0.118.0)
 
 
 def kopru_baglar_yaz(body: Any) -> dict[str, Any]:
@@ -19699,6 +19712,7 @@ def gelen_loop() -> None:
                 GELEN_DURUM["hata"] = time.time()
                 hata_kaydet("gelen kutusu", f"Gelen kutusu taraması: {exc}")
         try:
+            santral_otomatik_kur()  # telsiz açıksa Santral projesi bir kez kurulur (arşivlenirse geri gelmez)
             telsiz_tara()
             if TELSIZ_SON["gorev"]:  # defterden odaya görev bırakıldı: kart ya da Onaysız yolu iki saniye beklemeden işlesin
                 TELSIZ_SON["gorev"] = False
@@ -19796,6 +19810,7 @@ Rol kartı: `YONET: telsiz.rol | çağrı adı | rol metni | insan` (insan yaln�
 
 Kısa haber ya da kaynak göstermek (Claude projesinden Claude projesine): tür `bilgi`, gövde TEK satır: ne olduğu ve nerede durduğu (örnek: "Renk planı hazır: klasör/plan.md"). Kimseyi uyandırmaz, ama Dialab'ın Sistem ekranında kimin kime yazdığı görünür.
 Doğrudan alıcının çağrı adına yaz; başka bir projeyi aracı yapma. Gönderen adın (kimden) hangi projeysen odur.
+Santral: kullanıcıya haber vermek için `kime:` yerine kullanıcının çağrı adını ya da `santral` yaz (tür bilgi; gövdenin ilk satırı kısa konu). Dialab'ın Santral odasına düşer: ad, tür ve ilk satır görünür, gövde görünmez. Santral iş yapmaz; `santral`a iş ya da soru yazarsan "haberi aldım" diye kapatır.
 
 Bildirimler (Dialab açıkken, model çağırmadan): tıkanan mesaj için Şef sohbetine TEK özet uyarı (en çok 15 dakikada bir, mesaj başına değil) ve akşam 21:00'den sonra günlük rapor (`RAPOR.md`, gövde yok).
 Nöbetçi (kapalı gelir, kullanıcı kartla açar): teşhis basamağına takılan mesaj için bir model SORUN, ÇÖZÜM, KİM diye üç kısa satır yazar (günde en çok 20 çağrı; modele yalnız konu satırı gider, hiçbir işi başlatmaz). Notlar ekranda, `OZET.md`'de ve `cozumler.md` çözüm defterindedir; aynı alıcıda aynı yerde yeniden takılınca defterdeki not modelsiz gösterilir.
@@ -19973,6 +19988,25 @@ def telsiz_durum_oku() -> dict[str, Any]:
         "rapor": raw["rapor"] if isinstance(raw.get("rapor"), str) else "",
         "nobetci": telsiz_gunluk_oku(raw.get("nobetci")),
         "teshis": telsiz_teshis_oku(raw.get("teshis")),
+        "santral": telsiz_santral_oku(raw.get("santral")),
+    }
+
+
+def telsiz_santral_oku(raw: Any) -> dict[str, Any]:
+    """Santral'in küçük, atılabilir kaydı: kuruldu mu (arşivlenirse geri kurulmaz), haber açık mı (varsayılan AÇIK), görülen mesajlar ve son haber satırları."""
+    raw = raw if isinstance(raw, dict) else {}
+    seen = raw.get("gorulen")
+    last = raw.get("son")
+    return {
+        "kuruldu": raw.get("kuruldu") is True,
+        "haber": raw.get("haber") is not False,
+        "hazir": raw.get("hazir") is True,
+        "gorulen": [n for n in seen if isinstance(n, str) and TELSIZ_NO_RE.match(n)][-SANTRAL_GORULEN_MAX:] if isinstance(seen, list) else [],
+        "son": [
+            {"t": float(r["t"]), "metin": r["metin"][:240]}
+            for r in last
+            if isinstance(r, dict) and isinstance(r.get("t"), (int, float)) and isinstance(r.get("metin"), str)
+        ][-SANTRAL_SON_MAX:] if isinstance(last, list) else [],
     }
 
 
@@ -20017,6 +20051,7 @@ def telsiz_durum_yaz(state: dict[str, Any]) -> None:
         "yonlendirilen": state["yonlendirilen"][-500:], "gorev_no": tasks, "son_iz": traces,
         "uyari": state["uyari"], "tekrar": state["tekrar"], "tekrarlanan": repeated, "rapor": state["rapor"],
         "nobetci": state["nobetci"], "teshis": dict(sorted(state["teshis"].items(), key=lambda kv: kv[1]["t"])[-TELSIZ_TESHIS_MAX:]),
+        "santral": state["santral"],
     })
 
 
@@ -20663,6 +20698,10 @@ def telsiz_ozet_metni(veri: dict[str, Any]) -> str:
             note = r.get("nobetci")
             if note and note["durum"] == "tamam":
                 lines.append(f"    - Nöbetçi: {note['sorun']} Öneri: {note['cozum']}" + (f" (kim: {note['kim']})" if note["kim"] else "") + (" [çözüm defterinden]" if note["kaynak"] == "defter" else ""))
+    news = veri.get("haberler") or []
+    if news:
+        lines += ["", "## Haberler (Santral'e düşen son haberler; gövde yok, yalnız ad, durum ve ilk satırdan konu)", ""]
+        lines += [f"- {time.strftime('%H:%M', time.localtime(n['t']))} {n['metin']}" for n in news[-10:]]
     if cards:
         lines += ["", "## Kim ne iş yapar", ""] + [f"- {ad}: {card['rol']}" + (" (kişi)" if card.get("insan") else "") for ad, card in sorted(cards.items())[:TELSIZ_ROLLER_MAX]]
     lines += ["", "## Nabız (kimin son izi ne zaman)", ""]
@@ -20824,6 +20863,7 @@ def telsiz_posta_gonder() -> None:
             front_post(text)
         except Exception:  # sohbet yazılamadıysa tarama yine de çalışsın
             pass
+    santral_posta_gonder()
 
 
 def telsiz_mesaj_bul(text: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -21084,6 +21124,7 @@ def telsiz_tara_ic(simdi: float | None = None) -> dict[str, Any]:
             changed = telsiz_otomatik_tekrar(rows, entries, state, now)
             changed = telsiz_uyari(rows, state, now) or changed
             changed = telsiz_rapor(rows, state, folder, now) or changed
+            changed = santral_akis(entries, state, now) or changed
             if changed:
                 telsiz_durum_yaz(state)
             gone = telsiz_arsivle(folder, entries, rows, broken, now, copies)
@@ -21111,6 +21152,7 @@ def telsiz_tara_ic(simdi: float | None = None) -> dict[str, Any]:
                       "senden": len([r for r in open_rows if r["kime"] in humans])},
             "bugun": telsiz_bugun(state, now),
             "ozet": telsiz_ozet_cumle(rows),
+            "haberler": [{"t": int(r["t"]), "metin": r["metin"]} for r in state["santral"]["son"]],
             "zaman": int(now),
         }
         TELSIZ_SON["veri"] = data
@@ -21121,6 +21163,360 @@ def telsiz_tara_ic(simdi: float | None = None) -> dict[str, Any]:
 def telsiz_payload() -> dict[str, Any]:
     """GET /api/telsiz: Telsiz ekranı için satırlar, nabız ve özet cümle. Mesaj gövdesi ve belge yok (yalnız ilk satırdan "konu")."""
     return telsiz_tara()
+
+
+# ---- Santral (0.118.0, kullanıcı 30 Ara'da sesle istedi: "bütün birimlerin olduğu bir santral", "telsize bas diyeceğim, söylediğimi hemen göndereceksin",
+# "odalarda bir haberleşmeci olsun", "telsizden bilgiler gelsin bana"; "Santral" adlı ayrı bir proje; Kule 85 House'un üst katıdır, karışmasın) ----
+# MODEL ÇAĞIRMAZ. Santral projesinin odasına (ve Şef sohbetinde "telsiz <ad>, ..." diye başlayan söze) yazılan söz yakalanır, alıcı adı ya da rol kartıyla
+# bulunur ve defterde (`telsiz/`) bir mesaj olur: "kimden" kullanıcının kendi (insan kartlı) çağrı adıdır. Dialab odasına bağlı bir adsa mesaj ESKİ kapılardan
+# geçer (gelen görev, kart, "Onaysız", çağrı sınırları): Santral bağ kapısını açmaz. Telsizden kullanıcıya gelenler, kullanıcının gönderdiklerinin
+# cevapları ve `kime: santral` haberleri odaya düşer; her odanın haberleşmecisi (kod) iş bitti / onay bekliyor / takıldı der. Haberde yalnız oda adı, durum, süre
+# ve mesajın ilk satırından kısa konu vardır: gövde, sohbet metni, ham hata ASLA. Kapatmak `YONET: telsiz.ayar | haber | kapat`.
+SANTRAL_ADRES = "santral"  # birimler habere bu adla yazar (kime: santral)
+SANTRAL_VARSAYILAN_KULLANICI = "kullanici"  # insan kartlı ad yoksa kullanıcının çağrı adı
+SANTRAL_HABER_SN = 30  # haberleşmeci: bundan kısa süren iş (hata ve onay beklemesi değilse) haber olmaz
+SANTRAL_SATIR_MAX = 5  # bir taramada odaya en çok bu kadar haber satırı; kalanı "+N haber daha" olur
+SANTRAL_ESKI = 3600  # bir saatten eski mesaj habere çevrilmez
+SANTRAL_SON_MAX = 20  # OZET.md "Haberler" bölümü
+SANTRAL_GORULEN_MAX = 600
+SANTRAL_SOZ_MAX = 1500
+SANTRAL_AD_GOSTER = 12
+SANTRAL_POSTA: list[dict[str, Any]] = []  # Santral odasına yazılacaklar: kilit açıldıktan sonra gönderilir (telsiz_posta_gonder)
+SANTRAL_DOLGU = frozenset({
+    "isleri", "isler", "icin", "gibi", "bugun", "yarin", "lutfen", "tamam", "biraz", "simdi", "sonra", "once", "diye", "hakkinda", "ile", "hemen",
+})
+SANTRAL_AYRAC = r"[\s,:;.\-–—]*"
+SANTRAL_EK = r"(?P<ek>['’´`]?(?:ya|ye|na|ne|a|e))?"
+SANTRAL_CEVAP_RE = re.compile(rf"^(?:ALDIM|İLERLEME|BİTTİ|YÖNLENDİR)\s+{TELSIZ_NO_ARA}[\s:\-]*", re.IGNORECASE)
+
+
+def santral_konu_id() -> str | None:
+    return konular.santral_konusu(KONULAR_DIR)
+
+
+def is_santral(topic: str | None) -> bool:
+    return bool(topic) and topic == santral_konu_id()
+
+
+def santral_oda() -> Oda | None:
+    """Santral projesinin odası (yoksa ya da arşivdeyse None)."""
+    topic = santral_konu_id()
+    if not topic:
+        return None
+    rooms = konular._rooms(konular.topic_dir(KONULAR_DIR, topic))
+    if not rooms:
+        return None
+    room = next((r for r in rooms if r["name"] == konular.SANTRAL_ODA), rooms[0])
+    return room_ctx(topic, room["id"])
+
+
+def santral_durum_yaz(**degisen: Any) -> None:
+    with TELSIZ_KILIT:
+        state = telsiz_durum_oku()
+        state["santral"].update(degisen)
+        telsiz_durum_yaz(state)
+
+
+def santral_kur() -> tuple[str, str]:
+    """Santral projesini kurar (zaten varsa dokunmaz; kimlik ve oda döner). Karşılama mesajı çağrısızdır."""
+    with file_lock:
+        found = konular.santral_konusu(KONULAR_DIR)
+        fresh = False
+        if found:
+            rooms = konular._rooms(konular.topic_dir(KONULAR_DIR, found))
+            if rooms:
+                room = next((r for r in rooms if r["name"] == konular.SANTRAL_ODA), rooms[0])["id"]
+            else:
+                room, fresh = konular.create_room(KONULAR_DIR, found, konular.SANTRAL_ODA), True
+        else:
+            found, room = konular.create_topic(KONULAR_DIR, konular.SANTRAL_AD)
+            konular.santral_isaretle(KONULAR_DIR, found)
+            konular.rename_room(KONULAR_DIR, found, room, konular.SANTRAL_ODA)
+            fresh = True
+        if fresh:
+            santral_yaz_oda(room_ctx(found, room), konular.SANTRAL_KARSILAMA)
+    santral_durum_yaz(kuruldu=True)
+    return found, room
+
+
+def santral_otomatik_kur() -> str | None:
+    """Telsiz açıksa (köprü klasörü seçili) Santral'i BİR kez kurar. Kullanıcı arşivlediyse ya da kapattıysa kendiliğinden geri gelmez. Yeni kurulduysa kimliği döner."""
+    if telsiz_klasor() is None:
+        return None
+    if konular.santral_konusu(KONULAR_DIR) or telsiz_durum_oku()["santral"]["kuruldu"]:
+        return None
+    return santral_kur()[0]
+
+
+def santral_yaz_oda(oda: Oda, text: str, etiket: str = konular.SANTRAL_AD) -> None:
+    """Santral'in odadaki sesi: çağrısız, koddan yazılır (model çağrılmaz)."""
+    with odada(oda):
+        append_message("claude", text, label=etiket, olay={"tur": "santral"})
+
+
+def santral_kullanicilar() -> set[str]:
+    humans = {ad for ad, card in telsiz_roller().items() if card.get("insan")}
+    return humans or {SANTRAL_VARSAYILAN_KULLANICI}
+
+
+def santral_kullanici() -> str:
+    return sorted(santral_kullanicilar())[0]
+
+
+def santral_adlar() -> list[str]:
+    """Söz gidebilecek çağrı adları: bağlı odalar, rol kartları ve defterde izi olanlar (kullanıcının kendisi ve Santral hariç)."""
+    names = set(telsiz_adlar()) | set(telsiz_roller()) | set(telsiz_durum_oku()["son_iz"])
+    return sorted(names - santral_kullanicilar() - {SANTRAL_ADRES})
+
+
+def santral_ad_basta(fold: str, adaylar: Any) -> tuple[str, int, bool] | None:
+    """Metnin BAŞINDA söylenen çağrı adı ("kurgu ekip", "kameraya", "renk'e"); en uzun ad önce. Dönen: ad, bittiği yer, "-e/-a" eki alındı mı."""
+    for ad in sorted(adaylar, key=lambda a: (-len(a), a)):
+        parts = [re.escape(p) for p in ad.split("-") if p]
+        if not parts:
+            continue
+        found = re.match(r"[-\s]+".join(parts) + SANTRAL_EK + r"(?![a-z0-9])", fold)
+        if found:
+            return ad, found.end(), bool(found.group("ek"))
+    return None
+
+
+def santral_kelimeler(fold: str) -> set[str]:
+    return {t for t in re.findall(r"[a-z0-9]+", fold) if len(t) >= 4 and t not in SANTRAL_DOLGU}
+
+
+def santral_yardim(neden: str) -> str:
+    names = santral_adlar()[:SANTRAL_AD_GOSTER]
+    listed = ("Bildiğim adlar: " + ", ".join(names) + ".") if names else "Henüz tanımlı bir çağrı adı yok."
+    return f"{neden} Alıcıyı başa söyle, örnek: «kamera, ışığı kontrol et». {listed}"
+
+
+def santral_coz(text: str, front: bool) -> dict[str, Any] | None:
+    """Söylenen sözden alıcıyı ve metni çıkarır (model YOK). front=True (Şef sohbeti): yalnız "telsiz <bilinen ad> ..." ile başlayan söz; başkası None.
+    front=False (Santral odası): her söz telsiz sözüdür; alıcı başta söylenir, söylenmediyse rol kartlarıyla tek birim seçilir, seçilemezse sorulur.
+    Dönen: {"kime", "soz", "tur", "yontem"} ya da {"hata"}; Şef sohbetinde telsiz sözü değilse None."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    fold = konular.bilgi_fold(raw)  # harf harf çevirir: uzunluk değişmez, kesim yerleri aynıdır
+    head = re.match(r"telsiz\b" + SANTRAL_AYRAC, fold)
+    if front and not head:
+        return None
+    if head:
+        raw, fold = raw[head.end():], fold[head.end():]
+    urgent = re.match(r"acil\b" + SANTRAL_AYRAC, fold)
+    if urgent and len(fold) > urgent.end():
+        raw, fold = raw[urgent.end():], fold[urgent.end():]
+    users = santral_kullanicilar()
+    named = santral_ad_basta(fold, set(santral_adlar()) | users)
+    if named is None:
+        if front:
+            return None
+        return santral_rol_sec(raw, fold, bool(urgent))
+    ad, end, ek = named
+    rest_fold = fold[end:]
+    start = re.match(SANTRAL_AYRAC, rest_fold).end()
+    if ek:  # "kameraya söyle: ..." gibi: alıcı ekinden sonra gelen söyleme fiili sözün parçası sayılmaz
+        verb = re.match(r"(?:soyle|yaz|ilet|sor|bildir|haber\s+ver)\b" + SANTRAL_AYRAC, rest_fold[start:])
+        if verb:
+            start += verb.end()
+    soz = raw[end:][start:].strip()
+    if ad in users:
+        return {"hata": santral_yardim("Bu senin kendi çağrı adın; kendine telsiz gitmez.")}
+    if not soz:
+        return {"hata": f"{ad} için ne söyleyeceğini de yaz. Örnek: «{ad}, ışığı kontrol et»."}
+    kind = "acil" if urgent else ("soru" if soz.endswith("?") else "is")
+    return {"kime": ad, "soz": soz, "tur": kind, "yontem": "ad"}
+
+
+def santral_rol_sec(raw: str, fold: str, urgent: bool) -> dict[str, Any]:
+    """Alıcı söylenmedi: söz ile adların ve rol kartlarının ortak anlamlı sözcüklerine bakılır (ek farkı sayılmaz); tek net kazanan varsa o, yoksa sorulur."""
+    words = santral_kelimeler(fold)
+    cards = telsiz_roller()
+    scores: dict[str, int] = {}
+    for ad in santral_adlar():
+        keys = {p for p in ad.split("-") if len(p) >= 4} | santral_kelimeler(konular.bilgi_fold(cards.get(ad, {}).get("rol", "")))
+        hit = sum(1 for k in keys if any(w.startswith(k) or k.startswith(w) for w in words))
+        if hit:
+            scores[ad] = hit
+    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+    if not ranked or (len(ranked) > 1 and ranked[0][1] == ranked[1][1]):
+        return {"hata": santral_yardim("Kime gideceğini anlayamadım.")}
+    soz = raw.strip()
+    return {"kime": ranked[0][0], "soz": soz, "tur": "acil" if urgent else ("soru" if soz.endswith("?") else "is"), "yontem": "rol"}
+
+
+def santral_soz(text: str, front: bool) -> dict[str, Any] | None:
+    """Santral'e söylenen sözü işler: kullanıcının sözü odaya yazılır, telsiz mesajı olur, gidiş satırı yazılır. Model çağrısı YOK.
+    front=True: söz Şef sohbetinden geldi (yanıt Şef sohbetine); telsiz sözü değilse None (söz Şef'e gider)."""
+    parsed = santral_coz(text, front)
+    if parsed is None:
+        return None
+    if front:
+        if not FRONT["konu"]:
+            return None
+        room: Oda | None = room_ctx(FRONT["konu"], FRONT["oda"])
+        post = front_post
+    else:
+        room = santral_oda()
+        if room is None:
+            return None
+
+        def post(line: str, engine: str = "claude") -> None:
+            santral_yaz_oda(room, line)
+
+    with odada(room):
+        append_message("fatih", text.strip())
+    if parsed.get("hata"):
+        post(parsed["hata"])
+        return {"ok": False}
+    if telsiz_klasor() is None:
+        post("Telsiz kapalı: köprü klasörü seçilmemiş. Ayarlar'dan köprü klasörünü seç, sonra yeniden söyle.")
+        return {"ok": False}
+    soz = parsed["soz"][:SANTRAL_SOZ_MAX]
+    no = telsiz_yaz(santral_kullanici(), parsed["kime"], parsed["tur"], soz)
+    if no is None:
+        post("Telsize yazamadım (klasör yazılamıyor olabilir). Yeniden dene.")
+        return {"ok": False}
+    via = " (rol kartına göre)" if parsed["yontem"] == "rol" else ""
+    card = " Dialab odası: onay kartı ve çağrı sınırları geçerli." if parsed["kime"] in telsiz_adlar() else ""
+    again = " Yanlış birimse alıcıyı adıyla söyleyip yeniden yaz." if via else ""
+    post(f"Telsiz → {parsed['kime']}{via}: “{telsiz_konu({'metin': soz})}” ({no}).{card} Cevabı buraya yazarım.{again}")
+    return {"ok": True, "no": no}
+
+
+def santral_gonderme(message: str) -> dict[str, Any] | None:
+    """/api/send girişi: söz Santral odasından ya da Şef sohbetinden telsiz sözü olarak geldiyse işler (model işi başlamaz), değilse None."""
+    topic = ACTIVE["konu"]
+    if is_santral(topic):
+        return santral_soz(message, False) or {"ok": True}
+    if is_front(topic):
+        return santral_soz(message, True)
+    return None
+
+
+def santral_haber_ayar(on: bool) -> None:
+    santral_durum_yaz(haber=bool(on))
+
+
+def santral_son_ekle(san: dict[str, Any], metin: str) -> None:
+    san["son"] = (san["son"] + [{"t": time.time(), "metin": metin[:240]}])[-SANTRAL_SON_MAX:]
+
+
+def santral_haber_ekle(metin: str, etiket: str = konular.SANTRAL_AD) -> None:
+    """Tarama dışından (odanın haberleşmecisi) bir haber: kayda geçer, odaya yazılacaklara girer. Oda yoksa ya da haber kapalıysa hiçbir şey olmaz."""
+    if santral_oda() is None:
+        return
+    with TELSIZ_KILIT:
+        state = telsiz_durum_oku()
+        if not state["santral"]["haber"]:
+            return
+        santral_son_ekle(state["santral"], metin)
+        telsiz_durum_yaz(state)
+        SANTRAL_POSTA.append({"etiket": etiket, "metin": metin})
+
+
+def santral_oda_haberi(oda: Oda, sure: float, faz: str, hatalar: Any, onay: bool = False) -> None:
+    """Odanın haberleşmecisi: iş bitti, onay bekliyor ya da takıldı. Yalnız proje ve oda adı, durum ve süre; sohbet metni ve ham hata yok.
+    Şef, Santral odası ve kısa süren sorunsuz işler haber olmaz."""
+    if not oda.konu or is_front(oda.konu) or is_santral(oda.konu):
+        return
+    failed = faz == "failed" or bool(hatalar)
+    if not (onay or failed or sure >= SANTRAL_HABER_SN):
+        return
+    where = f"{(topic_entry(oda.konu) or {}).get('name', '')} › {room_name(oda.konu, oda.oda)}"
+    if onay:
+        state = "onay bekliyor"
+    elif failed:
+        state = "takıldı (ayrıntı odada)"
+    else:
+        state = f"iş bitti ({telsiz_sure_duz(int(sure))})"
+    santral_haber_ekle(f"{where}: {state}", "Haberleşmeci")
+
+
+def santral_onay_haberi(yer: Any) -> None:
+    """Çalışan iş kullanıcının onayını beklemeye başladı (RunState.ask_approval): o odanın haberleşmecisi haber verir."""
+    if isinstance(yer, dict) and yer.get("konu") and yer.get("oda"):
+        santral_oda_haberi(room_ctx(yer["konu"], yer["oda"]), 0.0, "onay", [], onay=True)
+
+
+def santral_cevap_konusu(entry: dict[str, Any], owner: dict[str, Any]) -> str:
+    """Cevabın ilk satırından "BİTTİ T-…:" başı atılmış kısa konu; boşsa sorunun konusu."""
+    topic = SANTRAL_CEVAP_RE.sub("", telsiz_konu(entry)).strip()
+    return topic or telsiz_konu(owner)
+
+
+def santral_akis(entries: dict[str, dict[str, Any]], state: dict[str, Any], simdi: float) -> bool:
+    """Defterdeki YENİ mesajlardan Santral odasına düşecek haber satırları: bana yazılanlar, gönderdiklerimin cevapları, `kime: santral` haberleri.
+    İlk bakışta eski defter görülmüş sayılır (haber yağmuru yok); haber kapalıyken gelenler de okunmuş sayılır. Dönen: durum değişti mi."""
+    san = state["santral"]
+    if santral_oda() is None:
+        return False
+    if not san["hazir"]:
+        san.update(hazir=True, gorulen=sorted(entries)[-SANTRAL_GORULEN_MAX:])
+        return True
+    seen = set(san["gorulen"])
+    new = [no for no, _ in sorted(entries.items(), key=lambda kv: kv[1]["zaman"]) if no not in seen]
+    if not new:
+        return False
+    san["gorulen"] = (san["gorulen"] + new)[-SANTRAL_GORULEN_MAX:]
+    if not san["haber"]:
+        return True
+    users = santral_kullanicilar()
+    copies = state["tekrarlanan"]
+    lower = {no.lower(): no for no in entries}
+    lines: list[str] = []
+    for no in new:
+        entry = entries[no]
+        if no in copies or simdi - entry["zaman"] > SANTRAL_ESKI:
+            continue
+        who = entry["kimden"]
+        if entry["tip"] in ("istek", "bilgi"):
+            topic = telsiz_konu(entry)
+            if entry["kime"] == SANTRAL_ADRES and who not in users:
+                lines.append(f"{who} haber verdi: “{topic}”")
+                if entry["tip"] == "istek":  # Santral iş yapmaz, yalnız gösterir: soruyu açık bırakıp takılı göstermesin
+                    telsiz_cevap(entry, "BİTTİ", "Santral haberi aldı; iş vermez, yalnız sana gösterir.")
+            elif entry["kime"] in users and who not in users:
+                lines.append(f"{who} sana yazdı ({TELSIZ_TURLER.get(entry['tur'], entry['tur'])}): “{topic}”")
+            continue
+        owner = entries.get(lower.get(entry["ref"].lower(), ""))
+        if owner is None or owner["kimden"] not in users or who in users:
+            continue
+        if entry["tip"] == "aldim":
+            lines.append(f"{who} aldı: “{telsiz_konu(owner)}”")
+        elif entry["tip"] == "ilerleme":
+            lines.append(f"{who} üzerinde çalışıyor: “{santral_cevap_konusu(entry, owner)}”")
+        elif entry["tip"] == "bitti":
+            lines.append(f"{who} cevapladı: “{santral_cevap_konusu(entry, owner)}”")
+        elif entry["tip"] == "yonlendir":
+            lines.append(f"{who} işi {entry.get('hedef') or 'başka bir birime'} adına verdi: “{telsiz_konu(owner)}”")
+    if not lines:
+        return True
+    shown = lines[:SANTRAL_SATIR_MAX]
+    if len(lines) > SANTRAL_SATIR_MAX:
+        shown.append(f"+{len(lines) - SANTRAL_SATIR_MAX} haber daha (Telsiz ekranında)")
+    for line in shown:
+        santral_son_ekle(san, line)
+    SANTRAL_POSTA.append({"etiket": konular.SANTRAL_AD, "metin": "\n".join(f"• {line}" for line in shown)})
+    return True
+
+
+def santral_posta_gonder() -> None:
+    """Biriken Santral satırları odaya yazılır (kilit dışında; oda yoksa ya da hata varsa taramayı bozmaz)."""
+    with TELSIZ_KILIT:
+        waiting = SANTRAL_POSTA[:]
+        SANTRAL_POSTA.clear()
+    if not waiting:
+        return
+    try:
+        room = santral_oda()
+        if room is None:
+            return
+        for item in waiting:
+            santral_yaz_oda(room, item["metin"], item["etiket"])
+    except Exception:  # sohbet yazılamadıysa tarama yine de çalışsın
+        pass
 
 
 
@@ -22740,6 +23136,10 @@ class AppHandler(BaseHTTPRequestHandler):
                     HTTPStatus.BAD_REQUEST,
                 )
                 return
+            santral = santral_gonderme(message)  # Santral odasında ve Şef sohbetinde "telsiz ..." sözü: model çağırmadan telsize gider (0.118.0)
+            if santral is not None:
+                self.send_json(santral, HTTPStatus.ACCEPTED)
+                return
             try:
                 config = load_effective_config()
             except RuntimeError as exc:
@@ -22815,6 +23215,10 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/tahmin":
             message = body.get("message") if isinstance(body, dict) else None
+            if is_santral(ACTIVE["konu"]) or (is_front(ACTIVE["konu"]) and isinstance(message, str) and santral_coz(message, True) is not None):
+                # Santral odasına (ya da Şef sohbetinde "telsiz <ad> ..." diye) yazılan söz model çağırmaz (0.118.0)
+                self.send_json({"santral": True, "kapi": True, "toplam": 0, "oturum": calls_so_far(), "motor": None, "oto": False})
+                return
             if is_front(ACTIVE["konu"]):
                 self.send_json({"kapi": True, "toplam": 1, "oturum": calls_so_far(), "motor": front_engine(), "oto": sef_ayar()["baslatir"]})
                 return
