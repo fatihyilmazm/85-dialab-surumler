@@ -9230,6 +9230,46 @@ def sef_yaz(**degisen: Any) -> None:
     atomic_write_json(DATA_DIR / SEF_DOSYA, {**sef_ayar(), **degisen})
 
 
+# ---- Telefondan açma (Tailscale Serve) ----
+# Uygulama hâlâ yalnız 127.0.0.1'de dinler. Tailscale Serve telefondan gelen isteği oraya iletir ve `Tailscale-User-Login` başlığını
+# kendisi ekler (istemcinin gönderdiğini siler). Varsayılan KAPALI: kullanıcı `YONET: uygulama.uzak | ac | <Tailscale e-postası>` kartına
+# dokunursa yalnız o hesaptan, `*.ts.net` adıyla gelen istek geçer. Dosya bu Mac'e özeldir, yedeğe girmez (kurallar/uzaktan-erisim.md).
+UZAK_DOSYA = "uzak.json"
+UZAK_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.ts\.net(?::\d{1,5})?$")
+UZAK_EPOSTA_RE = re.compile(r"^[a-z0-9._%+\-]{1,64}@(?:[a-z0-9\-]+\.)+[a-z0-9\-]{2,30}$|^[a-z0-9._\-]{1,64}@github$")
+UZAK_YASAK_YOL = frozenset({"/api/kapat", "/api/tarayici", "/api/guncelleme", "/api/uzak"})  # telefondan yapılmaz: uygulamayı kapatır, pencere açar, güncelleme yapar, erişimi değiştirir
+
+
+def uzak_ayar() -> dict[str, Any]:
+    try:
+        raw = json.loads((DATA_DIR / UZAK_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    user = raw.get("kullanici") if isinstance(raw.get("kullanici"), str) else ""
+    return {"acik": raw.get("acik") is True and bool(user), "kullanici": user}
+
+
+def uzak_yaz(acik: bool, kullanici: str) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(DATA_DIR / UZAK_DOSYA, {"acik": bool(acik), "kullanici": kullanici})
+
+
+def uzak_kullanici_duzelt(value: str) -> str:
+    """Tailscale hesabının e-postası (ya da GitHub ile girenin `ad@github` yazısı); küçük harfe çevrilir."""
+    text = value.strip().lower() if isinstance(value, str) else ""
+    if not UZAK_EPOSTA_RE.match(text):
+        raise ValueError("Tailscale hesabının e-postasını yaz (örnek: ad@example.com).")
+    return text
+
+
+def uzak_izinli(host: str | None, giris: str | None, ayar: dict[str, Any]) -> bool:
+    """İstek tailnet adıyla (`*.ts.net`) gelmiş, Tailscale seçilen hesabın adını eklemiş ve ayar açık mı?"""
+    if not ayar.get("acik") or not ayar.get("kullanici") or not giris or not host:
+        return False
+    return UZAK_HOST_RE.match(host.strip().lower()) is not None and giris.strip().lower() == ayar["kullanici"].lower()
+
+
 def sef_kendisi_baslar(cagri: int, sohbet_okundu: bool, kendi_ekibi: bool) -> tuple[bool, str]:
     """Bu iş kartı onay beklemeden başlayabilir mi? (evet mi, ayar açıkken olmazsa nedeni)."""
     state = sef_ayar()
@@ -10051,6 +10091,21 @@ def _sef_vekil(args, kaynak):
         else "Şef'in vekili kapansın; onay kartlarına yine sen bakarsın"
     )
     return text, on, lambda: _vekil_yaz(on)  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
+
+
+def _uzak_ayari(args, kaynak):
+    """Telefondan açma: açmak erişimi genişletir (her zaman kart, köprüden de), kapatmak hemen. Telefondan gelen dokunuş açamaz."""
+    if konular._ad_anahtar(_al(args, 0, "ac ya da kapat")) in ("kapat", "kapali", "hayir"):
+        return "Telefondan açma kapansın; Tailscale'den gelen istekler reddedilsin", False, lambda: uzak_yaz(False, uzak_ayar()["kullanici"])
+    _acik(args)
+    user = uzak_kullanici_duzelt(_al(args, 1, "Tailscale hesabının e-postası"))
+
+    def run():
+        if getattr(_YEREL, "uzak", False):
+            raise ValueError("Bu ayar yalnız Mac'in kendi ekranından açılır.")
+        uzak_yaz(True, user)
+
+    return f"Telefondan açma açılsın: Mac açıkken yalnız Tailscale hesabı {user} olan cihazlar Dialab'a girebilsin", True, run
 
 
 def _sef_ikinci(args, kaynak):
@@ -11745,6 +11800,7 @@ _yonet("uygulama.sef_baslat", "ac|kapat", _sef_baslat, ayricalik=True)
 _yonet("uygulama.sef_nobet", "ac|kapat", _sef_nobet, ayricalik=True)
 _yonet("uygulama.acilis", "ac|kapat", _acilis_ayari)
 _yonet("uygulama.vekil", "ac|kapat", _sef_vekil, ayricalik=True)
+_yonet("uygulama.uzak", "ac e-posta|kapat", _uzak_ayari, ayricalik=True)
 _yonet("uygulama.akil", "ac|kapat", _sef_akil, ayricalik=True)
 _yonet("uygulama.ikinci", "ac|kapat", _sef_ikinci, ayricalik=True)
 _yonet("uygulama.yedek", "claude|gpt|gemini, ac|kapat", _yedek_ayari, ayricalik=True)
@@ -23104,12 +23160,27 @@ class AppHandler(BaseHTTPRequestHandler):
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         host = self.headers.get("Host")
         origin = self.headers.get("Origin")
-        bad_host = host is not None and host.lower() not in hosts
+        # Telefondan açma (kapalı gelir): Tailscale Serve hesabın adını ekler; tailnet adı yalnız o zaman Host/Origin olarak geçer.
+        uzak_ad = None
+        giris = self.headers.get("Tailscale-User-Login")
+        if giris:
+            ayar = uzak_ayar()
+            ad = (host or "").lower()
+            if uzak_izinli(ad, giris, ayar):
+                uzak_ad = ad
+            elif ad in hosts and uzak_izinli(self.headers.get("X-Forwarded-Host"), giris, ayar):  # vekil Host'u yerel adrese çevirdiyse
+                uzak_ad = self.headers["X-Forwarded-Host"].strip().lower()
+        _YEREL.uzak = self._uzak = uzak_ad is not None
+        bad_host = host is not None and host.lower() not in hosts and uzak_ad is None
         bad_origin = (
             post and origin is not None and origin.lower() not in {f"http://{h}" for h in hosts}
+            and not (uzak_ad is not None and origin.lower() == f"https://{uzak_ad}")
         )
         if bad_host or bad_origin:
             self.send_json({"error": "İstek reddedildi."}, HTTPStatus.FORBIDDEN)
+            return False
+        if post and self._uzak and urlparse(self.path).path in UZAK_YASAK_YOL:
+            self.send_json({"error": "Bu işlem yalnız Mac'in kendi ekranından yapılır."}, HTTPStatus.FORBIDDEN)
             return False
         return True
 
