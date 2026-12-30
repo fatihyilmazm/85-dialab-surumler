@@ -2194,6 +2194,9 @@ def yedek_notu(model: str) -> str:
     return f" {' ve '.join(eksik)} {_YEDEK_EK[eksik[-1]]} bağlı değil; iş başka yapay zekâya geçemez."
 
 
+GPT_MODEL_REDDI_MESAJI = "GPT modeli hesabında desteklenmediği için Ayarlar'daki Model adları bölümünden desteklenen bir GPT modeli seç."
+
+
 def sade_hata(model: str, result: ModelResult) -> str:
     """Aracın ham hata metnini, ne yapılacağını söyleyen kısa bir cümleye çevirir (ekranda bu görünür).
     Ham metin `result.error`da kalır; Hata bildir raporu ve limit/bağlantı tanısı onu okur. Model çağırmaz."""
@@ -2211,6 +2214,8 @@ def sade_hata(model: str, result: ModelResult) -> str:
         return f"{ad} başlatılamadı. {baglan}; sürerse Hata bildir'e bas." + yedek_notu(model)
     if kind == "timeout":
         return f"{ad} çok uzun süre yanıt vermedi. Mesajı yeniden gönder; iş büyükse daha küçük parçalara böl."
+    if model == "gpt" and konular.codex_model_reddi_mi(detail):
+        return GPT_MODEL_REDDI_MESAJI
     if model == "gemini" and any(word in low for word in ("quota", "429", "exhausted", "rate limit")):
         return "Gemini'nin ücretsiz kotası dolmuş olabilir; haftalık yenilenir. O zamana kadar Claude ya da GPT'yi kullan."
     if konular.limit_mi(detail):
@@ -2704,11 +2709,14 @@ def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResu
     bir klasörde başlar: yüklenen bir belgenin içindeki bir yönerge bir modeli bu
     dosyaları okumaya yöneltemez. Klasör iş bitince silinir.
 
-    model_name verildiyse o modelle dener; araç hata verirse (model bu hesapta yoksa ya da
-    adı eskidiyse) bir kez de model adı olmadan dener ki kullanıcı yanıtsız kalmasın.
+    GPT'ye model adı verilmediyse hazır Dengeli adı kullanılır. Açıkça verilen model adıyla
+    çağrı başarısız olursa bağlantı ve Codex hesap reddi dışında aracın kendi modeli bir kez denenebilir.
     """
     if model in HTTP_MOTORLAR:  # yerel (Ollama) ve API motorları komut satırı aracı değil, HTTP isteğidir (0.91.0)
         return _call_http_model(model, prompt, model_name)
+    explicit_model = bool(model_name)
+    if model == "gpt" and not explicit_model:
+        model_name = konular.MODEL_ADLARI["gpt"]["dengeli"]
     scratch = tempfile.mkdtemp(prefix="yazi-odasi-")
     try:
         command = command_for(model, model_name)
@@ -2724,7 +2732,7 @@ def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResu
                 result = _call_model_in(model, prompt, scratch, command)
                 result.note = f"{DISPLAY_NAMES[model]} görüntü almıyor; {what} görmeden yanıtladı."
             elif not result.ok and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set() \
-                    and not konular.baglanti_kesik_mi(result.error):
+                    and not konular.baglanti_kesik_mi(result.error) and engel_nedeni(result, model) != "model":
                 with CALL_LOCK:
                     CALLS["toplam"] += 1  # görüntüsüz ikinci deneme de bir çağrıdır
                 result = _call_model_in(model, prompt, scratch, command)
@@ -2733,8 +2741,8 @@ def _call_model_once(model: str, prompt: str, model_name: str = "") -> ModelResu
         else:
             result = _call_model_in(model, prompt, scratch, command)
         result.model = model_name if flagged else ""
-        if flagged and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set() \
-                and not konular.baglanti_kesik_mi(result.error):  # bağlantı yokken model adı değiştirmek işe yaramaz
+        if explicit_model and flagged and result.kind in ("exit", "empty") and not run_state.cancel_event.is_set() \
+                and not konular.baglanti_kesik_mi(result.error) and engel_nedeni(result, model) != "model":
             with CALL_LOCK:
                 CALLS["toplam"] += 1  # ikinci deneme de bir çağrıdır
             retry = _call_model_in(model, prompt, scratch, command_for(model))
@@ -4172,8 +4180,8 @@ LIMIT_GERI: list[dict[str, Any]] = []  # son dönüşler: [{motor, zaman}]
 LIMIT_VARSAYILAN = 30 * 60  # açılış saati okunamazsa bu kadar sonra yeniden denenir
 LIMIT_TAVAN = 3 * 3600  # bildirilen süre uzunsa da en geç bu kadar sonra bir kez denenir (reddi bedavadır)
 LIMIT_TABAN = 60
-GIRIS_YENIDEN = 5 * 60  # giriş reddinden sonra bu kadar bekler, sıradaki gerçek çağrı eskisini yeniden dener (reddi bedavadır)
-NEDEN_CUMLE = {"limit": "limiti doldu", "giris": "girişi geçersiz görünüyor"}  # ekrandaki "X ... , Y yerine geçti." notu
+GIRIS_YENIDEN = 5 * 60  # hesap reddinden sonra bu kadar bekler, sıradaki gerçek çağrı eskisini yeniden dener
+NEDEN_CUMLE = {"limit": "limiti doldu", "giris": "girişi geçersiz görünüyor", "model": "modeli hesabında desteklenmiyor"}
 LIMIT_GERI_SURE = 15 * 60  # "eski düzene dönüldü" notu bu kadar görünür
 LIMIT_YEDEK_SIRA = ("claude", "gpt", "gemini", "yerel")  # yedek seçilirken sıra (Gemini ücretsiz kota: sona; yerel en son, verisi çıkmaz). API motorları devralmaz (0.91.0)
 LIMIT_UYARI = {"zaman": 0.0, "liste": []}
@@ -4186,11 +4194,10 @@ def limit_aktif(model: str, simdi: float | None = None) -> bool:
 
 
 def limit_isaretle(model: str, detail: str, simdi: float | None = None, neden: str = "limit") -> bool:
-    """Bir yapay zekâyı "kullanılamıyor" diye işaretler: neden "limit" (limiti doldu) ya da "giris" (araç girişli dese de
-    istek reddedildi). Yeni işaretse True (kullanıcıya not gider)."""
+    """Kota, giriş ya da model reddi nedeniyle yapay zekâyı geçici olarak işaretler. Yeni işaretse True döner."""
     simdi = time.time() if simdi is None else simdi
-    if neden == "giris":
-        opening, wait = None, GIRIS_YENIDEN  # girişin "açılış saati" yoktur: kullanıcı girince sıradaki çağrı dener
+    if neden in ("giris", "model"):
+        opening, wait = None, GIRIS_YENIDEN  # hesap reddinde kota açılış saati yoktur
     else:
         opening = konular.limit_sifirlama(detail, simdi)
         wait = (opening - simdi) if opening else LIMIT_VARSAYILAN
@@ -4315,11 +4322,12 @@ def limit_payload() -> dict[str, Any]:
     return {"limitler": active, "geri": back, "uyarilar": limit_uyarilari(now)}
 
 
-def engel_nedeni(result: ModelResult) -> str:
-    """Başarısız çağrı "bu yapay zekâ şu an yanıt veremez" mi: "limit" (limiti doldu), "giris" (araç girişli dese de istek
-    reddedildi) ya da "" (başka sebep: geçici hata, bağlantı, zaman aşımı… devir yok). Yalnız aracın hata metnine bakılır."""
+def engel_nedeni(result: ModelResult, model: str = "") -> str:
+    """Devir nedeni: "limit", "giris", "model" (Codex hesap reddi) ya da "". Yalnız araç hatasına bakılır."""
     if result.ok or result.kind not in ("exit", "empty"):
         return ""
+    if model == "gpt" and konular.codex_model_reddi_mi(result.error):
+        return "model"
     if konular.limit_mi(result.error):
         return "limit"
     if konular.giris_hatasi_mi(result.error):
@@ -4508,7 +4516,7 @@ def call_model(model: str, prompt: str, model_name: str = "") -> ModelResult:
         result = _call_model_once(current, prompt, name)
         if result.ok and (konular.limit_cevabi_mi(result.text) or konular.giris_cevabi_mi(result.text)):
             result = ModelResult(ok=False, kind="exit", error=result.text.strip())  # claude -p uyarıyı yanıt gibi yazabilir
-        reason = engel_nedeni(result)
+        reason = engel_nedeni(result, current)
         if not reason:
             break
         fresh = limit_isaretle(current, result.error, neden=reason)
@@ -7214,6 +7222,8 @@ def _gel_yedegi(hari: set[str]) -> str | None:
 def _gel_engel_mesaji(motor: str, neden: str) -> str:
     """Hiçbir kodlayıcı kalmadıysa işin ekranda görünen nedeni (ham araç metni değil, ne yapılacağı)."""
     ad = DISPLAY_NAMES[motor]
+    if neden == "model":
+        return GPT_MODEL_REDDI_MESAJI
     if neden == "giris":
         return (
             f"{ad} girişi geçersiz görünüyor ve devralacak başka kodlayıcı (GPT ya da Claude: bağlı ve Ayarlar'da yedek olarak açık olmalı) yok; iş başlamadı. "
@@ -7258,7 +7268,7 @@ def _gel_kodla(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tuple[
 
 
 def _gel_kodla_bir(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tuple[bool, str, str]:
-    """Tek kodlayıcı çalıştırması. (tamam mı, son yanıt ya da hata, devir nedeni: "limit" | "giris" | "")."""
+    """Tek kodlayıcı çalıştırması. (tamam mı, son yanıt ya da hata, devir nedeni)."""
     motor = job["motor"]
     command = list(GELISTIRICI_KOMUTLAR[motor])
     name = konular.model_adi(load_config().get("modeller"), motor, job["seviye"])
@@ -7308,7 +7318,7 @@ def _gel_kodla_bir(job: dict[str, Any], depo: Path, onceki_hata: str = "") -> tu
         return False, "Durduruldu.", ""
     if process.returncode != 0:
         detail = (stderr or stdout or "").strip()[-600:]
-        reason = engel_nedeni(ModelResult(ok=False, kind="exit", error=detail))
+        reason = engel_nedeni(ModelResult(ok=False, kind="exit", error=detail), motor)
         return False, f"Kodlayıcı hata kodu {process.returncode} ile kapandı: {detail}" + baglanti_ipucu(motor, detail), reason
     if motor == "gemini" and is_stream_json(command):  # agy olay satırları yazar: yanıt `result` olayındadır
         stdout, problem = stream_json_answer(stdout or "")

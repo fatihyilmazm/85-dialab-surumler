@@ -3714,6 +3714,11 @@ def giris_cevabi_mi(text: str) -> bool:
     return 0 < len(body) <= LIMIT_CEVAP_EN_COK and body.count("\n") <= 3 and giris_hatasi_mi(body)
 
 
+def codex_model_reddi_mi(text: str) -> bool:
+    """Codex seçili modeli ChatGPT hesabında kullanmayı reddetti mi?"""
+    return "model is not supported when using codex with a chatgpt account" in (text or "").lower()
+
+
 _AYLAR = {m: i for i, m in enumerate(
     ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
 _SURE_BIRIM = {"d": 86400, "h": 3600, "m": 60, "s": 1}

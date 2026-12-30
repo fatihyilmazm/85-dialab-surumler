@@ -3663,8 +3663,13 @@ function limitLines(limit) {
   const lines = [];
   for (const item of limit.limitler || []) {
     const login = item.neden === "giris"; // limit değil: araç girişli dese de istek reddedildi (süresi dolan oturum)
+    const modelRejected = item.neden === "model";
     let text;
-    if (item.denenecek) {
+    if (modelRejected) {
+      text = "GPT modeli hesabında desteklenmiyor.";
+      text += item.yerine_ad ? ` ${item.yerine_ad} yerine geçti.` : " Devralacak bağlı başka bir yapay zekâ yok.";
+      text += " Ayarlar'dan desteklenen bir GPT modeli seç.";
+    } else if (item.denenecek) {
       text = login
         ? `${item.ad} girişi düzelmiş olabilir; sıradaki işte yeniden denenecek.`
         : `${item.ad} limiti açılmış olabilir; sıradaki işte yeniden denenecek.`;
@@ -3681,10 +3686,15 @@ function limitLines(limit) {
     // Veri nereye gidiyor: devralan yapay zekâ işin metnini alır. Gemini'nin ücretsiz planı için Google'ın şartları ayrıca yazılır.
     if (item.yerine_ad) text += ` Bu sırada işlerin metni ${item.yerine_ad} tarafına gider.`;
     if (item.yerine === "gemini") text += " Gemini'nin ücretsiz planında yazdıkların Google tarafından ürün geliştirmede kullanılabilir ve gözden geçirenler görebilir; gizli işi Gemini'ye bırakma.";
-    lines.push({ cls: "", text, motor: item.motor, button: login ? "Giriş yaptım, dene" : "Açıldı, şimdi dene" });
+    const button = modelRejected ? "Yeniden dene" : login ? "Giriş yaptım, dene" : "Açıldı, şimdi dene";
+    lines.push({ cls: "", text, motor: item.motor, button });
   }
   for (const item of limit.geri || []) {
-    lines.push({ cls: "back", text: item.neden === "giris" ? `${item.ad} girişi düzeldi; eski düzene dönüldü.` : `${item.ad} limiti açıldı; eski düzene dönüldü.` });
+    if (item.neden === "model") {
+      lines.push({ cls: "back", text: "GPT yeniden kullanılabiliyor." });
+    } else {
+      lines.push({ cls: "back", text: item.neden === "giris" ? `${item.ad} girişi düzeldi; eski düzene dönüldü.` : `${item.ad} limiti açıldı; eski düzene dönüldü.` });
+    }
   }
   for (const item of limit.uyarilar || []) {
     const how = item.kaynak === "el" ? "senin yazdığın" : "son limitte öğrenilen";
@@ -3759,7 +3769,8 @@ function renderUsageEngines(data) {
     state.className = "usage-state";
     const stop = limited[motor];
     if (stop) {
-      state.textContent = `Limit doldu${stop.yerine_ad ? `; ${stop.yerine_ad} yerine geçti` : ""}.`;
+      state.textContent = stop.neden === "model" ? "GPT modeli hesabında desteklenmiyor."
+        : `Limit doldu${stop.yerine_ad ? `; ${stop.yerine_ad} yerine geçti` : ""}.`;
     } else if (!info.kota) {
       state.textContent = "Tahmini kota yok. Yazarsan çubuk dolar ve limit yaklaşınca uyarılırsın; bir limit dolunca da kendiliğinden öğrenilir.";
     } else {
