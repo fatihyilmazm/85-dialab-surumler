@@ -1626,12 +1626,26 @@
       <section id="houseKat-home" class="house-kat" role="tabpanel" aria-labelledby="houseSekme-home" hidden>
         <div class="house-home">
           <h3 class="telsiz-baslik">85 Home · yaşadığın daire</h3>
-          <p>Burası senin kişisel katın. Şimdilik Fişler ve Akıl hocası çalışıyor; gerisi için yer ayrıldı.</p>
+          <p>Burası senin kişisel katın. Şimdilik Fişler, Bugün listesi ve Akıl hocası çalışıyor; gerisi için yer ayrıldı.</p>
           <ul class="house-kurallar">
-            <li>Hiçbir hesap bağlı değil. Yalnız sen girdiğin fişler bu Mac'te durur.</li>
+            <li>Hiçbir hesap bağlı değil. Yalnız sen girdiğin fişler ve hatırlatmalar bu Mac'te durur.</li>
             <li>Bir şey bağlanacaksa önce sana kart gelir; hangi hesabı bağlayacağına sen karar verirsin.</li>
             <li>Yakınlar defteri açılırsa kilitli ve yalnız bu Mac'te durur. Haritada ve Kule'de içeriği değil, yalnız var ya da kilitli görünür.</li>
           </ul>
+        </div>
+        <div id="bugunKutu" class="fis-kutu bugun-kutu">
+          <div class="fis-ust">
+            <h3 class="telsiz-baslik">Bugün</h3>
+            <span class="house-rozet">Yalnız bu Mac'te · 0 çağrı</span>
+          </div>
+          <p class="fis-not">Vakti gelince Mac bildirimi gelir; bildirimde ad, ayrıntı ve tutar yazmaz. Ayrıntı yalnız burada. Hiçbir şey silinmez.</p>
+          <div class="fis-dugmeler">
+            <button id="bugunOrnek" class="ghost-button" type="button">Beş örnek kayıt ekle</button>
+            <button id="bugunOrnekArsiv" class="ghost-button" type="button" hidden>Örnekleri arşive taşı</button>
+          </div>
+          <p id="bugunHata" class="fis-hata" role="alert" hidden></p>
+          <p id="bugunBos" class="fis-bos">Liste boş. Denemek için beş örnek kayıt ekle; ilki bir dakika sonra, öbürleri birer dakika arayla gelir.</p>
+          <div id="bugunListe" class="bugun-liste" aria-live="polite"></div>
         </div>
         <div id="fisKutu" class="fis-kutu">
           <div class="fis-ust">
@@ -2008,6 +2022,7 @@
     <script src="/sistem.js" defer></script>
     <script src="/house.js" defer></script>
     <script src="/fis.js" defer></script>
+    <script src="/bugun.js" defer></script>
     <script src="/senaryo.js" defer></script>
     <script src="/mekan.js" defer></script>
     <script src="/resolve.js" defer></script>

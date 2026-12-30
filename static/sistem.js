@@ -1120,7 +1120,7 @@
     if (row.tur === "parca") {
       const box = card("85 HOUSE · PARÇA", row.ad);
       pairs(box, [["Kat", row.kat.ad], ["Durum", (HOUSE_DURUM[row.parca.durum] || HOUSE_DURUM.planlandi).t], ...(row.parca.bekleyen ? [["Neyi bekliyor", row.parca.bekleyen]] : [])]);
-      if (row.kat.id === "home") box.append(node("p", "sistem-not", "Kişisel katta hiçbir hesap bağlı değil; yalnız sen girdiğin fişler bu Mac'te durur."));
+      if (row.kat.id === "home") box.append(node("p", "sistem-not", "Kişisel katta hiçbir hesap bağlı değil; yalnız sen girdiğin fişler ve hatırlatmalar bu Mac'te durur."));
       openLink(box, "85 House ekranını aç", document.querySelector("#houseButton"));
       return box;
     }

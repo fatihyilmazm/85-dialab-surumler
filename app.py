@@ -22420,6 +22420,279 @@ def sistem_payload(simdi: float | None = None) -> dict[str, Any]:
     }
 
 
+# ---- Bugün (0.122.0): 85 Home'un hatırlatma listesi, İLK AŞAMA. Yalnız bu Mac'te; model, ağ ve dış hesap YOK ------------------------
+# Kayıt `DATA_DIR/bugun/bugun.json`. Deneme için beş uydurma kayıt (ilaç, mama, alınacaklar, KDV, motor bakımı) yalnız kullanıcı düğmeye
+# basınca eklenir; kendiliğinden kayıt eklenmez, kayıt yoksa döngü hiçbir şey yapmaz. Her kayıt vaktinde BİR kez gösterilir (sunucudaki
+# döngü, Mac bildirimi), "Yaptım" ve "Ertele" çalışır, `kalici` kayıtlar (ilaç, KDV) "Yaptım" denene kadar listede kalır.
+# DIŞARI giden metin (Mac bildirimi, ileride telefon) yalnız sabit tür cümlesidir: kayıt adı, ayrıntı ve tutar ASLA girmez.
+# Apple'ın hatırlatma ve bulut hesaplarına dokunulmaz (o izin deneme bitince kullanıcıya ayrı sorulur).
+# SİLİNMEZ: örnekler arşive taşınır. Yedek listelerine ve depoya bilerek girmedi (kişisel kayıt; girmesi ayrı karar).
+BUGUN_KLASOR = "bugun"
+BUGUN_DOSYA = "bugun.json"
+BUGUN_FORMAT = "%Y-%m-%dT%H:%M"
+# tür: (ekranda ad, dışarı giden sabit cümle). Dış cümlede ad, ayrıntı, tutar ve rakam olmaz.
+BUGUN_KATEGORILER = {
+    "saglik": ("Sağlık", "Sağlık hatırlatması"),
+    "bebek": ("Bebek", "Bebek hatırlatması"),
+    "alisveris": ("Alışveriş", "Alışveriş hatırlatması"),
+    "vergi": ("Vergi", "Vergi hatırlatması"),
+    "bakim": ("Bakım", "Bakım hatırlatması"),
+    "diger": ("Diğer", "Hatırlatma"),
+}
+# Deneme kayıtları: (ad, tür, "Yaptım" denene kadar kalır mı, ayrıntı). Hepsi uydurmadır.
+BUGUN_ORNEKLER = (
+    ("İlaç saati", "saglik", True, "Örnek ilaç, 1 tablet"),
+    ("Mama saati", "bebek", False, "Örnek: 120 ml"),
+    ("Alınacaklar", "alisveris", False, "Örnek: süt, ekmek, pil"),
+    ("KDV beyanı", "vergi", True, "Örnek tutar: 1.234,50 TL"),
+    ("Motor bakımı", "bakim", False, "Örnek: yağ ve zincir kontrolü"),
+)
+BUGUN_ERTELE = (10, 60)  # dakika: yalnız bu iki seçenek
+BUGUN_ARALIK = 20  # saniye: sunucudaki döngü vakti gelene bu sıklıkla bakar
+BUGUN_BASLIK_MAX = 80
+BUGUN_AYRINTI_MAX = 200
+BUGUN_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+BUGUN_GUN_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+BUGUN_SAAT_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+BUGUN_VAKIT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$")
+BUGUN_SIRA = {"simdi": 0, "bekliyor": 1, "gecti": 2, "yapildi": 3}
+BUGUN_KILIT = threading.RLock()  # döngü ve istekler aynı dosyayı yazar
+
+
+class BugunHata(Exception):
+    def __init__(self, mesaj: str, durum: int = 400) -> None:
+        super().__init__(mesaj)
+        self.durum = durum
+
+
+def bugun_simdi() -> datetime.datetime:
+    return datetime.datetime.now().replace(second=0, microsecond=0)
+
+
+def bugun_yol() -> Path:
+    return DATA_DIR / BUGUN_KLASOR
+
+
+def bugun_bildirim_acik() -> bool:
+    """Ayarlar > Bildirimler kapalıysa hatırlatma bildirimi de gitmez (kayıt yine listede görünür)."""
+    try:
+        return bool(load_config().get("bildirim", True))
+    except Exception:
+        return True
+
+
+def bugun_oku() -> list[dict[str, Any]]:
+    """Diskteki bütün kayıtlar (arşivdekiler ve tanınmayanlar dahil). Bozuk dosya üstüne yazılmaz: yanına ayrılır. Dosya yoksa bir şey oluşturmaz."""
+    yol = bugun_yol() / BUGUN_DOSYA
+    try:
+        ham = json.loads(yol.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except ValueError:
+        try:
+            yol.replace(yol.with_name(f"bugun.bozuk-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}.json"))
+        except OSError:
+            raise BugunHata("Bugün dosyası bozuk ve ayrılamadı.", 500) from None
+        return []
+    except OSError:
+        raise BugunHata("Bugün dosyası okunamadı.", 500) from None
+    kayitlar = ham.get("kayitlar") if isinstance(ham, dict) else None
+    return [k for k in kayitlar if isinstance(k, dict)] if isinstance(kayitlar, list) else []
+
+
+def bugun_yaz(kayitlar: list[dict[str, Any]]) -> None:
+    bugun_yol().mkdir(parents=True, exist_ok=True)
+    atomic_write_json(bugun_yol() / BUGUN_DOSYA, {"surum": 1, "kayitlar": kayitlar})
+
+
+def bugun_vakit(kayit: dict[str, Any]) -> str:
+    """Kaydın şimdiki vakti ("YYYY-AA-GGTSS:DD"): ertelendiyse ertelenen, değilse günü ve saati. Bozuk ya da eksikse ""."""
+    for aday in (kayit.get("ertele"), f"{kayit.get('gun')}T{kayit.get('saat')}"):
+        if isinstance(aday, str) and BUGUN_VAKIT_RE.match(aday):
+            try:
+                datetime.datetime.strptime(aday, BUGUN_FORMAT)
+            except ValueError:
+                continue
+            return aday
+    return ""
+
+
+def bugun_kimlik_gecerli(kayit: dict[str, Any]) -> bool:
+    return isinstance(kayit.get("id"), str) and bool(BUGUN_ID_RE.match(kayit["id"]))
+
+
+def bugun_durum(kayit: dict[str, Any], simdi: datetime.datetime) -> str:
+    """simdi (vakti geldi, iş bekliyor), bekliyor (vakti gelmedi), gecti (bir kez gösterildi, "Yaptım" şart değil), yapildi. Bozuk kayıt: ""."""
+    vakit = bugun_vakit(kayit)
+    if not vakit:
+        return ""
+    if kayit.get("yapildi"):
+        return "yapildi"
+    if vakit > simdi.strftime(BUGUN_FORMAT):
+        return "bekliyor"
+    if kayit.get("kalici") is True or kayit.get("gosterildi") != vakit:
+        return "simdi"
+    return "gecti"
+
+
+def bugun_gorunur(kayit: dict[str, Any], durum: str, simdi: datetime.datetime) -> bool:
+    """Bugünün listesinde mi: bugünküler; önceki günlerden yalnız "Yaptım" bekleyen kalıcılar; yapılanlar yalnız yapıldıkları gün."""
+    if not durum or kayit.get("arsiv") is True or not bugun_kimlik_gecerli(kayit):
+        return False
+    bugun = simdi.strftime("%Y-%m-%d")
+    if durum == "yapildi":
+        return str(kayit.get("yapildi"))[:10] == bugun
+    gun = bugun_vakit(kayit)[:10]
+    if gun > bugun:
+        return False
+    return gun == bugun or kayit.get("kalici") is True
+
+
+def bugun_ac(kayit: dict[str, Any], durum: str) -> dict[str, Any]:
+    """Ekrana giden biçim. Ayrıntı yalnız uygulamanın kendi listesine gider; dışarı giden metinde yoktur."""
+    kategori = kayit.get("kategori") if kayit.get("kategori") in BUGUN_KATEGORILER else "diger"
+    ertele = kayit.get("ertele")
+    return {
+        "id": kayit["id"], "baslik": str(kayit.get("baslik") or "")[:BUGUN_BASLIK_MAX],
+        "ayrinti": str(kayit.get("ayrinti") or "")[:BUGUN_AYRINTI_MAX], "kategori": kategori,
+        "kategori_ad": BUGUN_KATEGORILER[kategori][0], "saat": bugun_vakit(kayit)[11:16], "kalici": kayit.get("kalici") is True,
+        "ornek": kayit.get("ornek") is True, "durum": durum, "ertelendi": isinstance(ertele, str) and bool(BUGUN_VAKIT_RE.match(ertele)),
+    }
+
+
+def bugun_liste(simdi: datetime.datetime | None = None) -> dict[str, Any]:
+    simdi = simdi or bugun_simdi()
+    with BUGUN_KILIT:
+        kayitlar = bugun_oku()
+    satirlar = []
+    for kayit in kayitlar:
+        durum = bugun_durum(kayit, simdi)
+        if bugun_gorunur(kayit, durum, simdi):
+            satirlar.append((BUGUN_SIRA[durum], bugun_vakit(kayit), bugun_ac(kayit, durum)))
+    satirlar.sort(key=lambda s: (s[0], s[1]))
+    return {
+        "ok": True, "gun": simdi.strftime("%Y-%m-%d"), "saat": simdi.strftime("%H:%M"), "liste": [s[2] for s in satirlar],
+        "ornek_var": any(k.get("ornek") is True and k.get("arsiv") is not True for k in kayitlar),
+    }
+
+
+def bugun_bul(kayitlar: list[dict[str, Any]], kimlik: Any) -> dict[str, Any]:
+    if isinstance(kimlik, str) and BUGUN_ID_RE.match(kimlik):
+        for kayit in kayitlar:
+            if kayit.get("id") == kimlik and kayit.get("arsiv") is not True:
+                return kayit
+    raise BugunHata("Kayıt bulunamadı.", 404)
+
+
+def bugun_ornek_ekle(simdi: datetime.datetime | None = None) -> None:
+    """Beş uydurma kaydı bir dakika arayla, şimdiden bir dakika sonra başlatarak ekler. Eski örnekler arşivlenmeden ikinci kez eklenmez."""
+    simdi = simdi or bugun_simdi()
+    with BUGUN_KILIT:
+        kayitlar = bugun_oku()
+        if any(k.get("ornek") is True and k.get("arsiv") is not True for k in kayitlar):
+            raise BugunHata("Örnek kayıtlar zaten var. Yenisini eklemek için önce arşive taşı.", 409)
+        for sira, (baslik, kategori, kalici, ayrinti) in enumerate(BUGUN_ORNEKLER, start=1):
+            vakit = simdi + datetime.timedelta(minutes=sira)
+            kayitlar.append({
+                "id": secrets.token_hex(6), "baslik": baslik, "kategori": kategori, "gun": vakit.strftime("%Y-%m-%d"),
+                "saat": vakit.strftime("%H:%M"), "kalici": kalici, "ayrinti": ayrinti, "ornek": True,
+                "olusturma": simdi.strftime(BUGUN_FORMAT), "ertele": "", "gosterildi": "", "yapildi": "", "arsiv": False,
+            })
+        bugun_yaz(kayitlar)
+
+
+def bugun_ornek_arsivle() -> None:
+    """Örnekleri arşive taşır (bayrak koyar, kayıt dosyada kalır)."""
+    with BUGUN_KILIT:
+        kayitlar = bugun_oku()
+        degisen = False
+        for kayit in kayitlar:
+            if kayit.get("ornek") is True and kayit.get("arsiv") is not True:
+                kayit["arsiv"] = True
+                degisen = True
+        if degisen:
+            bugun_yaz(kayitlar)
+
+
+def bugun_yaptim(kimlik: Any, geri: bool = False, simdi: datetime.datetime | None = None) -> None:
+    simdi = simdi or bugun_simdi()
+    with BUGUN_KILIT:
+        kayitlar = bugun_oku()
+        kayit = bugun_bul(kayitlar, kimlik)
+        if geri:
+            kayit["yapildi"] = ""
+        elif not kayit.get("yapildi"):
+            kayit["yapildi"] = simdi.strftime(BUGUN_FORMAT)
+        bugun_yaz(kayitlar)
+
+
+def bugun_ertele(kimlik: Any, dakika: Any, simdi: datetime.datetime | None = None) -> None:
+    """Vakti gelmiş (ya da gelip geçmiş) bir kaydı şimdiden 10 dakika ya da 1 saat sonrasına erteler; yeni vakitte bir kez daha gösterilir."""
+    simdi = simdi or bugun_simdi()
+    if isinstance(dakika, bool) or not isinstance(dakika, int) or dakika not in BUGUN_ERTELE:
+        raise BugunHata("Ertele 10 dakika ya da 1 saat olabilir.")
+    with BUGUN_KILIT:
+        kayitlar = bugun_oku()
+        kayit = bugun_bul(kayitlar, kimlik)
+        durum = bugun_durum(kayit, simdi)
+        if durum == "yapildi":
+            raise BugunHata("Yapılmış kayıt ertelenmez. Önce geri al.", 409)
+        if durum not in ("simdi", "gecti"):
+            raise BugunHata("Vakti henüz gelmedi.", 409)
+        kayit["ertele"] = (simdi + datetime.timedelta(minutes=dakika)).strftime(BUGUN_FORMAT)
+        bugun_yaz(kayitlar)
+
+
+def bugun_dis_metin(kayitlar: list[dict[str, Any]]) -> str:
+    """Mac bildiriminin (ve ileride telefonun) metni. YALNIZ sabit tür cümlesi: kayıt adı, ayrıntı ve tutar buraya ASLA girmez."""
+    if len(kayitlar) == 1:
+        kategori = kayitlar[0].get("kategori")
+        return f"{BUGUN_KATEGORILER[kategori if kategori in BUGUN_KATEGORILER else 'diger'][1]}: vakti geldi. Ayrıntı yalnız uygulamada."
+    return f"{len(kayitlar)} hatırlatmanın vakti geldi. Ayrıntı yalnız uygulamada."
+
+
+def bugun_vakit_adimi(simdi: datetime.datetime | None = None) -> list[str]:
+    """Vakti gelen her kaydı BİR kez işaretler ve Mac bildirimi yollar (sayfa hangi katta olursa olsun; bildirim ayarı kapalıysa yalnız işaretler).
+    Aynı turda birden çok kayıt gelirse tek birleşik bildirim gider. Önceki günlerden kalan sıradan kayıt sessizce işaretlenir.
+    Dönen: bu turda gösterilen kayıt kimlikleri. Kayıt yoksa dosya oluşturmaz ve yazmaz."""
+    simdi = simdi or bugun_simdi()
+    simdi_s = simdi.strftime(BUGUN_FORMAT)
+    gelen: list[dict[str, Any]] = []
+    with BUGUN_KILIT:
+        kayitlar = bugun_oku()
+        degisti = False
+        for kayit in kayitlar:
+            vakit = bugun_vakit(kayit)
+            if not vakit or not bugun_kimlik_gecerli(kayit) or kayit.get("arsiv") is True or kayit.get("yapildi"):
+                continue
+            if vakit > simdi_s or kayit.get("gosterildi") == vakit:
+                continue
+            kayit["gosterildi"] = vakit
+            degisti = True
+            if vakit[:10] < simdi_s[:10] and kayit.get("kalici") is not True:
+                continue
+            gelen.append(kayit)
+        if degisti:
+            bugun_yaz(kayitlar)
+    if gelen and bugun_bildirim_acik():
+        notify_mac(bugun_dis_metin(gelen))
+    return [k["id"] for k in gelen]
+
+
+def bugun_loop() -> None:
+    time.sleep(BUGUN_ARALIK)
+    while True:
+        try:
+            bugun_vakit_adimi()
+        except BugunHata:
+            pass  # dosya okunamıyorsa her turda Hata bildir kaydı doldurma; liste ekranı hatayı gösterir
+        except Exception as exc:  # döngü hiç ölmesin
+            hata_kaydet("bugün", f"Bugün hatırlatma adımı: {exc}")
+        if RESTART.is_set():
+            return
+        time.sleep(BUGUN_ARALIK)
+
+
 # ---- Fişler (0.120.0): 85 Home'un muhasebe parçası. Fiş fotoğrafı ve elle girilen kayıt; YALNIZ bu Mac'te, model ve ağ YOK ------
 # Kullanıcının kişisel ve şirket harcamaları. Kayıt `DATA_DIR/fisler/fisler.json`, fotoğraf `DATA_DIR/fisler/foto/<kimlik>.<uzantı>`.
 # GİZLİ: House, Sistem, Şef, köprü, telsiz ve yedek tarafına GEÇMEZ (yedek listelerine bilerek girmedi, `.gitignore` kapsar).
@@ -22815,7 +23088,7 @@ HOUSE_PLAN = (
     ("Yakınlar defteri (kilitli)", "home", "planlandi", ""),
     ("Kişisel finans", "home", "yapiliyor", ""),
     ("Yeme içme", "home", "planlandi", ""),
-    ("Kişisel işler", "home", "planlandi", ""),
+    ("Kişisel işler", "home", "yapiliyor", ""),
     ("Mesaj ve sosyal özet", "home", "planlandi", ""),
     ("Ajans ve müşteri bağlantı yeri", "home", "bekliyor", "Sahibinin izni ve senin kartın"),
 )
@@ -23381,6 +23654,12 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/house":
             self.send_json(house_payload())
             return
+        if path == "/api/bugun":
+            try:
+                self.send_json(bugun_liste())
+            except BugunHata as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus(exc.durum))
+            return
         if path == "/api/fis" or path.startswith("/api/fis/"):
             self.handle_fis_get(path)
             return
@@ -23466,6 +23745,32 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_header(ad, deger)
         self.end_headers()
         self.wfile.write(veri)
+
+    def handle_bugun(self, body: Any) -> None:
+        """POST /api/bugun: ornek, ornek_arsivle, yaptim, geri, ertele. Yanıt güncel listedir. SİLME YOK; model ve ağ yok."""
+        if not isinstance(body, dict):
+            self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+            return
+        islem = body.get("islem")
+        try:
+            if islem == "ornek":
+                bugun_ornek_ekle()
+            elif islem == "ornek_arsivle":
+                bugun_ornek_arsivle()
+            elif islem in ("yaptim", "geri"):
+                bugun_yaptim(body.get("id"), geri=islem == "geri")
+            elif islem == "ertele":
+                bugun_ertele(body.get("id"), body.get("dakika"))
+            else:
+                raise BugunHata("Bilinmeyen işlem.")
+            veri = bugun_liste()
+        except BugunHata as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus(exc.durum))
+            return
+        except OSError as exc:
+            self.send_json({"error": f"Kayıt yazılamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json(veri)
 
     def handle_fis(self, body: Any) -> None:
         """POST /api/fis: ekle, guncelle, arsivle, geri. SİLME YOK."""
@@ -23995,6 +24300,10 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/kapi":
             self.handle_front(body)
+            return
+
+        if path == "/api/bugun":
+            self.handle_bugun(body)
             return
 
         if path == "/api/fis":
@@ -25630,6 +25939,7 @@ def main() -> None:
         threading.Thread(target=auto_update_loop, daemon=True, name="oto-guncelleme").start()
     threading.Thread(target=zamanli_loop, daemon=True, name="zamanli-tur-dongusu").start()
     threading.Thread(target=gelen_loop, daemon=True, name="gelen-kutusu").start()
+    threading.Thread(target=bugun_loop, daemon=True, name="bugun-hatirlatma").start()  # Bugün listesi: kayıt yoksa dosyaya bile dokunmaz
     threading.Thread(target=kutu_loop, daemon=True, name="santral-kutusu").start()  # varsayılan KAPALI: kapalıyken git ve ağ yok
     threading.Thread(target=yedek_loop, daemon=True, name="yedek-dongusu").start()
     threading.Thread(target=acilis_loop, daemon=True, name="acilis-denetimi").start()

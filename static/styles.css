@@ -1941,6 +1941,23 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
   .fis-cek { width: 100%; }
   .fis-islem .ghost-button { padding: 8px 14px; }
 }
+.bugun-kutu { margin-bottom: 4px; }
+.bugun-liste { display: grid; gap: 8px; }
+.bugun-satir { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.bugun-satir.bugun-simdi { border-color: rgba(230, 195, 92, 0.7); background: var(--panel-2); }
+.bugun-satir.bugun-gecti { opacity: 0.7; }
+.bugun-satir.bugun-yapildi { opacity: 0.55; }
+.bugun-ust { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.bugun-saat { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+.bugun-baslik { overflow-wrap: anywhere; }
+.bugun-simdi-rozet { border-color: var(--groq); color: var(--groq); }
+.bugun-ayrinti, .bugun-kalici { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.bugun-islem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bugun-islem .bugun-yaptim { width: auto; padding: 8px 18px; }
+.bugun-kutu [hidden] { display: none; }
+@media (max-width: 520px) {
+  .bugun-islem .ghost-button { padding: 8px 14px; }
+}
 .house-kapi { display: grid; gap: 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 13px; }
 .house-kapi.acik { border-color: rgba(115, 217, 160, 0.5); }
 .house-kapi-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
