@@ -22364,6 +22364,351 @@ def sistem_payload(simdi: float | None = None) -> dict[str, Any]:
     }
 
 
+# ---- Fişler (0.120.0): 85 Home'un muhasebe parçası. Fiş fotoğrafı ve elle girilen kayıt; YALNIZ bu Mac'te, model ve ağ YOK ------
+# Kullanıcının kişisel ve şirket harcamaları. Kayıt `DATA_DIR/fisler/fisler.json`, fotoğraf `DATA_DIR/fisler/foto/<kimlik>.<uzantı>`.
+# GİZLİ: House, Sistem, Şef, köprü, telsiz ve yedek tarafına GEÇMEZ (yedek listelerine bilerek girmedi, `.gitignore` kapsar).
+# SİLİNMEZ: "arşive taşı" bayrak koyar, dosya ve fotoğraf yerinde kalır (kullanıcının kuralı: silmek yok, arşivle). Bozuk kayıt dosyası
+# üstüne yazılmaz, yanına ayrılır. Tutarlar tamsayı kuruştur (kayan nokta yok). Model çağrısı yok: çağrı sayısı değişmez.
+FIS_KLASOR = "fisler"
+FIS_DOSYA = "fisler.json"
+FIS_KATEGORILER = (
+    ("yeme", "Yeme içme"), ("ulasim", "Ulaşım"), ("yakit", "Akaryakıt"), ("konaklama", "Konaklama"), ("ekipman", "Ekipman"),
+    ("yazilim", "Yazılım ve abonelik"), ("ofis", "Ofis ve kırtasiye"), ("market", "Market"), ("fatura", "Fatura"),
+    ("vergi", "Vergi ve harç"), ("diger", "Diğer"),
+)
+FIS_KIMIN = (("kisisel", "Kişisel"), ("sirket", "Şirket"))
+FIS_FOTO_MAX = 8 * 1024 * 1024  # bayt; sayfa göndermeden önce küçültür, yine de telefon dosyası büyük gelebilir
+FIS_FOTO_TUR = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "heic": "image/heic"}
+FIS_TUTAR_MAX = 100_000_000_000  # kuruş (1 milyar TL): yazım hatası kayda girmesin
+FIS_NEREDE_MAX = 80
+FIS_NOT_MAX = 300
+FIS_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+FIS_AY_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+FIS_TARIH_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+FIS_ARSIV_GOSTER = 30  # arşivdekilerden ekranda en çok bu kadarı listelenir (hepsi diskte durur)
+FIS_CSV_BASLIK = ("Tarih", "Kimin", "Nerede", "Kategori", "Tutar (TL)", "KDV (TL)", "Not", "Fotoğraf")
+
+
+class FisHata(Exception):
+    def __init__(self, mesaj: str, durum: int = 400) -> None:
+        super().__init__(mesaj)
+        self.durum = durum
+
+
+def fis_yol() -> Path:
+    return DATA_DIR / FIS_KLASOR
+
+
+def fis_tutar_parse(deger: Any) -> int:
+    """"1.234,50", "₺ 85", "12.5" ya da bir sayı → kuruş. Virgül ondalıktır; yalnız noktaysa 1-2 haneli son parça ondalık, üç haneli binliktir."""
+    kafa = "Tutarı anlayamadım. Örnek: 120,50"
+    if isinstance(deger, bool):
+        raise ValueError(kafa)
+    if isinstance(deger, (int, float)):
+        try:
+            kesir = Fraction(str(deger))
+        except (ValueError, ZeroDivisionError):
+            raise ValueError(kafa) from None
+        kurus = int(kesir * 100 + Fraction(1, 2)) if kesir > 0 else 0
+    elif isinstance(deger, str):
+        metin = re.sub(r"(?i)₺|try|tl", "", deger).replace("\u00a0", "").replace(" ", "")
+        if not re.fullmatch(r"[0-9.,]+", metin):
+            raise ValueError(kafa)
+        if "," in metin:
+            if metin.count(",") > 1:
+                raise ValueError(kafa)
+            tam, ondalik = metin.split(",")
+            if not (re.fullmatch(r"\d+", tam) or re.fullmatch(r"\d{1,3}(\.\d{3})+", tam)) or not re.fullmatch(r"\d{1,2}", ondalik):
+                raise ValueError(kafa)
+        elif "." in metin:
+            parcalar = metin.split(".")
+            if len(parcalar) == 2 and re.fullmatch(r"\d+", parcalar[0]) and re.fullmatch(r"\d{1,2}", parcalar[1]):
+                tam, ondalik = parcalar
+            elif re.fullmatch(r"\d{1,3}(\.\d{3})+", metin):
+                tam, ondalik = metin, ""
+            else:
+                raise ValueError(kafa)
+        else:
+            tam, ondalik = metin, ""
+        kurus = int(tam.replace(".", "")) * 100 + int((ondalik + "00")[:2])
+    else:
+        raise ValueError(kafa)
+    if kurus <= 0:
+        raise ValueError("Tutar sıfırdan büyük olmalı.")
+    if kurus > FIS_TUTAR_MAX:
+        raise ValueError("Tutar çok büyük, yazımı kontrol et.")
+    return kurus
+
+
+def fis_tarih(deger: Any) -> str:
+    if deger is None or deger == "":
+        return time.strftime("%Y-%m-%d")
+    if not isinstance(deger, str) or not FIS_TARIH_RE.match(deger):
+        raise FisHata("Tarih GGGG-AA-GG biçiminde olmalı. Örnek: 2026-12-30")
+    try:
+        gun = datetime.date.fromisoformat(deger)
+    except ValueError:
+        raise FisHata("Bu tarih yok. Örnek: 2026-12-30") from None
+    if not datetime.date(2000, 1, 1) <= gun <= datetime.date(2099, 12, 31):
+        raise FisHata("Tarih 2000 ile 2099 arasında olmalı.")
+    return deger
+
+
+def fis_metin(deger: Any, alan: str, en_cok: int) -> str:
+    if deger is None:
+        return ""
+    if not isinstance(deger, str):
+        raise FisHata(f"{alan} metin olmalı.")
+    temiz = re.sub(r"[\x00-\x1f\x7f]+", " ", deger).strip()
+    if len(temiz) > en_cok:
+        raise FisHata(f"{alan} en çok {en_cok} karakter olabilir.")
+    return temiz
+
+
+def fis_kurus_alan(deger: Any, alan: str) -> int | None:
+    if deger is None or (isinstance(deger, str) and not deger.strip()):
+        return None
+    try:
+        return fis_tutar_parse(deger)
+    except ValueError as exc:
+        mesaj = str(exc)
+        if alan == "KDV":
+            mesaj = {
+                "Tutarı anlayamadım. Örnek: 120,50": "KDV tutarını anlayamadım. Örnek: 12,50",
+                "Tutar sıfırdan büyük olmalı.": "KDV sıfırdan büyük olmalı.",
+                "Tutar çok büyük, yazımı kontrol et.": "KDV çok büyük, yazımı kontrol et.",
+            }.get(mesaj, mesaj)
+        raise FisHata(mesaj) from None
+
+
+def fis_oku() -> list[dict[str, Any]]:
+    """Diskteki bütün kayıtlar (arşivdekiler dahil, tanınmayanlar da). Bozuk dosya üstüne yazılmaz: yanına ayrılır."""
+    yol = fis_yol() / FIS_DOSYA
+    try:
+        ham = json.loads(yol.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except ValueError:
+        try:
+            yol.replace(yol.with_name(f"fisler.bozuk-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}.json"))
+        except OSError:
+            raise FisHata("Fiş dosyası bozuk ve ayrılamadı.", 500) from None
+        return []
+    except OSError:
+        raise FisHata("Fiş dosyası okunamadı.", 500) from None
+    kayitlar = ham.get("kayitlar") if isinstance(ham, dict) else None
+    return [k for k in kayitlar if isinstance(k, dict)] if isinstance(kayitlar, list) else []
+
+
+def fis_yaz(kayitlar: list[dict[str, Any]]) -> None:
+    fis_yol().mkdir(parents=True, exist_ok=True)
+    atomic_write_json(fis_yol() / FIS_DOSYA, {"surum": 1, "kayitlar": kayitlar})
+
+
+def fis_pozitif(deger: Any) -> int | None:
+    return deger if isinstance(deger, int) and not isinstance(deger, bool) and deger > 0 else None
+
+
+def fis_ac(kayit: dict[str, Any]) -> dict[str, Any]:
+    """Ekrana giden biçim: bozuk ya da eksik alan varsayılana düşer; fotoğraf yolu ASLA gitmez (yalnız var/yok)."""
+    kategori = kayit.get("kategori") if isinstance(kayit.get("kategori"), str) and kayit["kategori"] in dict(FIS_KATEGORILER) else "diger"
+    kimin = kayit.get("kimin") if isinstance(kayit.get("kimin"), str) and kayit["kimin"] in dict(FIS_KIMIN) else "kisisel"
+    tarih = kayit.get("tarih") if isinstance(kayit.get("tarih"), str) and FIS_TARIH_RE.match(kayit["tarih"]) else ""
+    tutar = fis_pozitif(kayit.get("tutar_kurus"))
+    return {
+        "id": kayit.get("id"), "tarih": tarih, "tutar_kurus": tutar, "kdv_kurus": fis_pozitif(kayit.get("kdv_kurus")),
+        "nerede": str(kayit.get("nerede") or "")[:FIS_NEREDE_MAX], "kategori": kategori, "kimin": kimin,
+        "not": str(kayit.get("not") or "")[:FIS_NOT_MAX], "foto": isinstance(kayit.get("foto"), str) and kayit["foto"] in FIS_FOTO_TUR, "eksik": tutar is None,
+        "olusturma": str(kayit.get("olusturma") or ""), "arsiv": kayit.get("arsiv") is True,
+    }
+
+
+def fis_bul(kayitlar: list[dict[str, Any]], kimlik: Any) -> dict[str, Any]:
+    if isinstance(kimlik, str) and FIS_ID_RE.match(kimlik):
+        for kayit in kayitlar:
+            if kayit.get("id") == kimlik:
+                return kayit
+    raise FisHata("Fiş bulunamadı.", 404)
+
+
+def fis_alanlar(govde: dict[str, Any], tam: bool) -> dict[str, Any]:
+    """Gelen alanları denetler. tam=True (yeni kayıt): eksik alan varsayılan olur. tam=False (düzeltme): yalnız gelenler."""
+    cikti: dict[str, Any] = {}
+    if tam or "tarih" in govde:
+        cikti["tarih"] = fis_tarih(govde.get("tarih"))
+    if tam or "tutar" in govde:
+        cikti["tutar_kurus"] = fis_kurus_alan(govde.get("tutar"), "Tutar")
+    if tam or "kdv" in govde:
+        cikti["kdv_kurus"] = fis_kurus_alan(govde.get("kdv"), "KDV")
+    if tam or "nerede" in govde:
+        cikti["nerede"] = fis_metin(govde.get("nerede"), "Nerede", FIS_NEREDE_MAX)
+    if tam or "not" in govde:
+        cikti["not"] = fis_metin(govde.get("not"), "Not", FIS_NOT_MAX)
+    for alan, secenekler, varsayilan in (("kategori", FIS_KATEGORILER, "diger"), ("kimin", FIS_KIMIN, "kisisel")):
+        if tam or alan in govde:
+            deger = govde.get(alan, varsayilan) or varsayilan
+            if not isinstance(deger, str) or deger not in dict(secenekler):
+                raise FisHata(f"{alan.capitalize()} geçersiz.")
+            cikti[alan] = deger
+    return cikti
+
+
+def fis_kdv_denetle(kayit: dict[str, Any]) -> None:
+    tutar, kdv = kayit.get("tutar_kurus"), kayit.get("kdv_kurus")
+    if tutar and kdv and kdv > tutar:
+        raise FisHata("KDV tutardan büyük olamaz.")
+
+
+def fis_ekle(govde: dict[str, Any]) -> dict[str, Any]:
+    """Yeni kayıt. Hiçbir alan zorunlu değil: önce fotoğraf, tutar sonra da yazılabilir (`eksik`)."""
+    yeni = {
+        "id": "", "olusturma": time.strftime("%Y-%m-%dT%H:%M:%S"), **fis_alanlar(govde, True), "foto": "", "arsiv": False,
+    }
+    fis_kdv_denetle(yeni)
+    with file_lock:
+        kayitlar = fis_oku()
+        kullanilan = {k.get("id") for k in kayitlar}
+        while not yeni["id"] or yeni["id"] in kullanilan:
+            yeni["id"] = uuid.uuid4().hex[:12]
+        kayitlar.append(yeni)
+        fis_yaz(kayitlar)
+    return fis_ac(yeni)
+
+
+def fis_guncelle(kimlik: Any, govde: dict[str, Any]) -> dict[str, Any]:
+    degisen = fis_alanlar(govde, False)
+    with file_lock:
+        kayitlar = fis_oku()
+        kayit = fis_bul(kayitlar, kimlik)
+        sonra = {**kayit, **degisen}
+        fis_kdv_denetle(sonra)
+        kayit.update(degisen)
+        fis_yaz(kayitlar)
+    return fis_ac(kayit)
+
+
+def fis_arsivle(kimlik: Any, geri: bool = False) -> dict[str, Any]:
+    """Silmez: yalnız arşiv bayrağını koyar ya da kaldırır; dosya ve fotoğraf yerinde kalır."""
+    with file_lock:
+        kayitlar = fis_oku()
+        kayit = fis_bul(kayitlar, kimlik)
+        kayit["arsiv"] = not geri
+        kayit["arsiv_zaman"] = "" if geri else time.strftime("%Y-%m-%dT%H:%M:%S")
+        fis_yaz(kayitlar)
+    return fis_ac(kayit)
+
+
+def fis_foto_turu(veri: bytes) -> str | None:
+    """Başlıktaki imzaya bakar (uzantıya ve istemcinin söylediğine değil): yalnız gerçek resimler saklanır."""
+    if veri[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if veri[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if veri[:4] == b"RIFF" and veri[8:12] == b"WEBP":
+        return "webp"
+    if veri[4:8] == b"ftyp" and veri[8:12] in (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1"):
+        return "heic"
+    return None
+
+
+def fis_foto_ekle(kimlik: Any, veri: bytes) -> dict[str, Any]:
+    """Fişe fotoğraf ekler. Var olanın üstüne ASLA yazılmaz (ikinci fotoğraf 409)."""
+    with file_lock:
+        kayitlar = fis_oku()
+        kayit = fis_bul(kayitlar, kimlik)
+        if not veri:
+            raise FisHata("Fotoğraf boş geldi.")
+        if len(veri) > FIS_FOTO_MAX:
+            raise FisHata(f"Fotoğraf çok büyük. En çok {FIS_FOTO_MAX // (1024 * 1024)} MB.", 413)
+        uzanti = fis_foto_turu(veri)
+        if not uzanti:
+            raise FisHata("Bu bir fotoğraf değil. JPEG, PNG, WebP ya da HEIC olmalı.", 415)
+        if isinstance(kayit.get("foto"), str) and kayit["foto"] in FIS_FOTO_TUR:
+            raise FisHata("Bu fişin fotoğrafı var; üstüne yazılmaz.", 409)
+        klasor = fis_yol() / "foto"
+        klasor.mkdir(parents=True, exist_ok=True)
+        hedef = klasor / f"{kayit['id']}.{uzanti}"
+        gecici = hedef.with_suffix(hedef.suffix + ".tmp")
+        gecici.write_bytes(veri)
+        gecici.replace(hedef)
+        kayit["foto"] = uzanti
+        fis_yaz(kayitlar)
+    return fis_ac(kayit)
+
+
+def fis_foto_oku(kimlik: Any) -> tuple[bytes, str]:
+    kayit = fis_bul(fis_oku(), kimlik)
+    uzanti = kayit.get("foto")
+    if not isinstance(uzanti, str) or uzanti not in FIS_FOTO_TUR:
+        raise FisHata("Bu fişin fotoğrafı yok.", 404)
+    try:
+        return (fis_yol() / "foto" / f"{kayit['id']}.{uzanti}").read_bytes(), FIS_FOTO_TUR[uzanti]
+    except OSError:
+        raise FisHata("Fotoğraf dosyası bulunamadı.", 404) from None
+
+
+def fis_ay(ay: Any) -> str:
+    if not ay:
+        return time.strftime("%Y-%m")
+    if not isinstance(ay, str) or not FIS_AY_RE.match(ay):
+        raise FisHata("Ay geçersiz. Örnek: 2026-12")
+    return ay
+
+
+def fis_liste(ay: Any = "") -> dict[str, Any]:
+    """Seçili ayın fişleri, her aydan tutarı eksik olanlar, ay toplamı (Kişisel ve Şirket ayrı sütun) ve arşiv. Yalnız okur."""
+    ay = fis_ay(ay)
+    hepsi = [fis_ac(k) for k in fis_oku() if isinstance(k.get("id"), str) and FIS_ID_RE.match(k["id"])]
+    aktif = [k for k in hepsi if not k["arsiv"]]
+    sirala = lambda k: (k["tarih"], k["olusturma"])  # noqa: E731
+    ayda = sorted((k for k in aktif if k["tarih"].startswith(ay)), key=sirala, reverse=True)
+    eksikler = sorted((k for k in aktif if k["eksik"] and not k["tarih"].startswith(ay)), key=sirala, reverse=True)
+    arsivde = sorted((k for k in hepsi if k["arsiv"]), key=sirala, reverse=True)
+
+    def toplam(kimin: str, alan: str) -> int:
+        return sum(k[alan] or 0 for k in ayda if k["kimin"] == kimin)
+
+    return {
+        "ay": ay,
+        "kategoriler": [{"id": a, "ad": b} for a, b in FIS_KATEGORILER],
+        "kayitlar": ayda,
+        "eksikler": eksikler,
+        "arsivde": arsivde[:FIS_ARSIV_GOSTER],
+        "ozet": {
+            "kisisel_kurus": toplam("kisisel", "tutar_kurus"), "sirket_kurus": toplam("sirket", "tutar_kurus"),
+            "sirket_kdv_kurus": toplam("sirket", "kdv_kurus"), "adet": len(ayda),
+            "eksik": len([k for k in aktif if k["eksik"]]), "arsiv": len(arsivde),
+        },
+    }
+
+
+def fis_csv_hucre(deger: Any) -> str:
+    """Excel'de formül gibi çalışmasın (=, +, -, @ ile başlayan hücrenin önüne ' konur); ayırıcı ve tırnak içeren hücre tırnaklanır."""
+    metin = re.sub(r"[\r\n]+", " ", str(deger))
+    if metin[:1] in ("=", "+", "-", "@", "\t"):
+        metin = "'" + metin
+    if ";" in metin or '"' in metin:
+        metin = '"' + metin.replace('"', '""') + '"'
+    return metin
+
+
+def fis_csv(ay: Any = "", kimin: Any = "") -> tuple[bytes, str]:
+    """Muhasebeciye giden tablo: Türkçe Excel'in açtığı biçim (UTF-8 imzalı, `;` ayırıcı, ondalık virgül). Arşivdekiler girmez."""
+    ay = fis_ay(ay)
+    if kimin and kimin not in dict(FIS_KIMIN):
+        raise FisHata("Kimin geçersiz.")
+    kategori_ad, kimin_ad = dict(FIS_KATEGORILER), dict(FIS_KIMIN)
+    para = lambda k: "" if k is None else f"{k // 100},{k % 100:02d}"  # noqa: E731
+    satirlar = [";".join(FIS_CSV_BASLIK)]
+    for k in sorted((fis_ac(x) for x in fis_oku() if isinstance(x.get("id"), str) and FIS_ID_RE.match(x["id"])), key=lambda k: (k["tarih"], k["olusturma"])):
+        if k["arsiv"] or not k["tarih"].startswith(ay) or (kimin and k["kimin"] != kimin):
+            continue
+        hucreler = (k["tarih"], kimin_ad[k["kimin"]], k["nerede"], kategori_ad[k["kategori"]], para(k["tutar_kurus"]), para(k["kdv_kurus"]), k["not"], "var" if k["foto"] else "yok")
+        satirlar.append(";".join(fis_csv_hucre(h) for h in hucreler))
+    ad = f"fisler-{ay}{'-' + kimin if kimin else ''}.csv"
+    return ("\ufeff" + "\r\n".join(satirlar) + "\r\n").encode("utf-8"), ad
+
+
 # ---- 85 House: her şeyin tek ekranda olduğu üs (0.105.0; SALT OKUNUR, model çağrısı yok) ------------------------------
 # Seni bekleyenler, canlı harita (birimler ve durumları), işlerin bugünkü ilerleyişi, kredi, kodla bulunan sorunlar.
 # Hepsi var olan kaynaklardan KODLA derlenir (Şef kartları, çalışan işin durumu, köprü bekleyenleri, Sistem ekranının
@@ -22395,7 +22740,7 @@ HOUSE_KATLAR = ("kule", "sirket", "home", "yz", "kapi")  # çatı 85 House, beş
 HOUSE_KAT_AD = {"kule": "Kule", "sirket": "Şirket", "home": "85 Home", "yz": "YZ", "kapi": "Kapı"}
 HOUSE_PLAN_DURUM = ("planlandi", "yapiliyor", "bitti", "bekliyor")
 # İlerleyiş haritasının parçaları: (ad, kat, durum, bekleyen). Bu, UYGULAMANIN kuruluş durumudur (hangi parça yapıldı), kullanıcının verisi değil: her sürüm
-# gerçeğe göre günceller. Kişisel kat yalnız YER AYIRIR: hiçbir hesap bağlanmaz, hiçbir veri toplanmaz (bitti yazılmaz). Birim adları (şirketler,
+# gerçeğe göre günceller. Kişisel kat: hiçbir hesap bağlanmaz; yalnız kullanıcının kendi girdiği fiş kaydı bu Mac'te durur (Fişler, 0.120.0); parçalara bitti yazılmaz. Birim adları (şirketler,
 # girişimler) buraya YAZILMAZ: kullanıcının kendi projelerinden gelir. "bekliyor" kullanıcının bir kararını/iznini bekler ve neyi beklediği yazılır.
 HOUSE_PLAN = (
     ("Kapı kuralları", "kapi", "bekliyor", "Karar: özetler nerede dursun"),
@@ -22412,7 +22757,7 @@ HOUSE_PLAN = (
     ("Kredi ve limit görünümü", "yz", "bitti", ""),
     ("85 Home (kişisel kat)", "home", "yapiliyor", ""),
     ("Yakınlar defteri (kilitli)", "home", "planlandi", ""),
-    ("Kişisel finans", "home", "planlandi", ""),
+    ("Kişisel finans", "home", "yapiliyor", ""),
     ("Yeme içme", "home", "planlandi", ""),
     ("Kişisel işler", "home", "planlandi", ""),
     ("Mesaj ve sosyal özet", "home", "planlandi", ""),
@@ -22965,6 +23310,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/house":
             self.send_json(house_payload())
             return
+        if path == "/api/fis" or path.startswith("/api/fis/"):
+            self.handle_fis_get(path)
+            return
         if path == "/api/harita":
             room = parse_qs(urlparse(self.path).query).get("oda", [""])[-1]
             self.send_json(map_payload(room or None))
@@ -23020,6 +23368,81 @@ class AppHandler(BaseHTTPRequestHandler):
             )
             return
         self.serve_static(path)
+
+    def handle_fis_get(self, path: str) -> None:
+        """Fişler (0.120.0): liste, fotoğraf, CSV. Yalnız okur; model ve ağ yok."""
+        sorgu = {k: v[-1] for k, v in parse_qs(urlparse(self.path).query).items()}
+        try:
+            if path == "/api/fis":
+                self.send_json(fis_liste(sorgu.get("ay", "")))
+            elif path == "/api/fis/foto":
+                veri, tur = fis_foto_oku(sorgu.get("id", ""))
+                self.send_bytes(veri, tur, {"Content-Disposition": "inline"})
+            elif path == "/api/fis/csv":
+                veri, ad = fis_csv(sorgu.get("ay", ""), sorgu.get("kimin", ""))
+                self.send_bytes(veri, "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="{ad}"'})
+            else:
+                self.send_json({"error": "Böyle bir yol yok."}, HTTPStatus.NOT_FOUND)
+        except FisHata as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus(exc.durum))
+
+    def send_bytes(self, veri: bytes, tur: str, ek: dict[str, str] | None = None) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", tur)
+        self.send_header("Content-Length", str(len(veri)))
+        self.send_header("Cache-Control", "no-store")
+        for ad, deger in (ek or {}).items():
+            self.send_header(ad, deger)
+        self.end_headers()
+        self.wfile.write(veri)
+
+    def handle_fis(self, body: Any) -> None:
+        """POST /api/fis: ekle, guncelle, arsivle, geri. SİLME YOK."""
+        if not isinstance(body, dict):
+            self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+            return
+        islem = body.get("islem")
+        try:
+            if islem == "ekle":
+                kayit = fis_ekle(body)
+            elif islem == "guncelle":
+                kayit = fis_guncelle(body.get("id"), body)
+            elif islem in ("arsivle", "geri"):
+                kayit = fis_arsivle(body.get("id"), geri=islem == "geri")
+            else:
+                raise FisHata("Bilinmeyen işlem.")
+        except FisHata as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus(exc.durum))
+            return
+        except OSError as exc:
+            self.send_json({"error": f"Fiş kaydedilemedi: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json({"ok": True, "kayit": kayit})
+
+    def handle_fis_foto(self) -> None:
+        """POST /api/fis/foto?id=<kimlik>: ham resim gövdesi. Başlıktaki imzaya bakılır; var olan fotoğrafın üstüne yazılmaz."""
+        kimlik = parse_qs(urlparse(self.path).query).get("id", [""])[-1]
+        try:
+            fis_bul(fis_oku(), kimlik)  # gövdeyi okumadan önce: bilinmeyen fişe yüklenmesin
+            try:
+                uzunluk = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                raise FisHata("Content-Length eksik.") from None
+            if uzunluk <= 0:
+                raise FisHata("Fotoğraf boş geldi.")
+            if uzunluk > FIS_FOTO_MAX:
+                raise FisHata(f"Fotoğraf çok büyük. En çok {FIS_FOTO_MAX // (1024 * 1024)} MB.", 413)
+            veri = self.rfile.read(uzunluk)
+            if len(veri) != uzunluk:
+                raise FisHata("Yükleme yarım kaldı.")
+            kayit = fis_foto_ekle(kimlik, veri)
+        except FisHata as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus(exc.durum))
+            return
+        except OSError as exc:
+            self.send_json({"error": f"Fotoğraf kaydedilemedi: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json({"ok": True, "kayit": kayit})
 
     def handle_upload(self) -> None:
         """Ham dosya gövdesi (X-File-Name başlığıyla) al, belge olarak ekle."""
@@ -23453,6 +23876,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/video/baglanti":
             self.handle_video_baglanti()
             return
+        if path == "/api/fis/foto":
+            self.handle_fis_foto()
+            return
         if path == "/api/ses/veri":
             self.handle_voice_audio()
             return
@@ -23498,6 +23924,10 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/kapi":
             self.handle_front(body)
+            return
+
+        if path == "/api/fis":
+            self.handle_fis(body)
             return
 
         if path == "/api/akil":

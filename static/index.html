@@ -1626,12 +1626,56 @@
       <section id="houseKat-home" class="house-kat" role="tabpanel" aria-labelledby="houseSekme-home" hidden>
         <div class="house-home">
           <h3 class="telsiz-baslik">85 Home · yaşadığın daire</h3>
-          <p>Burası senin kişisel katın. Şimdilik yalnız Akıl hocası çalışıyor; gerisi için yer ayrıldı.</p>
+          <p>Burası senin kişisel katın. Şimdilik Fişler ve Akıl hocası çalışıyor; gerisi için yer ayrıldı.</p>
           <ul class="house-kurallar">
-            <li>Hiçbir hesap bağlı değil, hiçbir veri toplanmıyor.</li>
+            <li>Hiçbir hesap bağlı değil. Yalnız sen girdiğin fişler bu Mac'te durur.</li>
             <li>Bir şey bağlanacaksa önce sana kart gelir; hangi hesabı bağlayacağına sen karar verirsin.</li>
             <li>Yakınlar defteri açılırsa kilitli ve yalnız bu Mac'te durur. Haritada ve Kule'de içeriği değil, yalnız var ya da kilitli görünür.</li>
           </ul>
+        </div>
+        <div id="fisKutu" class="fis-kutu">
+          <div class="fis-ust">
+            <h3 class="telsiz-baslik">Fişler</h3>
+            <span class="house-rozet">Yalnız bu Mac'te · 0 çağrı</span>
+          </div>
+          <p class="fis-not">Fotoğrafı çek, kayıt hemen düşer. Tutarı ve yeri sonra da yazabilirsin. Hiçbir şey silinmez, arşive taşınır.</p>
+          <div class="fis-dugmeler">
+            <button id="fisCek" class="primary-button fis-cek" type="button"><span aria-hidden="true">📷</span> Fiş çek</button>
+            <input id="fisDosya" class="fis-dosya" type="file" accept="image/*" capture="environment" hidden>
+            <button id="fisElle" class="ghost-button" type="button">Elle yaz</button>
+          </div>
+          <p id="fisHata" class="fis-hata" role="alert" hidden></p>
+          <form id="fisForm" class="fis-form" hidden>
+            <p id="fisFormBaslik" class="fis-form-baslik">Yeni fiş</p>
+            <div class="fis-alanlar">
+              <label class="fis-alan"><span>Tutar (TL)</span><input id="fisTutar" type="text" inputmode="decimal" autocomplete="off" maxlength="20" placeholder="120,50"></label>
+              <label class="fis-alan"><span>KDV (TL, isteğe bağlı)</span><input id="fisKdv" type="text" inputmode="decimal" autocomplete="off" maxlength="20"></label>
+              <label class="fis-alan fis-genis"><span>Nerede</span><input id="fisNerede" type="text" autocomplete="off" maxlength="80"></label>
+              <label class="fis-alan"><span>Kategori</span><select id="fisKategori"></select></label>
+              <label class="fis-alan"><span>Kimin</span><select id="fisKimin"><option value="kisisel">Kişisel</option><option value="sirket">Şirket</option></select></label>
+              <label class="fis-alan"><span>Tarih</span><input id="fisTarih" type="date" min="2000-01-01" max="2099-12-31"></label>
+              <label class="fis-alan fis-genis"><span>Not</span><input id="fisNot" type="text" autocomplete="off" maxlength="300"></label>
+            </div>
+            <div class="fis-alt">
+              <button id="fisKaydet" class="primary-button" type="submit">Kaydet</button>
+              <button id="fisVazgec" class="ghost-button" type="button">Vazgeç</button>
+            </div>
+          </form>
+          <div class="fis-ay">
+            <button id="fisAyOnce" class="ghost-button small" type="button" aria-label="Önceki ay">‹</button>
+            <strong id="fisAy" class="fis-ay-ad" data-dil="yok"></strong>
+            <button id="fisAySonra" class="ghost-button small" type="button" aria-label="Sonraki ay">›</button>
+          </div>
+          <div id="fisOzet" class="fis-ozet" aria-live="polite"></div>
+          <div id="fisListe" class="fis-liste"></div>
+          <div class="fis-csv">
+            <button id="fisCsv" class="ghost-button small" type="button">Muhasebeciye CSV</button>
+            <button id="fisCsvHepsi" class="ghost-button small" type="button">Kişisel de dahil CSV</button>
+          </div>
+          <details id="fisArsiv" class="fis-arsiv">
+            <summary id="fisArsivBaslik">Arşiv</summary>
+            <div id="fisArsivListe" class="fis-liste"></div>
+          </details>
         </div>
         <div id="houseAkil" class="house-akil">
           <div class="house-akil-ust">
@@ -1963,6 +2007,7 @@
     <script src="/telsiz.js" defer></script>
     <script src="/sistem.js" defer></script>
     <script src="/house.js" defer></script>
+    <script src="/fis.js" defer></script>
     <script src="/senaryo.js" defer></script>
     <script src="/mekan.js" defer></script>
     <script src="/resolve.js" defer></script>

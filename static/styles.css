@@ -1886,6 +1886,61 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .house-akil-cevap .house-akil-hata { color: var(--danger); }
 .house-akil-cevap .house-akil-bekle { color: var(--muted); }
 .house-karar .house-akil-cevap { margin-top: 4px; }
+/* Fişler (0.120.0): 85 Home'un muhasebe kutusu. Telefonda tek sütun, düğmeler parmağa göre büyük. */
+.fis-kutu { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.fis-kutu h3 { margin: 0; }
+.fis-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.fis-not { margin: 0; color: var(--muted); font-size: 12px; }
+.fis-dugmeler { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.fis-cek { width: auto; min-height: 48px; padding: 10px 22px; font-size: 16px; }
+.fis-hata { margin: 0; padding: 8px 10px; border: 1px solid rgba(236, 125, 117, 0.5); border-radius: 10px; color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
+.fis-hata[hidden], .fis-form[hidden], .fis-arsiv[hidden], .fis-dosya[hidden] { display: none; }
+.fis-form { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.fis-form-baslik { margin: 0; font-weight: 600; font-size: 14px; }
+.fis-alanlar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+.fis-alan { display: grid; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.fis-alan.fis-genis { grid-column: 1 / -1; }
+.fis-alan input, .fis-alan select { min-width: 0; padding: 10px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--text); font-size: 16px; font-family: inherit; }
+.fis-alt { display: flex; flex-wrap: wrap; gap: 8px; }
+.fis-alt .primary-button { width: auto; padding: 10px 22px; }
+.fis-ay { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.fis-ay-ad { min-width: 9ch; text-align: center; text-transform: capitalize; }
+.fis-toplamlar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fis-toplam { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.fis-toplam.sirket { border-color: rgba(134, 174, 242, 0.5); }
+.fis-toplam.kisisel { border-color: rgba(230, 214, 167, 0.5); }
+.fis-toplam-ad, .fis-toplam-kdv { color: var(--muted); font-size: 12px; }
+.fis-toplam-tutar { font-size: 18px; overflow-wrap: anywhere; }
+.fis-ozet-satir { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; color: var(--muted); font-size: 12px; }
+.fis-uyari { color: var(--gpt); }
+.fis-liste { display: grid; gap: 8px; }
+.fis-baslik { margin: 6px 0 0; font-size: 12px; color: var(--muted); font-weight: 600; }
+.fis-bos { margin: 0; color: var(--muted); font-size: 13px; }
+.fis-satir { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 10px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.fis-satir.eksik { border-color: rgba(230, 195, 92, 0.6); }
+.fis-foto { width: 64px; height: 64px; border-radius: 10px; overflow: hidden; background: var(--panel-2); display: flex; align-items: center; justify-content: center; text-align: center; font-size: 10px; color: var(--muted); }
+.fis-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fis-foto-link { display: block; width: 100%; height: 100%; color: inherit; }
+.fis-foto-yok { display: block; padding: 4px; }
+.fis-bilgi { display: grid; gap: 3px; min-width: 0; }
+.fis-satir-ust { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.fis-tutar { font-size: 16px; }
+.fis-tutar.eksik { color: var(--groq); }
+.fis-rozet { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.fis-rozet.sirket { border-color: var(--gemini); color: var(--gemini); }
+.fis-rozet.kisisel { border-color: var(--fatih); color: var(--fatih); }
+.fis-satir-alt { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--muted); font-size: 12px; }
+.fis-yer { overflow-wrap: anywhere; }
+.fis-yer.bos { font-style: italic; }
+.fis-kdv, .fis-satir-not { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.fis-islem { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.fis-csv { display: flex; flex-wrap: wrap; gap: 8px; }
+.fis-arsiv summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+@media (max-width: 520px) {
+  .fis-alanlar, .fis-toplamlar { grid-template-columns: minmax(0, 1fr); }
+  .fis-cek { width: 100%; }
+  .fis-islem .ghost-button { padding: 8px 14px; }
+}
 .house-kapi { display: grid; gap: 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 13px; }
 .house-kapi.acik { border-color: rgba(115, 217, 160, 0.5); }
 .house-kapi-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
