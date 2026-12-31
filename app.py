@@ -37,6 +37,11 @@ import urllib.request
 import uuid
 import zipfile
 import zlib
+
+try:
+    import sqlite3
+except ImportError:  # çok sade Python derlemesi: arama düz taramayla çalışır (kopru_arsiv_ara)
+    sqlite3 = None  # type: ignore[assignment]
 from collections import deque
 from fractions import Fraction
 from concurrent.futures import ThreadPoolExecutor
@@ -14367,6 +14372,7 @@ def yedek_loop() -> None:
         if RESTART.is_set():
             return
         kopru_arsiv_gece_adim()
+        kopru_hafiza_adim()
         time.sleep(YEDEK_TUR)
 
 
@@ -18152,45 +18158,207 @@ def kopru_arsiv_gece_adim(simdi: datetime.datetime | None = None) -> None:
         return  # Yeniden denemede eski dizin ya da raftaki kayıtlar kullanılır.
 
 
+def _kopru_arsiv_kayit_yolu(arsiv: Path, row: dict[str, str]) -> Path | None:
+    """Dizin satırının kayıt dosyası: aktifse, arşivin içindeyse, bağ değilse ve gerçek dosyaysa yolu; değilse None."""
+    if row["durum"] != "aktif":
+        return None
+    yol = Path(row["dosya"])
+    if yol.is_absolute() or ".." in yol.parts or len(yol.parts) != 4:
+        return None
+    if any((arsiv / parca).is_symlink() for parca in (*reversed(yol.parents), yol)):
+        return None
+    kayit = arsiv / yol
+    return kayit if kayit.is_file() else None
+
+
+def _kopru_arsiv_sozcukler(metin: str) -> list[str]:
+    return re.findall(r"[^\W_]+", belge.fold(unicodedata.normalize("NFC", metin)))
+
+
+def _kopru_arsiv_tara(arsiv: Path, rows: dict[str, dict[str, str]], kelimeler: list[str]) -> list[dict[str, str]]:
+    """Düz tarama (hafiza.db yokken ya da eskiyken): her aktif kaydı baştan okur."""
+    sonuc = []
+    for row in rows.values():
+        kayit = _kopru_arsiv_kayit_yolu(arsiv, row)
+        if kayit is None:
+            continue
+        try:
+            metin = kayit.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        sozcukler = _kopru_arsiv_sozcukler(f"{row['kod']} {row['proje']} {row['tür']} {metin}")
+        if all(any(sozcuk.startswith(kelime) for sozcuk in sozcukler) for kelime in kelimeler):
+            sonuc.append(row)
+    return sonuc
+
+
 def kopru_arsiv_ara(sorgu: str) -> list[dict[str, str]]:
-    """Aktif kayıtlarda her sorgu kelimesini tam kelime ya da önek olarak ara."""
+    """Aktif kayıtlarda her sorgu kelimesini tam kelime ya da önek olarak ara. hafiza.db taze ise dizinden, değilse düz taramayla."""
     sorgu = belge.fold(unicodedata.normalize("NFC", sorgu.strip()))
     kelimeler = re.findall(r"[^\W_]+", sorgu)
     if not kelimeler:
         return []
-    tam_kod = KOPRU_ARSIV_KOD_RE.fullmatch(sorgu)
-    sonuc = []
     try:
         with KOPRU_KILIT:
             arsiv = _kopru_arsiv_yolu()
             if arsiv is None:
                 return []
             rows = _kopru_arsiv_dizin_oku(arsiv / KOPRU_ARSIV_DIZIN)
-            adaylar = (rows.get(sorgu),) if tam_kod else rows.values()
-            for row in adaylar:
-                if row is None or row["durum"] != "aktif":
-                    continue
-                yol = Path(row["dosya"])
-                if yol.is_absolute() or ".." in yol.parts or len(yol.parts) != 4:
-                    continue
-                if any((arsiv / parca).is_symlink() for parca in (*reversed(yol.parents), yol)):
-                    continue
-                kayit = arsiv / yol
-                if not kayit.is_file():
-                    continue
-                if tam_kod:
-                    return [row]
-                try:
-                    metin = kayit.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                metin = f"{row['kod']} {row['proje']} {row['tür']} {metin}"
-                sozcukler = re.findall(r"[^\W_]+", belge.fold(unicodedata.normalize("NFC", metin)))
-                if all(any(sozcuk.startswith(kelime) for sozcuk in sozcukler) for kelime in kelimeler):
-                    sonuc.append(row)
+            if KOPRU_ARSIV_KOD_RE.fullmatch(sorgu):
+                row = rows.get(sorgu)
+                return [row] if row is not None and _kopru_arsiv_kayit_yolu(arsiv, row) is not None else []
+            kodlar = _hafiza_ara(arsiv, kelimeler)
+            if kodlar is None:
+                return _kopru_arsiv_tara(arsiv, rows, kelimeler)
+            return [row for row in rows.values() if row["kod"] in kodlar and _kopru_arsiv_kayit_yolu(arsiv, row) is not None]
     except (OSError, ValueError, csv.Error):
         return []
-    return sonuc
+
+
+# Arama dizini (0.125.0): köprü arşivinin aktif kayıtları `hafiza.db` (SQLite FTS5) içine alınır. Dosyalar ASIL veridir, dizin onlardan
+# yeniden kurulur (bozuksa silinip baştan yazılır); yedeğe girmez, depoya girmez. Dizin dizin.tsv'nin imzasını taşır: imza tutmuyorsa
+# (gece turu dizini yenilemiş, hafiza.db henüz yetişmemiş) arama düz taramaya döner, yani yanıt hiçbir zaman eski dizinden verilmez.
+HAFIZA_DB = "hafiza.db"
+HAFIZA_SURUM = "1"
+HAFIZA_KILIT = threading.Lock()
+
+
+def _hafiza_imza(arsiv: Path) -> str | None:
+    dizin = arsiv / KOPRU_ARSIV_DIZIN
+    try:
+        if dizin.is_symlink() or not dizin.is_file():
+            return None
+        durum = dizin.stat()
+    except OSError:
+        return None
+    return f"{HAFIZA_SURUM}|{arsiv}|{durum.st_mtime_ns}|{durum.st_size}"
+
+
+def _hafiza_taze_ac(arsiv: Path):
+    """İmzası dizin.tsv ile tutan hafiza.db'yi salt okunur açar; yoksa, eskiyse ya da açılamazsa None."""
+    if sqlite3 is None:
+        return None
+    yol = DATA_DIR / HAFIZA_DB
+    imza = _hafiza_imza(arsiv)
+    db = None
+    try:
+        if imza is None or yol.is_symlink() or not yol.is_file():
+            return None
+        db = sqlite3.connect(yol.as_uri() + "?mode=ro", uri=True, timeout=2)
+        kayitli = db.execute("SELECT v FROM meta WHERE k = 'imza'").fetchone()
+        if kayitli and kayitli[0] == imza:
+            return db
+    except (sqlite3.Error, OSError, ValueError):
+        pass
+    if db is not None:
+        db.close()
+    return None
+
+
+def _hafiza_ara(arsiv: Path, kelimeler: list[str]) -> set[str] | None:
+    """Her kelimeyi önek olarak içeren kayıtların kodları; dizin yok ya da eskiyse None (düz tarama)."""
+    db = _hafiza_taze_ac(arsiv)
+    if db is None:
+        return None
+    try:
+        sorgu = " AND ".join(f'"{kelime}"*' for kelime in kelimeler)
+        return {kod for (kod,) in db.execute("SELECT b.kod FROM metin JOIN belge b ON b.id = metin.rowid WHERE metin MATCH ?", (sorgu,))}
+    except sqlite3.Error:
+        return None
+    finally:
+        db.close()
+
+
+def _hafiza_yaz(arsiv: Path, rows: dict[str, dict[str, str]], imza: str) -> bool:
+    """rows'taki aktif kayıtlardan yeni ya da değişenleri dizine alır, olmayanları çıkarır; tek işlemde (yarım kalırsa eski dizin kalır)."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(DATA_DIR / HAFIZA_DB, timeout=5)
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS belge(id INTEGER PRIMARY KEY, kod TEXT UNIQUE, dosya TEXT, mt INTEGER, boyut INTEGER)")
+        db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS metin USING fts5(icerik, tokenize = 'unicode61 remove_diacritics 0')")
+        eski = {kod: (kimlik, dosya, mt, boyut) for kimlik, kod, dosya, mt, boyut in db.execute("SELECT id, kod, dosya, mt, boyut FROM belge")}
+        var = set()
+        for row in rows.values():
+            kayit = _kopru_arsiv_kayit_yolu(arsiv, row)
+            if kayit is None:
+                continue
+            kod = row["kod"]
+            durum = kayit.stat()
+            onceki = eski.get(kod)
+            var.add(kod)
+            if onceki and onceki[1:] == (row["dosya"], durum.st_mtime_ns, durum.st_size):
+                continue
+            try:
+                metin = kayit.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                var.discard(kod)
+                continue
+            sozcukler = " ".join(_kopru_arsiv_sozcukler(f"{kod} {row['proje']} {row['tür']} {metin}"))
+            if onceki:
+                kimlik = onceki[0]
+                db.execute("UPDATE belge SET dosya = ?, mt = ?, boyut = ? WHERE id = ?", (row["dosya"], durum.st_mtime_ns, durum.st_size, kimlik))
+                db.execute("DELETE FROM metin WHERE rowid = ?", (kimlik,))
+            else:
+                kimlik = db.execute("INSERT INTO belge(kod, dosya, mt, boyut) VALUES (?, ?, ?, ?)", (kod, row["dosya"], durum.st_mtime_ns, durum.st_size)).lastrowid
+            db.execute("INSERT INTO metin(rowid, icerik) VALUES (?, ?)", (kimlik, sozcukler))
+        for kod, (kimlik, *_) in eski.items():
+            if kod not in var:
+                db.execute("DELETE FROM metin WHERE rowid = ?", (kimlik,))
+                db.execute("DELETE FROM belge WHERE id = ?", (kimlik,))
+        db.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('imza', ?)", (imza,))
+        db.commit()
+        return True
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def kopru_hafiza_esitle() -> bool:
+    """dizin.tsv'deki aktif kayıtları hafiza.db'ye alır. Bozuk dosya silinip bir kez baştan kurulur; FTS5 yoksa ya da dosya kilitliyse False
+    (arama düz taramayla sürer). Kayıt dosyalarına yalnız okuma yapılır."""
+    if sqlite3 is None:
+        return False
+    with HAFIZA_KILIT:
+        try:
+            with KOPRU_KILIT:
+                arsiv = _kopru_arsiv_yolu()
+                imza = _hafiza_imza(arsiv) if arsiv is not None else None
+                if arsiv is None or imza is None:
+                    return False
+                rows = _kopru_arsiv_dizin_oku(arsiv / KOPRU_ARSIV_DIZIN)
+            for deneme in (1, 2):
+                try:
+                    return _hafiza_yaz(arsiv, rows, imza)
+                except sqlite3.OperationalError:
+                    return False  # FTS5 yok ya da kilitli: dosya bozuk değil
+                except sqlite3.DatabaseError:
+                    if deneme == 2:
+                        return False
+                    for ek in ("", "-journal"):
+                        (DATA_DIR / (HAFIZA_DB + ek)).unlink(missing_ok=True)  # yalnız bu türetilmiş dizin silinir; kayıtlara dokunulmaz
+        except (OSError, ValueError, csv.Error, sqlite3.Error):
+            return False
+    return False
+
+
+def kopru_hafiza_adim() -> None:
+    """Yedek turuyla birlikte: model işi yokken ve dizin eskiyse hafiza.db'yi dosyalardan günceller. Hata bu adımı bozmaz."""
+    try:
+        if sqlite3 is None or not app_idle():
+            return
+        arsiv = _kopru_arsiv_yolu()
+        if arsiv is None:
+            return
+        db = _hafiza_taze_ac(arsiv)
+        if db is not None:
+            db.close()
+            return
+        kopru_hafiza_esitle()
+    except Exception:
+        return
 
 
 def kopru_yaz(tur: str, baslik: str, metin: str, *, gorev: str = "", yer: str | None = None, uyandir: bool = False) -> str | None:
