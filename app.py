@@ -22023,6 +22023,18 @@ Dialab bu dosyayı kendisi yazar; elle değiştirme.
 `cevap/<ad>.md`: en geç ~15 sn sonra "Durum: ALINDI" (mesaj telsize yazıldı, Yerel no yazılır) ya da "Durum: REDDEDİLDİ" (nedeni yazar).
 Alıcı ALDIM, İLERLEME ve BİTTİ yazdıkça aynı dosyaya eklenir; BİTTİ gelince "Durum: BİTTİ" olur. Cevabın ilk 600 karakteri yazılır.
 Mesaj bir iş ise kullanıcı onaylamadan çalışmaz: ALDIM gelir, BİTTİ kullanıcı onayladıktan sonra gelir. Cevap vermek yerine kullanıcıya sormak serbesttir.
+
+## Bilgi kartları
+Varsa `bilgi/` klasörü kullanıcının onayladığı kısa kartları taşır; önce `bilgi/OKU.md`'yi oku.
+"""
+KUTU_BILGI_KLASOR = "bilgi"
+KUTU_BILGI_OKU = """# Bilgi kartları
+
+Bu klasör kullanıcının onayladığı kısa kartları taşır (her biri en çok 600 karakter). Dialab kendisi yazar; elle değiştirme.
+
+- Önce `INDEX.md`'yi oku: her satır bir aktif kart (kod, etiket, ilk sözler). Gerekli kartın dosyasını aç: `bilgi/<kod>.md`.
+- `Durum: gecersiz` olan kart eskimiştir: metni yoktur, `Yerine:` varsa o karta bak.
+- Kartı değiştirme. Yeni bir bilgiyi önermek için `gelen/` klasörüne `Tür: bilgi` mesajı bırak; kart olup olmayacağına kullanıcı karar verir.
 """
 
 
@@ -22073,16 +22085,18 @@ def kutu_durum_oku(depo: str) -> dict[str, Any]:
     except (OSError, ValueError):
         raw = {}
     if not isinstance(raw, dict) or raw.get("depo") != depo:
-        return {"depo": depo, "sha": "", "kalan": False, "son": 0.0, "islenen": {}, "sifirlandi": True}
+        return {"depo": depo, "sha": "", "kalan": False, "son": 0.0, "islenen": {}, "bilgi": {}, "sifirlandi": True}
     items = raw.get("islenen") if isinstance(raw.get("islenen"), dict) else {}
     clean = {k: v for k, v in items.items() if isinstance(k, str) and isinstance(v, dict)}
     newest = sorted(clean, key=lambda k: float(clean[k].get("zaman") or 0))[-KUTU_ISLENEN_MAX:]
+    written = raw.get("bilgi") if isinstance(raw.get("bilgi"), dict) else {}
     return {
         "depo": depo,
         "sha": raw["sha"] if isinstance(raw.get("sha"), str) else "",
         "kalan": raw.get("kalan") is True,
         "son": float(raw["son"]) if isinstance(raw.get("son"), (int, float)) else 0.0,
         "islenen": {k: clean[k] for k in newest},
+        "bilgi": {k: v for k, v in written.items() if isinstance(k, str) and isinstance(v, str)},  # bilgi/ belgesi -> yazılan metnin özeti
     }
 
 
@@ -22206,6 +22220,42 @@ def _kutu_git(on: list[str], work: Path, *command: str, sure: int = 60) -> str:
     return out
 
 
+def kutu_bilgi_belgeleri() -> dict[str, str]:
+    """Depoya yazılacak `bilgi/` belgeleri {yol: metin}: kullanıcının onayladığı (aktif) kısa kartlar, geçersiz kartın yalnız başlığı (metni yazılmaz),
+    en yeni üstte bir INDEX ve kısa bir OKU. Kart yoksa ya da kart dosyası okunamıyorsa boş: depoya hiçbir şey yazılmaz. Başka hiçbir veri girmez."""
+    cards = depo_kartlari_oku()
+    if not cards:
+        return {}
+    docs: dict[str, str] = {}
+    index = ["# Bilgi kartları (aktif, en yeni üstte)", "", "Her satır: kod · etiket · ilk sözler. Tam metin için `bilgi/<kod>.md`.", ""]
+    for card in reversed(cards):
+        head = [f"# {card['kod']}", "", f"Durum: {card['durum']}", f"Tarih: {str(card.get('tarih', ''))[:19]}"]
+        if card["etiket"]:
+            head.append("Etiket: " + ", ".join(card["etiket"]))
+        head.append(f"Kaynak: {card.get('kaynak', '')}")
+        if card.get("yerine"):
+            head.append(f"Yerine: {card['yerine']}")
+        path = f"{KUTU_BILGI_KLASOR}/{card['kod']}.md"
+        if card["durum"] == "aktif":
+            docs[path] = "\n".join(head) + "\n\n" + card["metin"] + "\n"
+            first = card["metin"] if len(card["metin"]) <= 90 else card["metin"][:89].rstrip() + "…"
+            index.append(f"- {card['kod']} · {', '.join(card['etiket']) or '-'} · {first}")
+        else:
+            docs[path] = "\n".join(head) + "\n\nBu kart geçersiz; metni burada tutulmaz.\n"
+    docs[f"{KUTU_BILGI_KLASOR}/INDEX.md"] = "\n".join(index) + "\n"
+    docs[f"{KUTU_BILGI_KLASOR}/OKU.md"] = KUTU_BILGI_OKU
+    return docs
+
+
+def kutu_bilgi_bekleyen(state: dict[str, Any]) -> dict[str, str]:
+    """Yazılması gereken `bilgi/` belgeleri: son yazılanla özeti tutmayanlar."""
+    written = state.get("bilgi") or {}
+    return {
+        path: text for path, text in kutu_bilgi_belgeleri().items()
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() != written.get(path)
+    }
+
+
 def kutu_bekleyen(state: dict[str, Any], entries: dict[str, dict[str, Any]], simdi: float) -> dict[str, str]:
     """Depoya yazılması gereken cevap belgeleri: {dosya: metin}. Yazılmışla aynı olanlar ve eskiyenler dahil değil."""
     waiting: dict[str, str] = {}
@@ -22230,7 +22280,7 @@ def _kutu_tur(depo: str, simdi: float, sonuc: dict[str, Any]) -> None:
     if not remote:
         return  # depo henüz boş
     entries = telsiz_oku(folder, simdi)[0] if folder is not None else {}
-    if remote == state["sha"] and not state["kalan"] and not kutu_bekleyen(state, entries, simdi):
+    if remote == state["sha"] and not state["kalan"] and not kutu_bekleyen(state, entries, simdi) and not kutu_bilgi_bekleyen(state):
         return
     _kutu_git(on, work, "fetch", "-q", "--depth", "1", "origin", KUTU_DAL, sure=60)
     _kutu_git(on, work, "checkout", "-q", "-f", "-B", KUTU_DAL, "FETCH_HEAD")
@@ -22269,9 +22319,14 @@ def _kutu_tur(depo: str, simdi: float, sonuc: dict[str, Any]) -> None:
     guide = work / "OKU.md"
     if not guide.is_file() or guide.read_text(encoding="utf-8", errors="replace") != KUTU_OKU:
         guide.write_text(KUTU_OKU, encoding="utf-8")
+    info = kutu_bilgi_bekleyen(state)  # 0.127.0: kullanıcının onayladığı kısa kartlar (aktif), bilgi/ klasörüne
+    for path, text in info.items():
+        target = work / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
     if _kutu_git(on, work, "status", "--porcelain").strip():
-        _kutu_git(on, work, "add", "-A", "cevap", "OKU.md")
-        _kutu_git(on, work, "commit", "-q", "-m", "Kutu cevapları")
+        _kutu_git(on, work, "add", "-A", *[p for p in ("cevap", "OKU.md", KUTU_BILGI_KLASOR) if (work / p).exists()])
+        _kutu_git(on, work, "commit", "-q", "-m", "Kutu cevapları" + (" ve bilgi kartları" if info else ""))
         _kutu_git(on, work, "push", "-q", "origin", f"HEAD:refs/heads/{KUTU_DAL}", sure=60)
         state["sha"] = _kutu_git(on, work, "rev-parse", "HEAD", sure=30).strip()
         sonuc["yazilan"] = len(waiting)
@@ -22279,6 +22334,8 @@ def _kutu_tur(depo: str, simdi: float, sonuc: dict[str, Any]) -> None:
         record = state["islenen"][name]
         record["hash"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
         record["kapali"] = bool(record.get("red")) or "Durum: BİTTİ" in text
+    for path, text in info.items():
+        state["bilgi"][path] = hashlib.sha256(text.encode("utf-8")).hexdigest()
     state["son"] = simdi
     kutu_durum_yaz(state)
 
