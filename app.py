@@ -19826,7 +19826,7 @@ TELSIZ_BEKLENEN = 120  # sn: gönderen süre yazmadıysa cevap için beklenen; a
 TELSIZ_ESKI = 86400  # bundan eski cevapsız mesaj izlenmez ("eski")
 TELSIZ_ESKI_ARSIV = 7 * 86400
 TELSIZ_ARSIV_YAS = 86400  # kapanan mesaj bir gün sonra arsiv/ klasörüne gider
-TELSIZ_ARSIV_TUTULAN = 1000
+TELSIZ_ARSIV_TUTULAN = 1000  # arsiv/ içinde serbest kalan en yeni dosya sayısı; eskiler ay zip'ine girer, SİLİNMEZ (0.124.0)
 TELSIZ_YONLENDIR_YAS = 3600  # Dialab yeniden açılınca bundan eski mesajı odaya vermez
 TELSIZ_ZINCIR_MAX = 2  # bir mesaj en çok bu kadar yönlendirilir
 TELSIZ_CEVAP_MAX = 1500
@@ -20548,12 +20548,70 @@ def telsiz_arsivle(
             for name in moving:
                 (folder / name).replace(target / name)
                 TELSIZ_ONBELLEK.pop(name, None)
-            old = sorted((p for p in target.iterdir() if TELSIZ_DOSYA_RE.match(p.name)), key=lambda p: p.stat().st_mtime)
-            for path in old[:-TELSIZ_ARSIV_TUTULAN]:
-                path.unlink()
+            telsiz_arsiv_sikistir(target)
         except OSError:
             return set()
     return gone | {e["no"] for e in orphans if e["dosya"] in moving}
+
+
+def telsiz_arsiv_sikistir(target: Path) -> None:
+    """arsiv/ klasöründe en yeni TELSIZ_ARSIV_TUTULAN dosyadan eskileri SİLMEZ (kullanıcı: "silmek kesinlikle yok, arşivle"): ay ay `YYYY-AA.zip`
+    içine koyar. Özgün dosya, zip geçici adla yazılıp açılıp içi özgünle bayt bayt karşılaştırılmadan ve yerine konmadan kaldırılmaz; ay zip'i
+    açılamıyorsa o ay olduğu gibi kalır (zip'e dokunulmaz). Hata dışarı çıkmaz: tutmayan ay yerinde kalır, bir sonraki arşivlemede yeniden denenir."""
+    try:
+        files = sorted((p for p in target.iterdir() if TELSIZ_DOSYA_RE.match(p.name) and p.is_file() and not p.is_symlink()), key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return
+    months: dict[str, list[Path]] = {}
+    for path in files[:-TELSIZ_ARSIV_TUTULAN] if len(files) > TELSIZ_ARSIV_TUTULAN else []:
+        months.setdefault(f"{path.name[2:6]}-{path.name[6:8]}", []).append(path)
+    for month, group in months.items():
+        try:
+            _telsiz_ay_sikistir(target, month, group)
+        except (OSError, zipfile.BadZipFile, ValueError, RuntimeError, EOFError, zlib.error):
+            continue
+
+
+def _telsiz_ay_sikistir(target: Path, month: str, group: list[Path]) -> None:
+    final = target / f"{month}.zip"
+    temp = target / f"{month}.zip.tmp"
+    placed: dict[Path, str] = {}  # özgün dosya -> zip içindeki adı
+    try:
+        old_names: dict[str, bytes] = {}
+        if final.is_file() and not final.is_symlink():
+            with zipfile.ZipFile(final) as old:
+                if old.testzip() is not None:
+                    raise ValueError("ay zip'i bozuk")
+                old_names = {info.filename: old.read(info) for info in old.infolist()}
+        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as out:
+            for name, data in old_names.items():
+                out.writestr(name, data)
+            used = set(old_names)
+            for path in group:
+                data = path.read_bytes()
+                if old_names.get(path.name) == data:
+                    placed[path] = path.name  # zip'te aynı içerikle duruyor: yeniden yazılmaz
+                    continue
+                name, n = path.name, 2
+                while name in used:
+                    name = f"{path.stem}~{n}.md"
+                    n += 1
+                out.write(path, name)
+                used.add(name)
+                placed[path] = name
+        with zipfile.ZipFile(temp) as check:
+            if check.testzip() is not None or any(check.read(name) != data for name, data in old_names.items()):
+                raise ValueError("geçici zip doğrulanamadı")
+            if any(check.read(name) != path.read_bytes() for path, name in placed.items()):
+                raise ValueError("geçici zip özgünle tutmuyor")
+        os.replace(temp, final)
+        with zipfile.ZipFile(final) as check:
+            kept = [path for path, name in placed.items() if check.read(name) == path.read_bytes()]
+        for path in kept:
+            path.unlink()
+            TELSIZ_ONBELLEK.pop(path.name, None)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def telsiz_gorev_baslik(entry: dict[str, Any]) -> str:
