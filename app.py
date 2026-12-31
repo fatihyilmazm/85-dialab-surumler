@@ -9345,7 +9345,7 @@ def _find_topic(name: str, made: dict[str, str]) -> dict[str, Any] | None:
         return topic_entry(made[key])
     topics = [t for t in konular.list_all(KONULAR_DIR) if not is_front(t["id"])]
     exact = next((t for t in topics if konular._ad_anahtar(t["name"]) == key), None)
-    return exact or next((t for t in topics if key in konular._ad_anahtar(t["name"])), None)
+    return exact or next((t for t in topics if key in konular._ad_anahtar(t["name"])), None) or proje_eski_ad_konusu(name, topics)
 
 
 def _find_room(topic: dict[str, Any], name: str) -> str | None:
@@ -19448,7 +19448,7 @@ def gelen_yukle(path: Path, baglar: dict[str, Any], topics: list[dict[str, Any]]
     connected = [t for t in usable if t["id"] in baglar["baglar"]]
     if not item["proje"]:
         raise ValueError("Proje satırı yok. Bağlı projeler: " + (", ".join(t["name"] for t in connected) or "hiçbiri") + ".")
-    topic = next((t for t in usable if key(t["name"]) == key(item["proje"])), None)
+    topic = next((t for t in usable if key(t["name"]) == key(item["proje"])), None) or proje_eski_ad_konusu(item["proje"], usable)
     if topic is None or topic["id"] not in baglar["baglar"]:
         raise ValueError(
             f"“{item['proje']}” projesi Claude'a bağlı değil. Kullanıcı Ayarlar › Köprü bölümünden bağlamalı. Bağlı projeler: "
@@ -20469,7 +20469,7 @@ def telsiz_adlar_kayitli() -> dict[str, dict[str, str]]:
     return result
 
 
-def telsiz_oto_liste(kayitli: dict[str, dict[str, str]] | None = None) -> list[dict[str, str]]:
+def telsiz_oto_liste(kayitli: dict[str, dict[str, str]] | None = None, tum: list[dict[str, Any]] | None = None) -> list[dict[str, str]]:
     """Köprüye bağlı projelerin her odası için "proje-oda" çağrı adı (0.101.0, kullanıcı 25 Ara'da kartta "Bağlı her odaya otomatik, kalıcı" dedi).
     Adlar SAKLANMAZ, her seferinde bağlı projelerden türetilir (veri biçimi değişmedi); bağlantı kesilince ya da oda gidince kalkar.
     Elle verilen ad ve rol kartı adları önce gelir, çakışan ad "-2", "-3" alır; en çok TELSIZ_OTO_MAX oda. Ad yalnız bir adrestir: yetki vermez,
@@ -20479,7 +20479,7 @@ def telsiz_oto_liste(kayitli: dict[str, dict[str, str]] | None = None) -> list[d
         return []
     used = set(telsiz_adlar_kayitli() if kayitli is None else kayitli) | set(telsiz_roller())
     topics = sorted(
-        (t for t in konular.list_all(KONULAR_DIR) if t["id"] in links and gelen_baglanabilir(t)),
+        (t for t in (konular.list_all(KONULAR_DIR) if tum is None else tum) if t["id"] in links and gelen_baglanabilir(t)),
         key=lambda t: t["id"],
     )
     found: list[dict[str, str]] = []
@@ -20500,11 +20500,22 @@ def telsiz_oto_liste(kayitli: dict[str, dict[str, str]] | None = None) -> list[d
     return found
 
 
-def telsiz_adlar() -> dict[str, dict[str, str]]:
-    """Dialab odasına bağlı çağrı adları: elle verilenler (telsiz.json) ve köprüye bağlı projelerin odaları için kendiliğinden türetilenler."""
+def telsiz_adlar(eski: bool = False) -> dict[str, dict[str, str]]:
+    """Dialab odasına bağlı çağrı adları: elle verilenler (telsiz.json) ve köprüye bağlı projelerin odaları için kendiliğinden türetilenler.
+    eski=True: projenin eski adından türeyen çağrı adları da gelir ("85 " ön ekli hali ve Santral'in öğrendiği eski adlar); yalnız mesajı odaya
+    vermek içindir, ekranda ve Santral'in birim listesinde görünmez. Güncel bir ad hiçbir zaman eski adla ezilmez."""
     result = telsiz_adlar_kayitli()
-    for item in telsiz_oto_liste(result):
+    tum = konular.list_all(KONULAR_DIR) if eski else None
+    items = telsiz_oto_liste(result, tum)
+    for item in items:
         result[item["ad"]] = {"proje": item["proje"], "oda": item["oda"], "kisi": ""}
+    if eski and items:
+        olds = proje_eski_adlari([t for t in tum or [] if not is_front(t["id"])])
+        for item in items:
+            for old in olds.get(item["konu"], []):
+                base = telsiz_ad_ham(f"{old}-{item['oda']}")[:31].strip("-")
+                if base and base not in result:
+                    result[base] = {"proje": item["proje"], "oda": item["oda"], "kisi": ""}
     return result
 
 
@@ -20938,7 +20949,7 @@ def telsiz_gorev_baslik(entry: dict[str, Any]) -> str:
 def telsiz_oda_isle(folder: Path, entries: dict[str, dict[str, Any]], simdi: float) -> bool:
     """Çağrı adı bir Dialab odasına bağlıysa: ALDIM'ı hemen yaz, mesajı gelen kutusuna görev olarak bırak (kart ve sınırlar orada işler).
     bilgi türü kimseyi uyandırmaz: odaya verilmez. Bir saatten eski mesaj verilmez. Dönen: dosya yazıldı mı."""
-    names = telsiz_adlar()
+    names = telsiz_adlar(eski=True)
     if not names:
         return False
     state = telsiz_durum_oku()
@@ -20991,8 +21002,9 @@ def telsiz_gorev_kaydi(item: dict[str, Any], path: Path) -> None:
             item["telsiz"] = state["gorev_no"][path.stem]
             return
         recipient = ""
+        topics = [t for t in konular.list_all(KONULAR_DIR) if not is_front(t["id"])]
         for name, row in telsiz_adlar().items():
-            if konular._ad_anahtar(row["proje"]) == konular._ad_anahtar(item.get("proje_ad", "")) and (
+            if telsiz_proje_ayni(row["proje"], item.get("proje_ad", ""), topics) and (
                 not row["oda"] or konular._ad_anahtar(row["oda"]) == konular._ad_anahtar(item.get("oda_ad", ""))
             ):
                 recipient = name
@@ -21155,6 +21167,9 @@ def telsiz_ozet_metni(veri: dict[str, Any]) -> str:
     if news:
         lines += ["", "## Haberler (Santral'e düşen son haberler; gövde yok, yalnız ad, durum ve ilk satırdan konu)", ""]
         lines += [f"- {time.strftime('%H:%M', time.localtime(n['t']))} {n['metin']}" for n in news[-10:]]
+    renamed = santral_ad_duzeni_son()
+    if renamed:
+        lines += ["", "## Ad düzeni (son liste: eski ad > yeni ad; yeni adlar çağrı adıdır, 85'li ya da 85'siz söylenir)", ""] + [f"- {row}" for row in renamed]
     box = kutu_ozet_satiri()
     if box:
         lines += ["", "## Kutu (buluttaki projeler için ortak kutu)", "", box]
@@ -21214,7 +21229,7 @@ def telsiz_otomatik_tekrar(rows: list[dict[str, Any]], entries: dict[str, dict[s
     Model çağırmaz; maliyeti alıcının bir çağrısıdır ve ekranda "bugün n/10" diye yazar."""
     if not telsiz_ayar()["tekrar"]:
         return False
-    names, cards = telsiz_adlar(), telsiz_roller()
+    names, cards = telsiz_adlar(eski=True), telsiz_roller()
     used = telsiz_gunluk(state["tekrar"], simdi)
     done = set(state["tekrarlanan"].values())
     changed = False
@@ -21351,7 +21366,7 @@ def telsiz_acik_istek(text: str) -> dict[str, Any]:
         raise ValueError("Bu mesaj zaten cevaplandı.")
     if row["durum"] != "acik":
         raise ValueError("Bu mesaj bir günden eski, artık izlenmiyor.")
-    if entry["kime"] in telsiz_adlar():
+    if entry["kime"] in telsiz_adlar(eski=True):
         raise ValueError(f"Bu mesaj Dialab odasında ({telsiz_ad_oku(entry['kime'])}); kullanıcı kartı ya da çağrı sınırı bekliyor olabilir, buradan tekrar edilmez.")
     return entry
 
@@ -21454,7 +21469,7 @@ def telsiz_nobetci_istem(row: dict[str, Any], names: list[str], simdi: float) ->
         f"Gönderen: {row['kimden']}\nAlıcı: {row['kime']}\nTür: {TELSIZ_TURLER.get(row['tur'], row['tur'])}\n"
         f"Konu satırı (veri): {row['konu'] or '(boş)'}\n"
         f"Durum: {where}; {telsiz_sure_duz(row['gecen'])} geçti. {seen}.\n"
-        f"Alıcı bir Dialab odası mı: {'evet' if row['neden'] or row['kime'] in telsiz_adlar() else 'hayır (Claude projesi ya da kişi olabilir)'}."
+        f"Alıcı bir Dialab odası mı: {'evet' if row['neden'] or row['kime'] in telsiz_adlar(eski=True) else 'hayır (Claude projesi ya da kişi olabilir)'}."
         + (f" Odanın durumu: {row['neden']}" if row["neden"] else "") + "\n"
         f"Bilinen çağrı adları: {', '.join(names[:30]) or '(yok)'}\n\n"
         "Tam olarak şu üç satırı yaz, başka hiçbir şey yazma. Her satır tek satır, en çok 150 karakter:\n"
@@ -21634,6 +21649,22 @@ SANTRAL_HABER_SN = 30  # haberleşmeci: bundan kısa süren iş (hata ve onay be
 SANTRAL_SATIR_MAX = 5  # bir taramada odaya en çok bu kadar haber satırı; kalanı "+N haber daha" olur
 SANTRAL_ESKI = 3600  # bir saatten eski mesaj habere çevrilmez
 SANTRAL_SON_MAX = 20  # OZET.md "Haberler" bölümü
+SANTRAL_AD_DUZENI_KLASOR = "ad_duzeni"  # telsiz/ad_duzeni/AD-<tarih>.md: gelen her ad listesi, hiçbiri silinmez ya da üzerine yazılmaz
+SANTRAL_AD_DUZENI_SATIR = 80  # bir listeden en çok bu kadar satır alınır
+SANTRAL_AD_UZUN = 80  # listedeki bir adın en çok karakteri
+SANTRAL_AD_DUZENI_RE = re.compile(r"ad\s+duzeni\s+degisti\b")
+SANTRAL_AD_OK_RE = re.compile(r"\s*(?:->|=>|→|>)\s*")
+SANTRAL_MADDE_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s*")
+SANTRAL_AD_SATIR_RE = re.compile(r"[\w ]+")  # ad satırı: harf, rakam, alt çizgi, boşluk (noktalama yok)
+SANTRAL_AD_SATIR_UZUN = 60
+SANTRAL_AD_SATIR_SOZ = 5  # bir ad satırında en çok bu kadar sözcük
+SANTRAL_AD_LISTE_MIN = 4  # başlıksız listede en az bu kadar satır
+SANTRAL_KUME_BAKIS = 80  # sözcük sırasına bakmadan ad ararken metnin ilk kaç karakterine bakılır
+SANTRAL_CIFT_MIN = 3  # proje adı listesi: en az bu kadar "eski → yeni" satırı (satırların en az dörtte üçü)
+SANTRAL_CIFT_SOZ = 8  # listedeki bir adın en çok sözcüğü
+SANTRAL_CIFT_BASLIK_RE = re.compile(r"\beski\b\W{0,8}\byeni\b")  # "(eski → yeni):" başlığı
+SANTRAL_TAKMA_BASLIK = "Takma adlar"  # liste dosyasında Dialab proje adı eşleşmelerinin başladığı yer
+SANTRAL_ESKI_ONBELLEK: dict[str, Any] = {"imza": None, "veri": {}}
 SANTRAL_GORULEN_MAX = 600
 SANTRAL_SOZ_MAX = 1500
 SANTRAL_AD_GOSTER = 12
@@ -21726,14 +21757,48 @@ def santral_adlar() -> list[str]:
 
 
 def santral_ad_basta(fold: str, adaylar: Any) -> tuple[str, int, bool] | None:
-    """Metnin BAŞINDA söylenen çağrı adı ("kurgu ekip", "kameraya", "renk'e"); en uzun ad önce. Dönen: ad, bittiği yer, "-e/-a" eki alındı mı."""
+    """Metnin BAŞINDA söylenen çağrı adı ("kurgu ekip", "kameraya", "renk'e"); en uzun ad önce. Dönen: ad, bittiği yer, "-e/-a" eki alındı mı.
+    Alt çizgi de ayırıcıdır ("claude_color lab" = claude-color-lab); ad bir alt çizgiyle sürüyorsa ("claude_x") o ad söylenmiş sayılmaz."""
     for ad in sorted(adaylar, key=lambda a: (-len(a), a)):
         parts = [re.escape(p) for p in ad.split("-") if p]
         if not parts:
             continue
-        found = re.match(r"[-\s]+".join(parts) + SANTRAL_EK + r"(?![a-z0-9])", fold)
+        # 85 markası söylenirken de söylenmeden de tanınır: "claude color lab" ve "claude 85 color lab" aynı birimdir
+        found = re.match(r"(?:85[-\s_]+)?" + r"[-\s_]+(?:85[-\s_]+)?".join(parts) + SANTRAL_EK + r"(?![a-z0-9_])", fold)
         if found:
             return ad, found.end(), bool(found.group("ek"))
+    return santral_ad_kume(fold, adaylar)
+
+
+def santral_ad_sozcukler(text: str) -> frozenset[str]:
+    """Bir adın sözcükleri; tek başına "85" sayılmaz, sıra ve ayırıcı (tire, alt çizgi, boşluk) fark etmez."""
+    return frozenset(w for w in re.findall(r"[a-z0-9]+", konular.bilgi_fold(text)) if w != "85")
+
+
+def santral_ad_kume(fold: str, adaylar: Any) -> tuple[str, int, bool] | None:
+    """Sözcük sırası fark etmez: "codex home" ile "home-codex" aynı addır. Yalnız en az iki sözcüklü adlar; ad metnin başında olmalı."""
+    tokens = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[a-z0-9]+", fold[:SANTRAL_KUME_BAKIS])]
+    if not tokens or fold[:tokens[0][1]].strip():
+        return None
+    chosen: list[tuple[str, int]] = []
+    last: int | None = None
+    for word, start, end in tokens:
+        if last is not None and not re.fullmatch(r"[-\s_]+", fold[last:start]):
+            break
+        last = end
+        if word != "85":
+            chosen.append((word, end))
+    for ad in sorted(adaylar, key=lambda a: (-len(a), a)):
+        want = santral_ad_sozcukler(ad)
+        n = len(want)
+        if n < 2 or len(chosen) < n:
+            continue
+        head = [w for w, _ in chosen[:n]]
+        if len(set(head)) == n and set(head) == want:
+            end = chosen[n - 1][1]
+            found = re.match(SANTRAL_EK + r"(?![a-z0-9_])", fold[end:])
+            if found:
+                return ad, end + found.end(), bool(found.group("ek"))
     return None
 
 
@@ -21768,6 +21833,9 @@ def santral_coz(text: str, front: bool) -> dict[str, Any] | None:
     if named is None:
         if front:
             return None
+        first = re.match(r"[^\s,:;]+", raw)
+        if first and "_" in first.group(0):  # uygulama adına benzeyen bilinmeyen ad ("X_Y"): rol kartıyla tahmin edilmez, sorulur
+            return {"hata": santral_yardim(f"«{first.group(0)}» adını tanımıyorum, bu yüzden kimseye söz göndermedim.")}
         return santral_rol_sec(raw, fold, bool(urgent))
     ad, end, ek = named
     rest_fold = fold[end:]
@@ -21802,11 +21870,361 @@ def santral_rol_sec(raw: str, fold: str, urgent: bool) -> dict[str, Any]:
     return {"kime": ranked[0][0], "soz": soz, "tur": "acil" if urgent else ("soru" if soz.endswith("?") else "is"), "yontem": "rol"}
 
 
+def santral_ad_satiri(line: str) -> bool:
+    line = line.strip()
+    return 0 < len(line) <= SANTRAL_AD_SATIR_UZUN and len(line.split()) <= SANTRAL_AD_SATIR_SOZ and bool(SANTRAL_AD_SATIR_RE.fullmatch(line))
+
+
+def santral_ad_duzeni_mi(text: Any) -> bool:
+    """Ad listesi: ilk dolu satırı "Ad düzeni değişti" ile başlayan mesaj; ya da başlıksız, alt alta kısa ad satırlarından oluşan en az
+    SANTRAL_AD_LISTE_MIN satırlık mesaj (ilk satır bilinen bir adla başlıyorsa, satırların hepsi o adın kendisi değilse, bir söz sayılır)."""
+    if not isinstance(text, str):
+        return False
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return False
+    if SANTRAL_AD_DUZENI_RE.match(konular.bilgi_fold(lines[0])) or santral_cift_listesi(text) is not None:
+        return True
+    if len(lines) < SANTRAL_AD_LISTE_MIN or not all(santral_ad_satiri(line) for line in lines):
+        return False
+    known = set(santral_adlar()) | santral_kullanicilar()
+    if santral_ad_basta(konular.bilgi_fold(lines[0]), known) is None:
+        return True
+    return all(santral_ad_kisa(line) in known for line in lines)
+
+
+def santral_ad_duzeni_ayikla(text: str) -> tuple[list[tuple[str, str]], int]:
+    """Listedeki satırlar: "eski ad > yeni ad" (madde işareti, ->, => ve → de olur) ya da yalnız yeni ad. Başlık satırı atlanır.
+    Dönen: (eski ad ya da "", yeni ad) çiftleri, okunamayan satır sayısı."""
+    lines = text.splitlines()
+    first = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
+    start = first + 1 if first < len(lines) and SANTRAL_AD_DUZENI_RE.match(konular.bilgi_fold(lines[first].strip())) else first
+    pairs: list[tuple[str, str]] = []
+    skipped = 0
+    for line in lines[start:]:
+        body = SANTRAL_MADDE_RE.sub("", line).strip()
+        if not body:
+            continue
+        parts = SANTRAL_AD_OK_RE.split(body, maxsplit=1)
+        if len(parts) == 2:
+            old, new = (gelen_deger(p.strip(" \t\"'“”‘’`"), SANTRAL_AD_UZUN) for p in parts)
+        else:
+            old, new = "", (gelen_deger(body.strip(" \t\"'“”‘’`"), SANTRAL_AD_UZUN) if santral_ad_satiri(body) else "")
+        if not new or (len(parts) == 2 and not old) or len(pairs) >= SANTRAL_AD_DUZENI_SATIR or (old and konular.bilgi_fold(old) == konular.bilgi_fold(new)):
+            skipped += 1
+            continue
+        pairs.append((old, new))
+    return pairs, skipped
+
+
+def santral_cift_satiri(line: str) -> tuple[str, str] | None:
+    """"eski ad → yeni ad" satırı (madde işareti, ->, =>, → ve > olur; adlarda tire, parantez, nokta olabilir). Değilse None."""
+    body = SANTRAL_MADDE_RE.sub("", line).strip()
+    parts = SANTRAL_AD_OK_RE.split(body, maxsplit=1)
+    if len(parts) != 2:
+        return None
+    old, new = (gelen_deger(p.strip(" \t\"'“”‘’`"), SANTRAL_AD_UZUN) for p in parts)
+    if not old or not new or len(old.split()) > SANTRAL_CIFT_SOZ or len(new.split()) > SANTRAL_CIFT_SOZ:
+        return None
+    return old, new
+
+
+def santral_cift_listesi(text: Any) -> tuple[list[tuple[str, str]], int] | None:
+    """Alt alta "eski → yeni" satırlarından oluşan liste (başlığı olabilir: "…(eski → yeni):"). En az SANTRAL_CIFT_MIN çift ve satırların en az
+    dörtte üçü çift olmalı; yoksa None (sıradan söz). Dönen: (çiftler, çift olmayan satır sayısı)."""
+    if not isinstance(text, str):
+        return None
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return None
+    first = lines[0]
+    header = bool(SANTRAL_CIFT_BASLIK_RE.search(konular.bilgi_fold(SANTRAL_MADDE_RE.sub("", first)))) or (first.endswith(":") and not SANTRAL_AD_OK_RE.search(first))
+    body = lines[1:] if header else lines
+    pairs = [pair for pair in (santral_cift_satiri(line) for line in body) if pair]
+    if len(pairs) < SANTRAL_CIFT_MIN or len(pairs) * 4 < len(body) * 3:
+        return None
+    return pairs[:SANTRAL_AD_DUZENI_SATIR], len(body) - len(pairs)
+
+
+def santral_ad_anlamli(text: str) -> set[str]:
+    """Adın anlamlı sözcükleri: küçük harf ve aksansız, "85" ve rakamlar ve iki harflikler hariç."""
+    return {w for w in re.findall(r"[a-z0-9]+", konular.bilgi_fold(text)) if len(w) >= 3 and not w.isdigit()}
+
+
+def santral_proje_esle(pairs: list[tuple[str, str]], topics: list[dict[str, Any]]) -> dict[str, list[Any]]:
+    """Listedeki çiftleri Dialab projeleriyle karşılaştırır (model yok, tahmin yok). Gruplar: takma (yeni ad var, eski ad yok, adlar benzer),
+    bekliyor (eski ad hâlâ duruyor, yeni ad yok, benzer), ayni (yalnız yazılış farkı), cakisiyor (iki ad da ayrı projede var), benzemiyor (ortak sözcük yok),
+    bulunamadi (ikisi de yok), kalan (proje adı değil: alt çizgili uygulama adları, tek adlar; ya da liste proje listesi değil). Proje listesi sayılması için
+    yazılışı aynı olmayan çiftlerin en az yarısında bir ad Dialab'da bulunmalı: bulunamayan adlar için uydurma birim açılmaz."""
+    key = konular._ad_anahtar
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for topic in topics:
+        by_key.setdefault(key(topic["name"]), []).append(topic)
+    out: dict[str, list[Any]] = {"takma": [], "bekliyor": [], "ayni": [], "cakisiyor": [], "benzemiyor": [], "bulunamadi": [], "kalan": []}
+    classes: list[tuple[str, str, str]] = []
+    for old, new in pairs:
+        if not old or "_" in old or "_" in new:
+            out["kalan"].append((old, new))
+            continue
+        old_topic, new_topic = by_key.get(key(old)), by_key.get(key(new))
+        if key(old) == key(new):
+            kind = "ayni"
+        elif old_topic and new_topic:
+            kind = "cakisiyor"
+        elif old_topic or new_topic:
+            kind = ("takma" if new_topic else "bekliyor") if santral_ad_anlamli(old) & santral_ad_anlamli(new) else "benzemiyor"
+        else:
+            kind = "bulunamadi"
+        classes.append((kind, old, new))
+    real = [kind for kind, _o, _n in classes if kind != "ayni"]
+    found = [kind for kind in real if kind != "bulunamadi"]
+    project_list = bool(found) and len(found) * 2 >= len(real)
+    for kind, old, new in classes:
+        if project_list:
+            out[kind].append((old, new))
+        else:
+            out["kalan"].append((old, new))
+    return out
+
+
+def santral_eski_adlar() -> dict[str, tuple[str, str]]:
+    """Santral'in öğrendiği eski proje adları: {eski adın anahtarı: (eski ad, yeni ad)}. telsiz/ad_duzeni/ dosyalarındaki "Takma adlar" bölümünden okunur
+    (yeni dosyalar eskilerin üstüne yazar, hiçbiri değişmez); dosya listesi değişmedikçe bellekten."""
+    folder = telsiz_klasor()
+    if folder is None:
+        return {}
+    target = folder / SANTRAL_AD_DUZENI_KLASOR
+    try:
+        names = sorted(p.name for p in target.glob("AD-*.md") if p.is_file() and not p.is_symlink())
+    except OSError:
+        return {}
+    stamp = (str(target), tuple(names))
+    if SANTRAL_ESKI_ONBELLEK["imza"] == stamp:
+        return SANTRAL_ESKI_ONBELLEK["veri"]
+    found: dict[str, tuple[str, str]] = {}
+    for name in names:
+        try:
+            text = (target / name).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        inside = False
+        for line in text.splitlines():
+            if line.startswith(SANTRAL_TAKMA_BASLIK):
+                inside = True
+            elif inside and line.startswith("- "):
+                old, _sep, new = line[2:].partition(" > ")
+                old, new = old.strip(), new.strip()
+                if old and new and konular._ad_anahtar(old) != konular._ad_anahtar(new):
+                    found[konular._ad_anahtar(old)] = (old, new)
+    SANTRAL_ESKI_ONBELLEK.update(imza=stamp, veri=found)
+    return found
+
+
+def proje_eski_ad_konusu(name: str, topics: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Adı değişmiş projeyi eski adıyla bulur: Santral'in öğrendiği eski ad, ya da yalnız başındaki "85" farkı. Güncel bir projenin adıysa None
+    (iki ayrı proje asla birleştirilmez); birden çok aday varsa None (tahmin yok)."""
+    key = konular._ad_anahtar
+
+    def bare(k: str) -> str:
+        return k[2:] if k.startswith("85") and len(k) > 2 else k
+
+    wanted = key(name)
+    if not wanted:
+        return None
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for topic in topics:
+        by_key.setdefault(key(topic["name"]), []).append(topic)
+    if wanted in by_key:
+        return None
+    row = santral_eski_adlar().get(wanted)
+    if row:
+        found = by_key.get(key(row[1]))
+        if found and len(found) == 1:
+            return found[0]
+    found85 = [topic for k, rows in by_key.items() if bare(k) == bare(wanted) for topic in rows]
+    return found85[0] if len(found85) == 1 else None
+
+
+def proje_eski_adlari(topics: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Proje kimliği -> o projenin eski adları (öğrenilenler ve "85 " ön ekli hali). Yalnız eski çağrı adı üretmek için."""
+    key = konular._ad_anahtar
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for topic in topics:
+        by_key.setdefault(key(topic["name"]), []).append(topic)
+    out: dict[str, list[str]] = {}
+    for old_key, (old, new) in santral_eski_adlar().items():
+        found = by_key.get(key(new))
+        if old_key not in by_key and found and len(found) == 1:
+            out.setdefault(found[0]["id"], []).append(old)
+    for topic in topics:
+        k = key(topic["name"])
+        if not k.startswith("85") and "85" + k not in by_key:
+            out.setdefault(topic["id"], []).append("85 " + topic["name"])
+    return out
+
+
+def telsiz_proje_ayni(satir_proje: str, proje_ad: str, topics: list[dict[str, Any]]) -> bool:
+    """Çağrı adı satırındaki proje adı (adı değişmiş olabilir) bu projeyi mi gösteriyor."""
+    key = konular._ad_anahtar
+    if key(satir_proje) == key(proje_ad):
+        return True
+    found = proje_eski_ad_konusu(satir_proje, topics)
+    return found is not None and key(found["name"]) == key(proje_ad)
+
+
+def santral_ad_kisa(text: str) -> str:
+    """Listedeki yeni adın çağrı adı: küçük harf, rakam, tire; tek başına "85" sözcüğü düşer (söylerken de sorulmaz). Geçersizse boş."""
+    parts = [p for p in telsiz_ad_ham(text).split("-") if p and p != "85"]
+    return telsiz_ad("-".join(parts))
+
+
+def santral_ad_esdegeri(name: str, known: set[str]) -> str:
+    """Aynı sözcüklere (sıra ve 85 fark etmez) sahip var olan çağrı adı; en az iki sözcük. Yoksa boş."""
+    words = santral_ad_sozcukler(name)
+    if len(words) < 2:
+        return ""
+    return next((u for u in sorted(known) if u != name and santral_ad_sozcukler(u) == words), "")
+
+
+def santral_ad_benzerleri(name: str, known: set[str]) -> list[str]:
+    """Sözcükleri yeni adın içinde eksiksiz geçen var olan çağrı adları (örnek: "color-lab" ⊂ "x-color-lab"). Yalnız öneri, bağlanmaz."""
+    words = santral_ad_sozcukler(name)
+    return [u for u in sorted(known) if u != name and len(santral_ad_sozcukler(u)) >= 2 and santral_ad_sozcukler(u) < words][:3]
+
+
+def santral_ad_duzeni_kaydet(folder: Path, pairs: list[tuple[str, str]], takma: list[tuple[str, str]] | None = None) -> Path:
+    """Listeyi telsiz/ad_duzeni/AD-<tarih>-<sıra>.md olarak saklar: hiçbir eski liste silinmez ya da değiştirilmez.
+    takma: Dialab proje adı değişmiş (ya da değişecek) çiftler; "Takma adlar" bölümüne yazılır, eski ad oradan okunur (santral_eski_adlar)."""
+    target = folder / SANTRAL_AD_DUZENI_KLASOR
+    target.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    rows = [f"- {old} > {new}" if old else f"- {new}" for old, new in pairs]
+    body = [f"# Ad düzeni ({time.strftime('%Y-%m-%d %H:%M')})", "", "Yeni adlar (varsa önünde eski ad):", ""] + rows
+    if takma:
+        body += ["", f"{SANTRAL_TAKMA_BASLIK} (Dialab proje adı değişti: eski ad aynı projeyi gösterir):", ""] + [f"- {old} > {new}" for old, new in takma]
+    for n in range(1, 100):
+        path = target / f"AD-{stamp}-{n:02d}.md"  # sıra numarası sabit genişlikte: ada göre sıralama zaman sırasıdır
+        try:
+            with path.open("x", encoding="utf-8") as handle:
+                handle.write("\n".join(body) + "\n")
+            return path
+        except FileExistsError:
+            continue
+    raise OSError("Ad düzeni dosyası yazılamadı.")
+
+
+def santral_ad_duzeni_son() -> list[str]:
+    """OZET.md için: en son gelen listenin satırları ("eski ad > yeni ad" ya da yalnız yeni ad)."""
+    folder = telsiz_klasor()
+    if folder is None:
+        return []
+    try:
+        files = sorted(p for p in (folder / SANTRAL_AD_DUZENI_KLASOR).glob("AD-*.md") if p.is_file() and not p.is_symlink())
+        text = files[-1].read_text(encoding="utf-8") if files else ""
+    except OSError:
+        return []
+    rows: list[str] = []
+    for line in text.splitlines():
+        if line.startswith(SANTRAL_TAKMA_BASLIK):
+            break
+        if line.startswith("- "):
+            rows.append(line[2:].strip())
+    return rows[:SANTRAL_AD_DUZENI_SATIR]
+
+
+def santral_kisalt(items: list[str], limit: int = 8) -> str:
+    return ", ".join(items[:limit]) + (f" (+{len(items) - limit})" if len(items) > limit else "")
+
+
+def santral_ad_duzeni(text: str, post: Callable[[str], None]) -> dict[str, Any]:
+    """Ad listesini işler (model YOK, hiçbir birime söz gitmez): listeyi saklar, yeni adları çağrı adı yapar (rol kartı); var olan bir birimle
+    aynı sözcüklere sahip ad için ayrı birim açmaz, emin olmadığı benzerleri yalnız önerir. Var olan kart ve eski adlar olduğu gibi kalır."""
+    cift = santral_cift_listesi(text)
+    pairs, skipped = cift if cift is not None else santral_ad_duzeni_ayikla(text)
+    if not pairs:
+        post("Ad listesinde okunabilir ad bulamadım. Hiçbir şey kaydedilmedi, hiçbir birime söz gitmedi.")
+        return {"ok": False}
+    folder = telsiz_klasor()
+    if folder is None:
+        post("Telsiz kapalı: köprü klasörü seçilmemiş. Ayarlar'dan köprü klasörünü seç, sonra listeyi yeniden yaz.")
+        return {"ok": False}
+    proje = santral_proje_esle(pairs, [t for t in konular.list_all(KONULAR_DIR) if not is_front(t["id"])])
+    proje_var = any(proje[k] for k in ("takma", "bekliyor", "ayni", "cakisiyor", "benzemiyor", "bulunamadi"))
+    try:
+        with file_lock:
+            cards = telsiz_roller()
+            reserved = santral_kullanicilar() | {SANTRAL_ADRES}
+            known = set(santral_adlar()) | set(cards)
+            added: list[str] = []
+            existing: list[str] = []
+            same: list[str] = []
+            similar: list[str] = []
+            refused: list[str] = []
+            for old, new in proje["kalan"]:
+                if old and konular._ad_anahtar(old) == konular._ad_anahtar(new):
+                    skipped += 1  # yalnız yazılış farkı: yeni bir ad yok
+                    continue
+                name = santral_ad_kisa(new)
+                twin = santral_ad_esdegeri(name, known) if name else ""
+                if not name or name in reserved or (not twin and name not in known and len(cards) >= TELSIZ_ROLLER_MAX):
+                    refused.append(new)
+                elif name in known:
+                    existing.append(name)
+                elif twin:
+                    same.append(f"{name} = {twin}")
+                else:
+                    near = santral_ad_benzerleri(name, known)
+                    if near:
+                        similar.append(f"{name} ~ {', '.join(near)}")
+                    cards[name] = {"rol": gelen_deger(f"{new} (eski ad: {old})" if old else new, TELSIZ_ROL_MAX), "insan": False}
+                    known.add(name)
+                    added.append(name)
+            if added:
+                telsiz_roller_yaz(cards)
+        santral_ad_duzeni_kaydet(folder, pairs, proje["takma"] + proje["bekliyor"])
+        telsiz_tara_ic()  # OZET.md hemen tazelensin
+    except OSError:
+        post("Listeyi kaydedemedim (klasör yazılamıyor olabilir). Yeniden dene.")
+        return {"ok": False}
+    parts = [f"{'Proje adı listesi' if proje_var and not proje['kalan'] else 'Ad düzeni'} alındı: {len(pairs)} satır."]
+    if skipped:
+        parts.append(f"{skipped} satır okunamadı, atlandı.")
+    if added:
+        parts.append(f"Yeni çağrı adı ({len(added)}): " + santral_kisalt(added) + " (85'li ya da 85'siz söylenir).")
+    if same:
+        parts.append("Var olan birimle aynı sözcükler, ayrı birim açmadım (ikisi de söylenir): " + santral_kisalt(same) + ".")
+    if existing:
+        parts.append("Zaten var, dokunulmadı: " + santral_kisalt(sorted(set(existing))) + ".")
+    if similar:
+        parts.append("Emin olmadığım benzerler, bağlamadım: " + santral_kisalt(similar, 5) + ".")
+    if refused:
+        parts.append("Çağrı adı olarak eklenmedi (geçersiz, uzun, ayrılmış ya da kart dolu): " + santral_kisalt(refused, 6) + ".")
+    for kind, text_ in (
+        ("takma", "Dialab'da yeni adıyla buldum, eski ad artık aynı projeyi gösteriyor ({n})"),
+        ("bekliyor", "Dialab'da henüz eski adıyla duruyor ({n}); ad değişince eski ad de çalışır, projenin adını Dialab'da ben değiştirmem"),
+        ("cakisiyor", "Eski ve yeni ad iki ayrı proje, birleştirmedim ({n})"),
+        ("benzemiyor", "Adlar birbirine benzemiyor, emin olmadığım için takma ad yapmadım ({n}); doğruysa söyle"),
+        ("bulunamadi", "İkisini de Dialab'da bulamadım ({n})"),
+    ):
+        if proje[kind]:
+            parts.append(text_.format(n=len(proje[kind])) + ": " + santral_kisalt([f"{old} → {new}" for old, new in proje[kind]], 4) + ".")
+    if proje["ayni"]:
+        parts.append(f"{len(proje['ayni'])} satırda yalnız büyük küçük harf değişmişti, bir şey gerekmedi.")
+    if proje_var:
+        parts.append("Eski adla gelen telsiz mesajı ve Proje: satırı yeni adlı projeye gider. Hiçbir birime söz gitmedi, çağrı harcanmadı; liste telsiz/ad_duzeni içinde durur.")
+    else:
+        parts.append("Eski adlara dokunulmadı. Hiçbir birime söz gitmedi; liste telsiz/ad_duzeni içinde ve OZET.md'de durur.")
+    post(" ".join(parts))
+    return {"ok": True}
+
+
 def santral_soz(text: str, front: bool) -> dict[str, Any] | None:
     """Santral'e söylenen sözü işler: kullanıcının sözü odaya yazılır, telsiz mesajı olur, gidiş satırı yazılır. Model çağrısı YOK.
-    front=True: söz Şef sohbetinden geldi (yanıt Şef sohbetine); telsiz sözü değilse None (söz Şef'e gider)."""
-    parsed = santral_coz(text, front)
-    if parsed is None:
+    front=True: söz Şef sohbetinden geldi (yanıt Şef sohbetine); telsiz sözü değilse None (söz Şef'e gider).
+    "Ad düzeni değişti." ile başlayan mesaj söz sayılmaz: ad listesidir (santral_ad_duzeni)."""
+    duzen = santral_ad_duzeni_mi(text)
+    parsed = None if duzen else santral_coz(text, front)
+    if parsed is None and not duzen:
         return None
     if front:
         if not FRONT["konu"]:
@@ -21823,6 +22241,8 @@ def santral_soz(text: str, front: bool) -> dict[str, Any] | None:
 
     with odada(room):
         append_message("fatih", text.strip())
+    if duzen:
+        return santral_ad_duzeni(text, post)
     if parsed.get("hata"):
         post(parsed["hata"])
         return {"ok": False}
@@ -24846,7 +25266,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/tahmin":
             message = body.get("message") if isinstance(body, dict) else None
-            if is_santral(ACTIVE["konu"]) or (is_front(ACTIVE["konu"]) and isinstance(message, str) and santral_coz(message, True) is not None):
+            if is_santral(ACTIVE["konu"]) or (is_front(ACTIVE["konu"]) and isinstance(message, str) and (santral_ad_duzeni_mi(message) or santral_coz(message, True) is not None)):
                 # Santral odasına (ya da Şef sohbetinde "telsiz <ad> ..." diye) yazılan söz model çağırmaz (0.118.0)
                 self.send_json({"santral": True, "kapi": True, "toplam": 0, "oturum": calls_so_far(), "motor": None, "oto": False})
                 return
