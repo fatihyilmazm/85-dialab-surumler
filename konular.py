@@ -7267,6 +7267,20 @@ def video_istek_blok(mesaj: Any, sef: bool = False) -> str:
     return (VIDEO_SEF_KURALI if sef else VIDEO_ODA_KURALI) + "\n\n"
 
 
+# Ortak bilgi deposu (0.128.0): Şef'in istemi `yonet_katalog` sınırı yüzünden `depo.kart` eylemini listelemez; ipucu yalnız mesaj depodan söz edince eklenir
+# (diğer mesajlarda istem tek karakter büyümez, çağrı sayısı değişmez).
+KAPI_DEPO_ISTEM = (
+    "DEPO KARTI (kullanıcı bir bilgiyi ortak depoya yazdırmak isterse): YONET: depo.kart | bilgi (kullanıcının sözünden, tek cümle, en çok 600 karakter; uydurma) | "
+    "etiketler (virgülle, en çok 5, boş olabilir). Onay kartı çıkar; Uygula'ya kullanıcı basar, depoya sen yazamazsın, \"yazıldı\" deme. Aynı bilgiyi ikinci kez önerme."
+)
+_KAPI_DEPO_RE = re.compile(r"\bdepo(?:ya|yu|yla|da|dan|nun|su|lar)?\b|\bbilgi kart|\bkart (?:ekle|yaz)|\bhafizaya\b")
+
+
+def kapi_depo_istegi(mesaj: str) -> bool:
+    """Mesaj ortak depodan ya da kart yazdırmaktan söz ediyor mu (Türkçe katlamalı)."""
+    return bool(_KAPI_DEPO_RE.search(bilgi_fold(str(mesaj or ""))))
+
+
 def kapi_istemi(durum: dict, mesaj: str, gecmis: str, belge: str = "") -> str:
     """Moderatöre tek çağrı: kullanıcının ne istediğini anla, yanıtla, gerekirse eylem yaz.
     `belge` (0.113.0): kullanıcının bu sohbete eklediği belgenin bloğu (`belge.context_for`); yoksa boş."""
@@ -7294,6 +7308,7 @@ def kapi_istemi(durum: dict, mesaj: str, gecmis: str, belge: str = "") -> str:
     bu_oda = ""
     if durum.get("bu_oda"):  # kullanıcı Şef'i bir odadan çağırdı (@Şef): yanıt o odanın sohbetine yazılır
         bu_oda = KAPI_ODA_ISTEM.format(oda=durum["bu_oda"])
+    depo = KAPI_DEPO_ISTEM + "\n\n" if kapi_depo_istegi(mesaj) else ""
     return f"""Sen 85 Dialab'ın Şefisin (kullanıcının baş asistanı): kullanıcının tek muhatabı. Kullanıcı sana ne yapmak istediğini söyler; sen anlarsın, bilmediğini sorarsın ve işi uygulamanın içinde yaparsın. Arkada Claude, ChatGPT ve Gemini'den kurulu ekipler çalışır; kullanıcıya sen tek sesle konuşursun.
 {bu_oda}
 UYGULAMANIN DURUMU
@@ -7365,7 +7380,7 @@ YANIT: kullanıcıya 1-4 cümle (soru soruyorsan burada)
 (gerekirse eylem satırları)
 
 {durum.get('durum', '')}{durum.get('arsiv', '')}{durum.get('sohbet', '')}
-{belge}SON KONUŞMA
+{belge}{depo}SON KONUŞMA
 ---
 {gecmis.strip() or '(ilk mesaj)'}
 ---
