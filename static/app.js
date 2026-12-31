@@ -7186,7 +7186,12 @@ const SCREEN_OPENERS = {
   hata: () => openDestek("report"),
   degisiklikler: () => openDestek("changes"),
   araclar: () => openAppSettings("araclar"),
-  kopru: () => openAppSettings("resolve"),
+  // "Claude köprüsü" ekranı Ayarlar'ın "Resolve köprüsü" sekmesindedir; Resolve satırları üstte durur, Claude'un satırları aşağıda başlar:
+  // orada açılıp oraya iner (yoksa kullanıcı Resolve ayarlarını görür ve "köprü ekranı açılmadı" sanır).
+  kopru: async () => {
+    await openAppSettings("resolve");
+    document.querySelector("#kopruBolum")?.scrollIntoView({ block: "start" });
+  },
   guncelleme: () => openAppSettings("guncelleme"),
   profil: () => openAppSettings("profil"),
   gizlilik: () => openAppSettings("gizlilik"),
