@@ -231,18 +231,37 @@ def create_room(root: Path, topic_id: str, name: Any, parent: str | None = None)
     return _new_room(folder, clean_name(name), parent)
 
 
+# Ad değişince haber (0.130.0): sunucu bunu main() içinde kurar (Santral eski adı kaydeder); testler ve komut satırı araçları kurmaz.
+# Çağrı (tur "proje" ya da "oda", konu kimliği, eski ad, yeni ad, oda kimliği) ad yazıldıktan SONRA yapılır; hata adlandırmayı bozmaz.
+AD_DEGISTI: Any = None
+
+
+def _ad_degisti(tur: str, topic_id: str, old: Any, new: str, room_id: str = "") -> None:
+    hook = AD_DEGISTI
+    if hook is None or not isinstance(old, str) or not old:
+        return
+    try:
+        hook(tur, topic_id, old, new, room_id)
+    except Exception:  # adlandırma haber yüzünden asla başarısız olmaz
+        pass
+
+
 def rename_topic(root: Path, topic_id: str, name: Any) -> None:
     folder = topic_dir(root, topic_id)
     meta = _read_json(folder / "konu.json")
+    old = meta.get("name")
     meta["name"] = clean_name(name)
     _write_json(folder / "konu.json", meta)
+    _ad_degisti("proje", topic_id, old, meta["name"])
 
 
 def rename_room(root: Path, topic_id: str, room_id: str, name: Any) -> None:
     folder = room_dir(root, topic_id, room_id)
     meta = _read_json(folder / "oda.json")
+    old = meta.get("name")
     meta["name"] = clean_name(name)
     _write_json(folder / "oda.json", meta)
+    _ad_degisti("oda", topic_id, old, meta["name"], room_id)
 
 
 def pin_topic(root: Path, topic_id: str, pinned: Any) -> None:
