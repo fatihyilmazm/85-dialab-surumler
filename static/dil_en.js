@@ -3537,6 +3537,7 @@ window.DIL_EN = {
 "Olgu": "Fact",
 "Kural": "Rule",
 "Tercih": "Preference",
+"Oda değişti; dikte durdu.": "Room changed; dictation stopped.",
 "Sırada": "In line",
 "Sırayı sürdür": "Continue the line",
 "Sıradaki iş başlatılıyor…": "Starting the next job…",

@@ -543,6 +543,7 @@ function renderUstSekmeler(parcalar) {
 function ustSekmeSec(sekme) {
   if ((sekme !== "sef" && sekme !== "arka") || sekme === ustSekme) return;
   ustSekme = sekme;
+  taslakSekme();
   try {
     window.localStorage.setItem(UST_KEY, sekme);
   } catch {
@@ -898,6 +899,7 @@ let recog = null;
 let dictating = false;
 let dictBase = "";
 let dictFinal = "";
+let dictAnahtar = ""; // dikte hangi odanın taslağında başladı (oda değişirse sonuç oraya yazılır, yeni kutuya girmez)
 let dictFailed = false;
 
 const lettersNot = "(?<![\\p{L}\\p{N}])";
@@ -923,7 +925,12 @@ function dictSay(text) {
 }
 
 function renderDictation(interim = "") {
-  ui.input.value = dictBase + dictFinal + interim;
+  const text = dictBase + dictFinal + interim;
+  if (!taslak.sonuc(dictAnahtar, taslakAnahtar(), text)) {
+    taslak.kalici(); // oda değişti: metin başladığı odanın taslağına yazıldı, yeni odanın kutusuna girmedi
+    return;
+  }
+  ui.input.value = text;
   resizeInput();
   scheduleCost();
 }
@@ -949,6 +956,7 @@ function startDictation() {
   recog.interimResults = true;
   dictBase = ui.input.value && !/\s$/.test(ui.input.value) ? `${ui.input.value} ` : ui.input.value;
   dictFinal = "";
+  dictAnahtar = taslakAnahtar();
   dictFailed = false;
   recog.onresult = (event) => {
     let interim = "";
@@ -2347,6 +2355,90 @@ ui.checkUpdate.addEventListener("click", async () => {
 // ---- Konular ve odalar ----
 let topicsState = { konular: [], aktif: { konu: null, oda: null } };
 
+// ---- Oda taslakları (static/taslak.js): kutudaki yazı çıkılan odanın taslağı olur, girilen odanın taslağı kutuya gelir ----
+// Yalnız tarayıcıda (sessionStorage) durur; sunucu, ağ ve model çağrısı yok. Ana odada Şef ve Arka plan sekmesinin taslağı ayrıdır.
+const taslak = Taslak.yarat((() => {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null; // tarayıcı saklamaya izin vermiyor: taslaklar bu sayfa açıkken bellekte kalır
+  }
+})());
+let taslakGosterilen = ""; // kutuda şu an hangi anahtarın taslağı duruyor
+let taslakOdaAdi = ""; // proje ve oda (sekmesiz): kutu yalnız bu değişince değiş tokuş edilir
+let taslakZaman = null;
+
+function taslakOda() {
+  return Taslak.anahtar(topicsState.aktif.konu, topicsState.aktif.oda);
+}
+
+function taslakAnahtar() {
+  return Taslak.anahtar(topicsState.aktif.konu, topicsState.aktif.oda, ustSohbetUygun() ? ustSekme : "");
+}
+
+// Yazdıkça o odanın taslağı güncellenir; depoya kısa bir beklemeyle yazılır.
+function taslakYaz() {
+  const anahtar = taslakAnahtar();
+  if (!anahtar || anahtar !== taslakGosterilen) return;
+  taslak.kaydet(anahtar, ui.input.value);
+  window.clearTimeout(taslakZaman);
+  taslakZaman = window.setTimeout(() => taslak.kalici(), 400);
+}
+
+// Kutudaki yazı eski anahtarın taslağı olur, yeni anahtarın taslağı (yoksa boş) kutuya gelir. Dikte ve sesli dinleme eski odanın
+// metnini yeni kutuya taşımasın diye durur ya da yeni kutudan yeniden başlar.
+function taslakDegis(yeni) {
+  ui.input.value = taslak.degistir(taslakGosterilen, yeni, ui.input.value);
+  taslakGosterilen = yeni;
+  resizeInput();
+  scheduleCost();
+  taslak.kalici();
+  if (dictating) stopDictation("Oda değişti; dikte durdu.");
+  if (voice.on && voice.state === "dinle") {
+    voiceStopListening();
+    voiceResume();
+  }
+}
+
+// Oda ya da proje değişince (renderTopics): yalnız Şef/Arka plan eki değiştiyse (ör. kadro geç yüklendi) kutuya dokunulmaz.
+function taslakSenkron() {
+  const oda = taslakOda();
+  const anahtar = taslakAnahtar();
+  if (!oda || !anahtar || anahtar === taslakGosterilen) return;
+  if (!taslakGosterilen) {
+    // ilk açılış: tarayıcının kutuya geri yüklediği yazı bu odanın taslağı olur, yoksa kayıtlı taslak gelir
+    taslakGosterilen = anahtar;
+    taslakOdaAdi = oda;
+    if (ui.input.value.trim()) taslakYaz();
+    else {
+      ui.input.value = taslak.oku(anahtar);
+      resizeInput();
+      scheduleCost();
+    }
+    return;
+  }
+  if (oda === taslakOdaAdi) {
+    taslakGosterilen = anahtar;
+    return;
+  }
+  taslakOdaAdi = oda;
+  taslakDegis(anahtar);
+}
+
+// Şef ve Arka plan sekmesi arasında geçiş: iki sekmenin taslağı karışmaz.
+function taslakSekme() {
+  const anahtar = taslakAnahtar();
+  if (!anahtar || !taslakGosterilen || anahtar === taslakGosterilen) return;
+  taslakOdaAdi = taslakOda();
+  taslakDegis(anahtar);
+}
+
+ui.input.addEventListener("input", taslakYaz);
+window.addEventListener("pagehide", () => {
+  taslakYaz();
+  taslak.kalici();
+});
+
 function setSidebar(open) {
   ui.sidebar.classList.toggle("open", open);
   ui.sideBackdrop.hidden = !open;
@@ -2435,6 +2527,7 @@ function renderTopics(konular, aktif) {
   renderTopicList();
   renderRoomList();
   renderFrontButton();
+  taslakSenkron();
 }
 
 function topicRow(topic) {
@@ -4109,6 +4202,7 @@ ui.composer.addEventListener("submit", async (event) => {
   const message = ui.input.value.trim();
   if (!message || ui.send.disabled) return;
   if (dictating) stopDictation();
+  const taslakKey = taslakAnahtar(); // mesaj bu odanın kutusundan gidiyor: yanıt gelince yalnız bu odanın taslağı silinir
   const kime = voiceOnSubmit(); // sesli konuşmada seçilen yapay zekâ (yoksa null)
   const sefte = ustAktif(); // Şef sekmesi: mesaj @Şef yazılmış gibi Şef'e gider (sesli konuşmada seçilen yapay zekâ ve sesli toplantı önde gelir)
   const arkadanSefe = !sefte && ustSohbetUygun() && ArkaOda.sefAnildi(message); // Arka plan'da @Şef yazdın: yanıt Şef sekmesinde gelir
@@ -4116,7 +4210,9 @@ ui.composer.addEventListener("submit", async (event) => {
   try {
     const body = kime ? { message, kime } : voice.sendDuzen ? { message, sesli_duzen: voice.sendDuzen } : sefte ? { message, ust: true } : { message };
     const answer = await api("/api/send", { method: "POST", body: JSON.stringify(body) });
-    ui.input.value = "";
+    taslak.sil(taslakKey);
+    taslak.kalici();
+    if (taslakAnahtar() === taslakKey) ui.input.value = ""; // bu arada başka odaya geçildiyse onun kutusuna dokunulmaz
     if (arkadanSefe && !kime) ustSekmeSec("sef");
     resizeInput();
     refreshCost();
@@ -8635,6 +8731,8 @@ function restoreDraft() {
 }
 
 function reloadForNewVersion() {
+  taslakYaz();
+  taslak.kalici();
   saveDraft();
   location.reload();
 }
