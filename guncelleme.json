@@ -1,12 +1,12 @@
 {
-  "surum": "0.138.1",
-  "notlar": "Güncelleme sırasında GitHub'ın önbelleği eski dosya verirse güncelleme hata vermiyor, birkaç dakika sonra kendiliğinden yeniden deniyor; dosya doğrulaması aynen duruyor.",
+  "surum": "0.139.0",
+  "notlar": "Yerel model artık LM Studio ile de çalışıyor: Ayarlar › Başka yapay zekâlar'dan Ollama ya da LM Studio seçilir; Dialab LM Studio'ya hiçbir şey kurmaz, yalnız bu Mac'teki sunucuya bağlanır.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "6824436eca4ae65d77df63dec1a3c1781c93b46f144376a719ba5c6907ba68d3",
     "README.md": "54bd9eac431654d22eca7260989085508c88e9bd0ffd75e5e08b9245b15c6477",
-    "VERSION": "390dc821759d9eb04c7d95daf2e46b997f4495a27d4ac40c81f421c0ac37c8bb",
-    "app.py": "871bfefe204b8c1e5fc9373bbf3a2159b14eebd6b7be12176785fbbfbbbfbb52",
+    "VERSION": "a024a1a329eeb44920b938a84ce63d170e5720237f6766b049bb74a716cad7fc",
+    "app.py": "75af80e5f333b6659f6471a0bd64b74780e442d707cb2800c45060a7f5936217",
     "belge.py": "9edb8d8fa7629f8d1c6e04ee6998feb6a75b95668ac58e55da52a9cf5febf8f5",
     "guncelle.py": "1956cf8ee6ee807782c93ff1110487175c43a3601c920e82477f815668b6b0e4",
     "konular.py": "347007cd5ca533b25a75d2597b62b09563a305ce70c0dfc2c1a47947a14a91fb",
@@ -16,15 +16,15 @@
     "static/baslangic.js": "fdae3813f77a349f5d4e555a58b9521c50c37857c842ca748301852a556be64f",
     "static/bildirim_sw.js": "248bc88d2f6cb2a797b607f87bf2c416f75bf1f0515bab5ef5996c01de85423b",
     "static/bugun.js": "e745f85270e02c6f85ea37f85aebc151d757abb25f2ceded077c82b0ad91fdf4",
-    "static/degisiklikler.js": "646e4f39ef1ab3cc645c8414b96b4d32086dc7526525e07b8c3d08f5d99afbd2",
+    "static/degisiklikler.js": "50c34aa16b316ae4fe920d1854ad3259186c79406c1ed098bd6360dfd570faae",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
-    "static/dil_en.js": "9b9491f4aa919545d868015785501bfd3852919ad294fa787c891d4e109b1b8d",
+    "static/dil_en.js": "354cd8c69e88d7462c8a978bc2e75167b0d4cc9e90d63d43d53ee1d6c4314116",
     "static/film.js": "dc96405b06d87674b4e87d01864057b593f62c92e7a1d4fe9c65c0768e2f7c70",
     "static/fis.js": "b231d8a2034c51e5a3dc3f07ce7b32ccbe168f2c5eb5a718da91bee165ae5fab",
     "static/gorev.js": "d3c9283d1672b3a2e7fcdddd0da4f826a533b94fa8c9dfccb0ed89ba42cc9ea5",
     "static/harita.js": "13d31474c4bad3012c6a369fdf85b1025f3d0ebe0ba28ce334bcf885c2d978ac",
     "static/house.js": "6ad1baefdedb819bcf6fe00033f590db78dd105ebbe989052d334fba226b1ba3",
-    "static/index.html": "f3e8a8c5fa8afae05cbae0d9ae3fff8541f034b3bc2f02743b6ac72e7938ad02",
+    "static/index.html": "9fbf86bebae6dce10c8d2f284c3eb7fa6e0d711136257ee33c91aeb169f9e8cd",
     "static/mekan.js": "3efbdff06e2a420d4b3656122f7e4bc2b1cddc802b319e0b41b6d7ef49c47cdd",
     "static/premiere_panel.html": "4787edf4122ffe9e01bc723829cc69b0022c9624d3497226bf36b50ac6df3bee",
     "static/premiere_panel.js": "af3ab9aa93fba68fdcb540209be9433132298b3caca92cd4b7a691b762a1e403",
@@ -40,6 +40,6 @@
     "static/video.js": "427cc3abbf991865edf08563cd7d55fc94ec18e65eeba57d307675f6be77dd26",
     "static/yedek.js": "a76778bfcae2d92544a4742722ca6d8792acae0886f4a8a10ee9232738d98049",
     "static/yuk.js": "01c3b424d02b9cac2b9149cb19dd036f97a182247f1b880a3422e928c992d350",
-    "static/yz.js": "cf7be139fb32143e7804eb02f82662e4605bf10a65c83f5cd467b5d6420405fb"
+    "static/yz.js": "ccad3ecdeb19fecfcc0a8e082d47947655ee36319593cd4cb1bb75689f3ef574"
   }
 }

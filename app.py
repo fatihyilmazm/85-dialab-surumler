@@ -2952,6 +2952,18 @@ OLLAMA_UYGULAMALAR = ("/Applications/Ollama.app", "~/Applications/Ollama.app")
 OLLAMA_INDIR_SAYFA = "https://ollama.com/download/mac"
 OLLAMA_DURUM_ZAMAN = 3.0
 OLLAMA_DURUM = {"zaman": 0.0, "veri": None}
+# ---- Yerel modelin ikinci programı: LM Studio (0.139.0; kullanıcı 31 Ara'da MERKEZLAB'da karar verdi: "Yerel yapay zekâ olarak LM Studio'yu
+# kuruyoruz"). Seçim YALNIZ Ayarlar › Başka yapay zekâlar ekranından (`POST /api/yz` `islem: arka|port`): YONET, Şef, köprü ve MCP seçtiremez.
+# Adres hep `http://127.0.0.1:<kapı>` (ana makine adı, https, kullanıcı bilgisi ve yönlendirme yok; `_yz_istek` yerel koruması aynen), başlık ya da
+# jeton hiç gitmez. Dialab LM Studio'yu AÇMAZ, model İNDİRMEZ ya da YÜKLEMEZ: kullanıcı LM Studio'da Local Server'ı açar ve modeli yükler.
+# Sohbet: `POST /v1/chat/completions` (akışsız, `think`/`options` alanı yok), durum: `GET /v1/models`. Görüntü gitmez. Ollama davranışı aynen.
+# Gerçek LM Studio ile DENENMEDİ (testler yerel sahte OpenAI uyumlu sunucuyla koşar).
+YZ_ARKALAR = ("ollama", "lmstudio")
+LMSTUDIO_PORT = 1234
+LMSTUDIO_PORT_MIN, LMSTUDIO_PORT_MAX = 1024, 65535
+LMSTUDIO_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,119}$")  # LM Studio kimlikleri "yayıncı/model" biçimindedir
+LMSTUDIO_UYGULAMALAR = ("/Applications/LM Studio.app", "~/Applications/LM Studio.app")
+LMSTUDIO_DURUM = {"zaman": 0.0, "adres": "", "veri": None}
 OLLAMA_INDIR = {"calisiyor": False, "model": "", "toplam": 0, "tamam": 0, "durum": "", "hata": "", "bitti": False}
 OLLAMA_INDIR_KILIT = threading.Lock()
 OLLAMA_INDIR_DURDUR = threading.Event()
@@ -3043,7 +3055,7 @@ def yz_anahtar_yaz(motor: Any, deger: Any) -> None:
 
 
 def yz_ayar_oku() -> dict[str, Any]:
-    """{"tavan": {motor: n}, "yerel_model": ad, "yerel_yedek": bool}; dosya yoksa ya da bozuksa varsayılanlar (yazmaz)."""
+    """{"tavan": {motor: n}, "yerel_model": ad, "yerel_yedek": bool, "yerel_arka": ollama|lmstudio, "yerel_port": n}; dosya yoksa ya da bozuksa varsayılanlar (yazmaz)."""
     try:
         raw = json.loads((DATA_DIR / YZ_DOSYA).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -3060,6 +3072,8 @@ def yz_ayar_oku() -> dict[str, Any]:
     ad = yerel.get("model")
     yedek = yerel.get("yedek")
     teknik = yerel.get("teknik")
+    arka = yerel.get("arka")
+    port = yerel.get("port")
     kurulum = None
     ham_kurulum = yerel.get("kurulum")
     if isinstance(ham_kurulum, dict) and ham_kurulum.get("program") in ("dialab", "harici"):  # 0.101.0: tek dokunuşla kurulumun kaydı
@@ -3072,7 +3086,9 @@ def yz_ayar_oku() -> dict[str, Any]:
         }
     return {
         "tavan": tavan,
-        "yerel_model": ad if isinstance(ad, str) and konular.MODEL_AD_RE.match(ad) else "",
+        "yerel_model": ad if isinstance(ad, str) and (konular.MODEL_AD_RE.match(ad) or LMSTUDIO_MODEL_RE.match(ad)) else "",
+        "yerel_arka": arka if arka in YZ_ARKALAR else "ollama",  # 0.139.0: eski dosyada yok = Ollama
+        "yerel_port": port if isinstance(port, int) and not isinstance(port, bool) and LMSTUDIO_PORT_MIN <= port <= LMSTUDIO_PORT_MAX else LMSTUDIO_PORT,
         "yerel_yedek": yedek if isinstance(yedek, bool) else True,  # varsayılan açık: yerel son yedektir, verisi bilgisayardan çıkmaz
         "teknik": teknik if isinstance(teknik, bool) else False,  # bekçi işleri yerele gitsin mi: kurulumla açılır, varsayılan kapalı
         "kurulum": kurulum,
@@ -3081,7 +3097,7 @@ def yz_ayar_oku() -> dict[str, Any]:
 
 def yz_ayar_yaz(
     tavan: dict[str, int] | None = None, yerel_model: str | None = None, yerel_yedek: bool | None = None,
-    teknik: bool | None = None, kurulum: dict[str, Any] | None = None,
+    teknik: bool | None = None, kurulum: dict[str, Any] | None = None, arka: str | None = None, port: int | None = None,
 ) -> None:
     """Verilen alanları yazar, ötekilere dokunmaz. `kurulum={}` kaydı siler."""
     with YZ_KILIT:
@@ -3096,7 +3112,15 @@ def yz_ayar_yaz(
             mevcut["teknik"] = teknik
         if kurulum is not None:
             mevcut["kurulum"] = kurulum or None
+        if arka is not None:
+            mevcut["yerel_arka"] = arka
+        if port is not None:
+            mevcut["yerel_port"] = port
         yerel = {"model": mevcut["yerel_model"], "yedek": mevcut["yerel_yedek"]}
+        if mevcut["yerel_arka"] != "ollama":  # eski dosya biçimi değişmez: varsayılanlar yazılmaz
+            yerel["arka"] = mevcut["yerel_arka"]
+        if mevcut["yerel_port"] != LMSTUDIO_PORT:
+            yerel["port"] = mevcut["yerel_port"]
         if mevcut["teknik"]:
             yerel["teknik"] = True
         if mevcut["kurulum"]:
@@ -3309,10 +3333,62 @@ def ollama_model_sec(istenen: str, modeller: list[str]) -> str:
     return modeller[0] if modeller else ""
 
 
+def lmstudio_adres() -> str:
+    """LM Studio'nun adresi: her zaman `http://127.0.0.1:<kapı>` (kapı Ayarlar'dan, 1024-65535; başka ana makine, https ya da kullanıcı bilgisi olmaz)."""
+    return f"http://127.0.0.1:{yz_ayar_oku()['yerel_port']}"
+
+
+def lmstudio_kurulu() -> bool:
+    return any(Path(os.path.expanduser(yol)).exists() for yol in LMSTUDIO_UYGULAMALAR)
+
+
+def lmstudio_durum(taze: bool = False) -> dict[str, Any]:
+    """{"kurulu", "calisiyor", "modeller": [kimlik]}; yalnız `GET /v1/models` (model çağırmaz). Gömme (embedding) modelleri sohbet modeli sayılmaz.
+    Yanıt OpenAI biçiminde değilse (başka bir program aynı kapıdaysa) "çalışıyor" sayılmaz. Üç saniye önbellek."""
+    adres = lmstudio_adres()
+    simdi = time.time()
+    if not taze and LMSTUDIO_DURUM["veri"] is not None and LMSTUDIO_DURUM["adres"] == adres and simdi - LMSTUDIO_DURUM["zaman"] < OLLAMA_DURUM_ZAMAN:
+        return dict(LMSTUDIO_DURUM["veri"])
+    modeller: list[str] = []
+    calisiyor = False
+    try:
+        kod, ham = _yz_istek("GET", adres + "/v1/models", {}, None, 1.5, True)
+        if kod == 200:
+            veri = json.loads(ham[:YZ_YANIT_MAX] or b"{}")
+            kayitlar = veri.get("data") if isinstance(veri, dict) else None
+            if isinstance(kayitlar, list):
+                calisiyor = True
+                for kayit in kayitlar[:200]:
+                    ad = kayit.get("id") if isinstance(kayit, dict) else None
+                    if isinstance(ad, str) and LMSTUDIO_MODEL_RE.match(ad) and "embed" not in ad.lower():
+                        modeller.append(ad)
+    except (OSError, TimeoutError, ValueError):
+        pass
+    veri = {"kurulu": calisiyor or lmstudio_kurulu(), "calisiyor": calisiyor, "modeller": modeller}
+    LMSTUDIO_DURUM.update(zaman=simdi, adres=adres, veri=veri)
+    return dict(veri)
+
+
+def yerel_durum(taze: bool = False) -> dict[str, Any]:
+    """Seçili programın (Ollama ya da LM Studio) durumu; aynı biçim."""
+    return lmstudio_durum(taze) if yz_ayar_oku()["yerel_arka"] == "lmstudio" else ollama_durum(taze)
+
+
+def yerel_model_sec(istenen: str, modeller: list[str]) -> str:
+    """Çağrıda kullanılacak model: Ollama'da `ollama_model_sec`; LM Studio'da istenen ya da kullanıcının seçtiği yüklü model, yoksa ilk yüklü."""
+    ayar = yz_ayar_oku()
+    if ayar["yerel_arka"] != "lmstudio":
+        return ollama_model_sec(istenen, modeller)
+    for aday in (istenen, ayar["yerel_model"]):
+        if aday and aday in modeller:
+            return aday
+    return modeller[0] if modeller else ""
+
+
 def yz_hazir(motor: str) -> bool:
-    """Bu HTTP motoru şimdi çağrılabilir mi: yerel = sunucu açık ve model indirilmiş; API = anahtar girilmiş. Model çağırmaz."""
+    """Bu HTTP motoru şimdi çağrılabilir mi: yerel = sunucu açık ve model indirilmiş (LM Studio'da yüklü); API = anahtar girilmiş. Model çağırmaz."""
     if motor == "yerel":
-        durum = ollama_durum()
+        durum = yerel_durum()
         return bool(durum["calisiyor"] and durum["modeller"])
     return bool(yz_anahtar_oku(motor))
 
@@ -3323,7 +3399,10 @@ def yz_erisim(motor: str) -> dict[str, Any]:
     return {
         "available": hazir, "executable": "", "path": None, "arac": YZ_TANIM[motor]["ad"],
         "giris": "girisli" if hazir else "yok", "reddedildi": False, "bakiliyor": False, "izliyor": False, "eski": False,
-        "neden": "" if hazir else ("Ollama kapalı ya da model indirilmemiş" if motor == "yerel" else "anahtar girilmemiş"),
+        "neden": "" if hazir else (
+            ("LM Studio sunucusu kapalı ya da model yüklü değil" if yz_ayar_oku()["yerel_arka"] == "lmstudio" else "Ollama kapalı ya da model indirilmemiş")
+            if motor == "yerel" else "anahtar girilmemiş"
+        ),
     }
 
 
@@ -3336,12 +3415,13 @@ def _call_http_model(model: str, prompt: str, model_name: str = "") -> ModelResu
     """Yerel (Ollama) ya da API motorunu çağırır. Komut satırı aracı değil, tek HTTP isteği; durdurma ve süre aşımı
     `yz_http`te. İstem tek kullanıcı mesajı olarak gider; görüntü (varsa) desteklenen motorlarda eklenir."""
     tanim = YZ_TANIM[model]
-    ad = tanim["ad"]
+    lm = model == "yerel" and yz_ayar_oku()["yerel_arka"] == "lmstudio"  # LM Studio seçiliyse: OpenAI uyumlu yerel sunucu, görüntü yok
+    ad = "LM Studio" if lm else tanim["ad"]
     image = pending_image()
     frames = pending_video_frames()
     resimler = ([image] if image is not None else []) + list(frames)
     not_ = ""
-    if resimler and not tanim["gorsel"]:
+    if resimler and (not tanim["gorsel"] or lm):
         what = "videonun karelerini" if frames else "paylaşılan ekranı"
         not_ = f"{ad} görüntü almıyor; {what} görmeden yanıtladı."
         resimler = []
@@ -3349,7 +3429,17 @@ def _call_http_model(model: str, prompt: str, model_name: str = "") -> ModelResu
     if run_state.cancel_event.is_set():
         return ModelResult(ok=False, kind="cancel", error=f"{ad} kullanıcı tarafından durduruldu.")
 
-    if model == "yerel":
+    if lm:
+        durum = lmstudio_durum()
+        if not durum["calisiyor"]:
+            return _yz_bos(model, "LMSTUDIO_KAPALI")
+        secili = yerel_model_sec(model_name, durum["modeller"])
+        if not secili:
+            return _yz_bos(model, "LMSTUDIO_MODEL_YOK")
+        govde = {"model": secili, "messages": [{"role": "user", "content": prompt}], "stream": False}
+        url, baslik, anahtar = lmstudio_adres() + "/v1/chat/completions", {"Content-Type": "application/json"}, ""
+        yerel = True
+    elif model == "yerel":
         durum = ollama_durum()
         if not durum["calisiyor"] and _yerel_dialab_kurulu():  # tek dokunuşla kurulan sunucu kapanmışsa yeniden açılır (başka durumda açılmaz)
             ollama_sunucu_ac(ollama_program_yolu(), yerel_dir() / "modeller")  # type: ignore[arg-type]
@@ -3397,7 +3487,7 @@ def _call_http_model(model: str, prompt: str, model_name: str = "") -> ModelResu
         if sorun == "zaman":
             return ModelResult(ok=False, kind="timeout", error=f"{ad} {CLI_TIMEOUT_SECONDS} saniyede yanıt vermedi.")
         if sorun == "ag":
-            return _yz_bos(model, "OLLAMA_KAPALI") if yerel else ModelResult(ok=False, kind="http", error=f"YZ_AG: {ad} sunucusuna ulaşılamadı.")
+            return _yz_bos(model, "LMSTUDIO_KAPALI" if lm else "OLLAMA_KAPALI") if yerel else ModelResult(ok=False, kind="http", error=f"YZ_AG: {ad} sunucusuna ulaşılamadı.")
         if kod == 400 and yerel and deneme == 1 and govde.get("think") is False and "think" in ham[:2000].decode("utf-8", "replace").lower():
             govde.pop("think")  # bu model "think" alanını tanımıyor: onsuz bir kez daha
             continue
@@ -3406,13 +3496,16 @@ def _call_http_model(model: str, prompt: str, model_name: str = "") -> ModelResu
         return ModelResult(ok=False, kind="http", error=f"YZ_BUYUK: {ad} yanıtı çok büyük.")
     if kod != 200:
         ayrinti = _yz_hata_metni(kod, ham, anahtar)
-        if yerel and kod == 404 and "not found" in ayrinti.lower():
+        if lm and kod in (400, 404) and re.search(r"no models? loaded|load a model|model[^.]{0,40}(not found|not loaded)", ayrinti, re.I):
+            lmstudio_durum(taze=True)  # yüklü model kalmadı (ya da boşaltıldı): durum yenilenir, çağrı sayılmaz
+            return _yz_bos(model, "LMSTUDIO_MODEL_YOK", secili)
+        if yerel and not lm and kod == 404 and "not found" in ayrinti.lower():
             durum_taze = ollama_durum(taze=True)
             return _yz_bos(model, "MODEL_YOK" if not durum_taze["modeller"] else "MODEL_ADI", secili)
         return ModelResult(ok=False, kind="http", error=f"YZ_HTTP_{kod}: {ayrinti}", model=secili)
     try:
         veri = json.loads(ham)
-        if yerel:
+        if yerel and not lm:
             cevap = str((veri.get("message") or {}).get("content") or "")
         else:
             parca = veri["choices"][0]["message"].get("content")
@@ -3434,6 +3527,10 @@ def yz_sade_hata(model: str, result: ModelResult) -> str:
         return hata
     if result.kind == "timeout":
         return f"{ad} çok uzun süre yanıt vermedi. Mesajı yeniden gönder; iş büyükse daha küçük parçalara böl."
+    if hata.startswith("YZ_LMSTUDIO_KAPALI"):
+        return "LM Studio sunucusu kapalı. LM Studio'da Local Server'ı başlat ve bir model yükle; sonra mesajı yeniden gönder."
+    if hata.startswith("YZ_LMSTUDIO_MODEL_YOK"):
+        return "LM Studio'da yüklü model yok. LM Studio'da bir model yükle; sonra mesajı yeniden gönder."
     if hata.startswith("YZ_OLLAMA_KAPALI"):
         return f"Yerel model sunucusu (Ollama) açık değil. {ayar}'da 'Ollama'yı aç'a bas; kurulu değilse oradan indir."
     if hata.startswith("YZ_MODEL_YOK"):
@@ -3824,7 +3921,7 @@ def ollama_acilista() -> None:
     """Dialab açılınca (yalnız tek dokunuşla kurulum kaydı varsa) yerel sunucuyu açar; Dialab kapanınca kapanır. Başka hiçbir durumda
     kendiliğinden bir şey başlatmaz."""
     try:
-        if _yerel_dialab_kurulu():
+        if _yerel_dialab_kurulu() and yz_ayar_oku()["yerel_arka"] == "ollama":  # LM Studio seçiliyken Ollama sunucusu açılmaz
             ollama_sunucu_ac(ollama_program_yolu(), yerel_dir() / "modeller")  # type: ignore[arg-type]
     except Exception as exc:  # noqa: BLE001 - açılış hiçbir zaman düşmesin
         hata_kaydet("yerel model", f"Yerel model sunucusu açılmadı: {type(exc).__name__}")
@@ -3874,7 +3971,7 @@ def teknik_motor() -> str | None:
             if yz_hazir("yerel"):
                 if not yerel_agir_uygulama():
                     return "yerel"
-            elif _yerel_dialab_kurulu():
+            elif _yerel_dialab_kurulu() and yz_ayar_oku()["yerel_arka"] == "ollama":
                 _yerel_arka_planda_ac()  # sunucu kapanmışsa yeniden aç; bu iş eskisi gibi gider
     except Exception:  # noqa: BLE001 - yönlendirme hiçbir zaman işi düşürmesin
         pass
@@ -4084,24 +4181,27 @@ def ollama_indir_baslat(model_id: Any) -> None:
 def yz_durum() -> dict[str, Any]:
     """Ayarlar ekranının tek okuması. API anahtarının kendisi HİÇBİR zaman gitmez (yalnız var/yok). Model çağırmaz."""
     ayar = yz_ayar_oku()
-    durum = ollama_durum()
-    ram, disk = ollama_ram_gb(), ollama_bos_disk_gb()
-    oneri = ollama_oneri(ram, disk)
+    lm = ayar["yerel_arka"] == "lmstudio"
+    durum = lmstudio_durum() if lm else ollama_durum()
+    ram, disk = (None, None) if lm else (ollama_ram_gb(), ollama_bos_disk_gb())
+    oneri = None if lm else ollama_oneri(ram, disk)
     with OLLAMA_INDIR_KILIT:
         indir = dict(OLLAMA_INDIR)
     with OLLAMA_KUR_KILIT:
         kur_durum = dict(OLLAMA_KUR)
     yerel = {
         "ad": "Yerel", "kurulu": durum["kurulu"], "calisiyor": durum["calisiyor"], "modeller": durum["modeller"],
-        "secili": ollama_model_sec("", durum["modeller"]), "hazir": bool(durum["calisiyor"] and durum["modeller"]),
+        "secili": yerel_model_sec("", durum["modeller"]), "hazir": bool(durum["calisiyor"] and durum["modeller"]),
         "yedek": ayar["yerel_yedek"],
         "ram_gb": round(ram) if ram else None, "disk_gb": round(disk) if disk is not None else None,
         "oneri": {"id": oneri["id"], "ad": oneri["ad"], "gb": oneri["gb"], "not": oneri["not"]} if oneri else None,
-        "katalog": [{"id": m["id"], "ad": m["ad"], "gb": m["gb"], "ram": m["ram"], "not": m["not"]} for m in OLLAMA_KATALOG],
+        "katalog": [] if lm else [{"id": m["id"], "ad": m["ad"], "gb": m["gb"], "ram": m["ram"], "not": m["not"]} for m in OLLAMA_KATALOG],
         "indir": indir, "indir_sayfa": OLLAMA_INDIR_SAYFA,
         # 0.101.0: tek dokunuşla kurulum kartı (plan), akışın durumu, kurulum kaydı ve bekçi işleri anahtarı
-        "kur": yerel_kur_plani(), "kur_durum": kur_durum, "kurulum": ayar["kurulum"], "teknik": ayar["teknik"],
+        # (LM Studio seçiliyken kurulum kartı ve kaldırma yok: Dialab LM Studio'ya hiçbir şey kurmaz)
+        "kur": None if lm else yerel_kur_plani(), "kur_durum": kur_durum, "kurulum": None if lm else ayar["kurulum"], "teknik": ayar["teknik"],
         "agir_acik": yerel_agir_uygulama(),
+        "arka": ayar["yerel_arka"], "port": ayar["yerel_port"],  # 0.139.0: Ollama ya da LM Studio (Ayarlar'dan seçilir)
     }
     api = {}
     for motor, tanim in YZ_TANIM.items():
@@ -4133,7 +4233,7 @@ def yz_islem(body: Any) -> dict[str, Any]:
         return yz_durum()
     if islem == "dene":  # anahtar geçerli mi: model listesine bakar, çağrı sayılmaz ve ücret doğmaz
         if motor == "yerel":
-            ollama_durum(taze=True)
+            yerel_durum(taze=True)
             return yz_durum()
         if motor not in YZ_TANIM or not YZ_TANIM[motor].get("host"):
             raise ValueError("Bu yapay zekâ anahtar istemez.")
@@ -4179,8 +4279,8 @@ def yz_islem(body: Any) -> dict[str, Any]:
         return yz_durum()
     if islem == "model":
         ad = body.get("model")
-        if not isinstance(ad, str) or ad not in ollama_durum(taze=True)["modeller"]:
-            raise ValueError("Bu model indirilmemiş.")
+        if not isinstance(ad, str) or ad not in yerel_durum(taze=True)["modeller"]:
+            raise ValueError("Bu model LM Studio'da yüklü değil." if yz_ayar_oku()["yerel_arka"] == "lmstudio" else "Bu model indirilmemiş.")
         yz_ayar_yaz(yerel_model=ad)
         return yz_durum()
     if islem == "yedek":
@@ -4189,7 +4289,18 @@ def yz_islem(body: Any) -> dict[str, Any]:
         yz_ayar_yaz(yerel_yedek=body["deger"])
         return yz_durum()
     if islem == "bak":
-        ollama_durum(taze=True)
+        yerel_durum(taze=True)
+        return yz_durum()
+    if islem == "arka":  # yalnız ekrandan: yerel modele hangi programla konuşulur
+        if body.get("deger") not in YZ_ARKALAR:
+            raise ValueError("Ollama ya da LM Studio seçilmeli.")
+        yz_ayar_yaz(arka=body["deger"])
+        return yz_durum()
+    if islem == "port":
+        n = body.get("deger")
+        if not isinstance(n, int) or isinstance(n, bool) or not LMSTUDIO_PORT_MIN <= n <= LMSTUDIO_PORT_MAX:
+            raise ValueError(f"Kapı numarası {LMSTUDIO_PORT_MIN} ile {LMSTUDIO_PORT_MAX} arasında bir sayı olmalı.")
+        yz_ayar_yaz(port=n)
         return yz_durum()
     raise ValueError("Geçersiz istek.")
 
@@ -25223,7 +25334,7 @@ def house_kredi(now: float) -> list[dict[str, Any]]:
             "motor": model, "ad": DISPLAY_NAMES[model], "bugun": row.get("bugun", 0), "hafta": row.get("hafta", 0), "son5s": last5,
             "kota": quota, "kalan": max(0, quota - last5) if quota else None, "durum": state, "yerine": replaced,
         })
-    local = ollama_durum()
+    local = yerel_durum()
     if local["kurulu"]:
         ready = bool(local["calisiyor"] and local["modeller"])
         rows.append({"motor": "yerel", "ad": DISPLAY_NAMES["yerel"], "durum": "hazir" if ready else "kapali", "hazir": ready, "modeller": len(local["modeller"])})

@@ -1184,8 +1184,23 @@
           <section class="as-sec" data-sec="yz" data-title="Başka yapay zekâlar" hidden>
             <p class="field-hint">Claude, GPT ve Gemini'nin yanına istersen bu Mac'te çalışan bir yerel model ve anahtarla çalışan bulut yapay zekâlar ekleyebilirsin. Hepsi kapalı gelir: Kadro'da bir kişinin yapay zekâsı olarak seçince çalışır. Çağrı sayısı ve kredi hesabı aynı kalır; her çağrı aşağıdaki günlük tavana da sayılır.</p>
 
-            <h3>Yerel model (Ollama)</h3>
-            <p class="field-hint">İnternetsiz, ücretsiz ve gizli: yazdıkların bu Mac'ten çıkmaz. Bulutlardan zayıftır (Türkçede yaklaşık 20 puan geride), basit işler ve yedek olarak iyidir. Ollama programı ve modeller bu Mac'te yer tutar; kurulumu sen başlatırsın.</p>
+            <h3>Yerel model</h3>
+            <p class="field-hint">İnternetsiz, ücretsiz ve gizli: yazdıkların bu Mac'ten çıkmaz. Bulutlardan zayıftır (Türkçede yaklaşık 20 puan geride), basit işler ve yedek olarak iyidir. Program ve modeller bu Mac'te yer tutar; kurulumu sen başlatırsın.</p>
+            <label class="as-row">
+              <div><b>Yerel modelin programı</b><small>Ollama ya da LM Studio. Yalnız bu Mac'teki (127.0.0.1) programa konuşulur. LM Studio seçilince Ollama'nın kurulum kartı ve model listesi kalkar; Dialab LM Studio'ya hiçbir şey kurmaz.</small></div>
+              <select id="yzArka" aria-label="Yerel modelin programı">
+                <option value="ollama">Ollama</option>
+                <option value="lmstudio">LM Studio</option>
+              </select>
+            </label>
+            <div id="yzLmSatir" class="as-row as-col" hidden>
+              <small class="as-note">LM Studio'da bir model yükle ve Developer sekmesinden Local Server'ı başlat. Dialab LM Studio'yu kendisi açmaz, model indirmez ya da yüklemez. LM Studio görüntü almaz.</small>
+              <span class="version-actions">
+                <input id="yzPort" class="as-input" type="number" min="1024" max="65535" step="1" aria-label="LM Studio kapı numarası" />
+                <button id="yzPortKaydet" type="button" class="ghost-button small">Kapıyı kaydet</button>
+              </span>
+              <small class="as-note">Kapı numarası LM Studio'da Developer sekmesinde yazar (varsayılan 1234).</small>
+            </div>
             <div id="yzKurKart" class="as-row as-col" hidden>
               <div>
                 <b>Tek dokunuşla kur</b>
@@ -1200,7 +1215,7 @@
               <small id="yzKurNot" class="as-note" role="status"></small>
             </div>
             <div class="as-row">
-              <div><b>Ollama</b><small id="yzOllamaDurum" class="as-note" role="status"></small></div>
+              <div><b id="yzYerelAd">Ollama</b><small id="yzOllamaDurum" class="as-note" role="status"></small></div>
               <span class="version-actions">
                 <a id="yzOllamaIndir" class="ghost-button small" href="https://ollama.com/download/mac" target="_blank" rel="noopener noreferrer">Ollama'yı indir</a>
                 <button id="yzOllamaAc" type="button" class="ghost-button small">Ollama'yı aç</button>

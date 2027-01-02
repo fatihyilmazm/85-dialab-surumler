@@ -1,4 +1,4 @@
-// 85 Dialab: Başka yapay zekâlar (0.91.0). Ayarlar › Başka yapay zekâlar: bu Mac'te çalışan yerel model (Ollama) ve anahtarla çalışan
+// 85 Dialab: Başka yapay zekâlar (0.91.0). Ayarlar › Başka yapay zekâlar: bu Mac'te çalışan yerel model (Ollama ya da LM Studio, 0.139.0) ve anahtarla çalışan
 // bulut yapay zekâlar (Gemini API, Groq, DeepSeek). Hiçbiri model çağırmaz: yalnız durum okur, anahtar yazar, Ollama'yı açar, hazır listeden
 // model indirir. app.js'ten sonra yüklenir; onun api(), asSay() işlevlerini kullanır. Katı CSP: satır içi betik ve stil yok.
 // Anahtar sunucuya yazılır ve kutu hemen boşaltılır; sunucu anahtarı hiçbir zaman geri göndermez (yalnız var/yok).
@@ -13,6 +13,11 @@
   const SIRA = ["gemini_api", "groq", "deepseek"];
   const el = {
     durum: $("#yzOllamaDurum"),
+    yerelAd: $("#yzYerelAd"),
+    arka: $("#yzArka"),
+    lmSatir: $("#yzLmSatir"),
+    port: $("#yzPort"),
+    portKaydet: $("#yzPortKaydet"),
     indir: $("#yzOllamaIndir"),
     ac: $("#yzOllamaAc"),
     bak: $("#yzOllamaBak"),
@@ -113,6 +118,17 @@
   // ---- Yerel model ---------------------------------------------------------------------------------------------------------------
   function yerelDurumYaz(y) {
     const parcalar = [];
+    const lm = y.arka === "lmstudio";
+    el.yerelAd.textContent = lm ? "LM Studio" : "Ollama";
+    el.indir.hidden = lm;
+    el.ac.hidden = lm;
+    if (lm) {
+      if (!y.calisiyor) parcalar.push(t("LM Studio sunucusu kapalı. LM Studio'da Local Server'ı başlat ve bir model yükle, sonra \"Yeniden bak\"a bas."));
+      else if (!y.modeller.length) parcalar.push(t("LM Studio açık ama yüklü model yok. LM Studio'da bir model yükle, sonra \"Yeniden bak\"a bas."));
+      else parcalar.push(t("Hazır. Kullanılan model: {0}.", y.secili || y.modeller[0]));
+      el.durum.textContent = parcalar.join(" ");
+      return;
+    }
     if (!y.kurulu && !y.calisiyor) parcalar.push(t("Ollama bu Mac'te bulunamadı. Önce programı indirip kur, sonra buradan aç."));
     else if (!y.calisiyor) parcalar.push(t("Ollama kurulu ama kapalı. \"Ollama'yı aç\"a bas."));
     else if (!y.modeller.length) parcalar.push(t("Ollama açık. Henüz model yok; aşağıdan birini indir."));
@@ -189,6 +205,15 @@
   }
 
   function kurCiz(y) {
+    if (y.arka === "lmstudio") {
+      // LM Studio seçiliyken Dialab hiçbir şey kurmaz: kurulum kartı ve kaldırma satırı yok, bekçi anahtarı yalnız sunucu hazırken açılabilir.
+      el.kurKart.hidden = true;
+      el.kaldirSatir.hidden = true;
+      el.teknik.checked = Boolean(y.teknik);
+      el.teknik.disabled = !y.calisiyor && !y.teknik;
+      kurCalisiyordu = false;
+      return;
+    }
     const plan = y.kur;
     const d = y.kur_durum;
     const kurulu = Boolean(y.kurulum);
@@ -227,7 +252,10 @@
 
   function yerelCiz(y) {
     yerelDurumYaz(y);
-    const imza = JSON.stringify([y.modeller, y.secili, y.calisiyor, y.indir.calisiyor, y.oneri && y.oneri.id, y.ram_gb, y.disk_gb]);
+    el.arka.value = y.arka;
+    el.lmSatir.hidden = y.arka !== "lmstudio";
+    if (document.activeElement !== el.port) el.port.value = String(y.port);
+    const imza = JSON.stringify([y.arka, y.modeller, y.secili, y.calisiyor, y.indir.calisiyor, y.oneri && y.oneri.id, y.ram_gb, y.disk_gb]);
     if (imza !== listeImza) {
       listeImza = imza;
       el.liste.replaceChildren();
@@ -237,11 +265,11 @@
         const kullan = dugme(y.secili === ad ? t("Kullanılıyor") : t("Bunu kullan"));
         kullan.disabled = y.secili === ad;
         kullan.addEventListener("click", () => yap({ islem: "model", model: ad }));
-        el.liste.append(satir(ad, t("Bu Mac'te zaten yüklü."), kullan).row);
+        el.liste.append(satir(ad, y.arka === "lmstudio" ? t("LM Studio'da yüklü.") : t("Bu Mac'te zaten yüklü."), kullan).row);
       }
     }
     const i = y.indir;
-    const goster = Boolean(i.calisiyor || i.hata || i.bitti);
+    const goster = y.arka !== "lmstudio" && Boolean(i.calisiyor || i.hata || i.bitti);
     el.indirKutu.hidden = !goster;
     if (goster) {
       if (i.hata) el.indirNot.textContent = t("İndirme durdu: {0}", i.hata);
@@ -353,6 +381,10 @@
 
   el.ac.addEventListener("click", () => yap({ islem: "ac", onay: true }, "Ollama açılıyor…"));
   el.bak.addEventListener("click", () => yap({ islem: "bak" }));
+  el.arka.addEventListener("change", async () => {
+    if (!(await yap({ islem: "arka", deger: el.arka.value }))) ciz();
+  });
+  el.portKaydet.addEventListener("click", () => yap({ islem: "port", deger: Number(el.port.value) }, "Kapı kaydedildi."));
   el.iptal.addEventListener("click", () => yap({ islem: "iptal" }, "İndirme durduruluyor…"));
   el.kurDugme.addEventListener("click", () => yap({ islem: "kur", onay: true }, "Kurulum başladı."));
   el.kurIptal.addEventListener("click", () => yap({ islem: "iptal" }, "Kurulum durduruluyor…"));
