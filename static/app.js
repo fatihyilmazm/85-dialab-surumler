@@ -7424,6 +7424,8 @@ const DEFAULT_PLACEHOLDER = ui.input.placeholder;
 let pendingPack = null;
 const FRONT_SEEN_KEY = "moderatorGoruldu";
 const SCREEN_OPENED = new Set(); // bir "ekran" kartı bir kez açılır
+const DEPO_TOPLU_KAPALI = new Map(); // eski bilgi kartı önerisi: kart kimliği -> işareti kaldırılan satırlar (ekran tazelenince işaretler kaybolmasın)
+const DEPO_TUR_AD = { karar: "Karar", olgu: "Olgu", kural: "Kural", tercih: "Tercih", ad: "Ad" };
 
 function isFrontActive() {
   return Boolean(frontState.konu) && topicsState.aktif.konu === frontState.konu;
@@ -7496,13 +7498,14 @@ window.addEventListener("dialab:yenile", () => {
   loadAll();
 });
 
-async function frontCardAction(card, islem) {
+async function frontCardAction(card, islem, extra = {}) {
   try {
-    const data = await api("/api/kapi", { method: "POST", body: JSON.stringify({ islem, id: card.id }) });
+    const data = await api("/api/kapi", { method: "POST", body: JSON.stringify({ islem, id: card.id, ...extra }) });
     renderFront(data);
     if (islem === "onayla") await refreshStatus();
     if (islem === "onayla" && card.tur === "kadro") await loadAll(); // kadro ya da ayar değişti: şerit, tahmin, sohbet tazelenir
     if (islem === "onayla" && card.tur === "yonet") await loadAll();
+    if (card.tur === "depo_toplu") DEPO_TOPLU_KAPALI.delete(card.id);
   } catch (error) {
     ui.statusText.textContent = error.message;
   }
@@ -7642,6 +7645,52 @@ function renderFrontCard(card) {
     if (waiting) {
       const apply = cardButton(computer ? "Başlat" : pencere ? "Claude'u aç" : "Uygula", () => frontCardAction(card, "onayla"), true);
       if (card.eksik && card.eksik.length) lockNote = lockCard(apply, card.eksik);
+      actions.append(apply, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
+    }
+  } else if (card.tur === "depo_toplu") {
+    // Eski sohbetlerden bilgi kartı önerisi: her satırda "Karta çıkar" kutusu (varsayılan işaretli), tek Uygula yalnız işaretlileri yazar.
+    const rows = Array.isArray(card.oneriler) ? card.oneriler : [];
+    const off = DEPO_TOPLU_KAPALI.get(card.id) || new Set();
+    DEPO_TOPLU_KAPALI.set(card.id, off);
+    title.textContent = waiting ? "Eski sohbetlerden bilgi kartı önerisi" : card.durum === "yapildi" ? "Eski bilgi kartları işlendi" : "Vazgeçildi";
+    text.textContent = waiting ? "Yazılmasını istemediğin satırın işaretini kaldır. Uygula yalnız işaretlileri ortak bilgi deposuna ekler; sohbetlerine dokunulmaz." : "";
+    if (waiting) {
+      const list = document.createElement("div");
+      list.className = "depo-toplu";
+      const apply = cardButton("Uygula", () => frontCardAction(card, "onayla", { secili: rows.map((_row, index) => index).filter((index) => !off.has(index)) }), true);
+      const sync = () => {
+        apply.disabled = off.size >= rows.length;
+      };
+      rows.forEach((row, index) => {
+        const line = document.createElement("label");
+        line.className = "depo-toplu-satir";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = !off.has(index);
+        box.addEventListener("change", () => {
+          if (box.checked) off.delete(index);
+          else off.add(index);
+          sync();
+        });
+        const pick = document.createElement("span");
+        pick.className = "depo-toplu-cik";
+        pick.textContent = "Karta çıkar";
+        const body = document.createElement("span");
+        body.className = "depo-toplu-metin";
+        body.textContent = row.metin;
+        const kind = document.createElement("b");
+        kind.className = "depo-toplu-tur";
+        kind.textContent = DEPO_TUR_AD[row.tur] || "";
+        const source = document.createElement("small");
+        source.className = "depo-toplu-kaynak";
+        source.textContent = [[row.proje, row.oda].filter(Boolean).join(" › "), row.tarih_kaynak].filter(Boolean).join(" · ");
+        line.append(box, pick, kind, body, source);
+        list.append(line);
+      });
+      sync();
+      const dropped = Object.values(card.atilan || {}).reduce((sum, n) => sum + (Number.isInteger(n) ? n : 0), 0);
+      extras.push(list);
+      if (dropped) addNote(`${dropped} öneri kontrolden geçmedi, listede yok.`);
       actions.append(apply, cardButton("Vazgeç", () => frontCardAction(card, "vazgec")));
     }
   } else if (card.tur === "rapor") {

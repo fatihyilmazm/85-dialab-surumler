@@ -2173,6 +2173,188 @@ def bilgi_fold(text: str) -> str:
     return text.translate(_BILGI_FOLD).lower()
 
 
+# ---- Eski bilgileri kartlara çıkarma: kapılar (A dilimi). Saf işlevler: model, ağ, dosya YOK. ----
+# Bir sohbet parçasından çıkarılan kart önerisi (model ne yazarsa yazsın) bu kapılardan geçmeden kullanıcının önüne gelmez.
+# Her atılışın nedeni bir kod olarak döner (sayılır): tur, uzunluk, ozel, uydurma, ortusme, tekrar.
+ESKI_KART_TURLER = ("karar", "olgu", "kural", "tercih", "ad")
+ESKI_PARCA_MAX = 5000  # bir kaynak parçanın en çok karakteri (mesaj bölünmez)
+ESKI_ETIKET_SAYI = 5
+ESKI_ETIKET_MAX = 24
+ESKI_KART_MIN = 8
+ESKI_KART_MAX = 600
+ESKI_ORTUSME_MIN = 0.60  # kartın içerik kelimelerinin en az bu kadarı kaynak parçada geçmeli
+ESKI_TEKRAR_ESIK = 0.70  # kelime kümesi benzerliği bu ve üstüyse aynı kart sayılır
+ESKI_BAGLI_ORTUSME = 0.30
+ESKI_BAGLI_MAX = 3
+ESKI_ATILMA_NEDENLERI = {
+    "tur": "türü yuvaya uymadı", "uzunluk": "çok kısa ya da çok uzun", "ozel": "özel bilgi (sağlık, aile, para, şifre)",
+    "uydurma": "sayı, tarih ya da ad kaynakta yok", "ortusme": "kaynakla yeterince örtüşmedi", "tekrar": "zaten var",
+    "parca": "kaynak parça bulunamadı", "fazla": "listeye sığmadı",
+}
+_OZEL_KALIPLAR = tuple(
+    re.compile(desen)
+    for desen in (
+        # para: tutar, IBAN, fiş, fatura, maaş, kart bilgisi
+        r"\b\d[\d.,]*\s*(?:tl|try|lira|usd|eur|euro|dolar|gbp|sterlin)\b",
+        r"\b(?:iban|tr\d{2}[\s\d]{10,}|fis|fisi|fisleri|fatura|faturasi|faturalar|ekstre|ekstresi|maas|maasi|kredi karti|kart numarasi|kart no|hesap no|hesap numarasi|vergi no|tc kimlik|tckn)\b",
+        # sağlık
+        r"\b(?:saglik\w*|hasta\w*|hastane\w*|doktor\w*|ilac\w*|tedavi\w*|ameliyat\w*|tahlil\w*|teshis\w*|kanser\w*|tansiyon\w*|diyabet\w*|recete\w*|psikolog\w*|terapi\w*|depresyon\w*)\b",
+        # aile (kullanıcının kendi ailesi: "annem", "eşim", "oğlum"…)
+        r"\b(?:annem|babam|esim|kardesim|kardeslerim|oglum|oglumun|kizim|kizimin|cocugum|cocuklarim|ailem|ailemin|kayinvalide\w*|kayinpeder\w*|damadim|gelinim|torunum|anneannem|babaannem|dedem|ninem|halam|teyzem|amcam|dayim)\b",
+        # şifre, anahtar, jeton
+        r"\b(?:sifre\w*|parola\w*|password\w*|passwd|jeton\w*|token\w*|secret\w*|api[ _-]?key\w*|apikey|gizli anahtar\w*|erisim anahtar\w*)\b",
+        r"\bsk-[a-z0-9_-]{10,}",
+        r"\bghp_[a-z0-9]{20,}",
+        r"\bxox[baprs]-[a-z0-9-]{10,}",
+        r"\bakia[0-9a-z]{16}\b",
+        r"(?=[a-z0-9_-]*\d)(?=[a-z0-9_-]*[a-z])[a-z0-9_-]{32,}",
+    )
+)
+_PARA_SEMBOL = re.compile(r"[₺$€£]\s*\d|\d\s*[₺$€£]")
+_KELIME_RE = re.compile(r"[a-z0-9]+")
+_SAYI_RE = re.compile(r"\d+(?:[.,]\d+)*")
+_OZEL_AD_RE = re.compile(r"(?<![\w])[A-ZÇĞİÖŞÜ][\wçğıöşüÇĞİÖŞÜ]{2,}")
+
+
+def ozel_bilgi_mi(text: str) -> bool:
+    """Metinde sağlık, aile, para (tutar, IBAN, fiş) ya da şifre/anahtar/jeton kalıbı var mı? Varsa parça da kart da atılır."""
+    if _PARA_SEMBOL.search(text or ""):
+        return True
+    folded = bilgi_fold(text or "")
+    return any(desen.search(folded) for desen in _OZEL_KALIPLAR)
+
+
+def eski_kelimeler(text: str) -> set[str]:
+    """Benzerlik için kelime kümesi: küçük harf, ASCII'ye katlanmış, en az 3 harf."""
+    return {w for w in _KELIME_RE.findall(bilgi_fold(text or "")) if len(w) >= 3}
+
+
+def eski_benzerlik(a: str, b: str) -> float:
+    """İki metnin kelime kümesi benzerliği (kesişim / birleşim, 0-1)."""
+    first, second = eski_kelimeler(a), eski_kelimeler(b)
+    union = first | second
+    return len(first & second) / len(union) if union else 0.0
+
+
+def _eski_ortusme(kart: str, kaynak: str) -> float:
+    """Kartın 4 harften uzun kelimelerinin kaynakta (ilk 4 harfle, Türkçe ekler için) geçen oranı."""
+    words = [w for w in _KELIME_RE.findall(bilgi_fold(kart)) if len(w) >= 4 and not w.isdigit()]
+    if not words:
+        return 0.0
+    stems = {w[:4] for w in _KELIME_RE.findall(bilgi_fold(kaynak)) if len(w) >= 3}
+    return sum(1 for w in words if w[:4] in stems) / len(words)
+
+
+def _eski_uydurma(kart: str, kaynak: str) -> bool:
+    """Karttaki her sayı ve özel ad kaynak parçada aynen geçiyor mu? Geçmiyorsa True (uydurma)."""
+    numbers = {one for one in _SAYI_RE.findall(kaynak)}
+    numbers |= {re.sub(r"[.,]", "", one) for one in numbers}
+    for one in _SAYI_RE.findall(kart):
+        if one not in numbers and re.sub(r"[.,]", "", one) not in numbers:
+            return True
+    folded_source = bilgi_fold(kaynak)
+    # özel ad: cümle başındaki büyük harfli kelime sayılmaz (her cümle büyük harfle başlar)
+    for match in _OZEL_AD_RE.finditer(kart):
+        before = kart[: match.start()].rstrip()
+        if not before or before[-1] in ".!?:;":
+            continue
+        name = match.group(0)
+        if bilgi_fold(name) not in folded_source:
+            return True
+    return False
+
+
+def kart_kapilari(parca: str, kart: dict, varolan: "list[str] | tuple[str, ...]" = ()) -> str:
+    """Bir kart önerisi kaynak parçadan kullanıcıya gösterilmeye değer mi? "" = geçti, yoksa atılma nedeni kodu.
+    `kart`: {"tur", "metin"}; `varolan`: depodaki ve aynı listedeki kartların metinleri (benzer varsa atılır). Saf işlev."""
+    text = " ".join(str(kart.get("metin") or "").split())
+    if kart.get("tur") not in ESKI_KART_TURLER:
+        return "tur"
+    if not ESKI_KART_MIN <= len(text) <= ESKI_KART_MAX:
+        return "uzunluk"
+    if ozel_bilgi_mi(parca) or ozel_bilgi_mi(text):
+        return "ozel"
+    if _eski_uydurma(text, parca):
+        return "uydurma"
+    if _eski_ortusme(text, parca) < ESKI_ORTUSME_MIN:
+        return "ortusme"
+    if any(eski_benzerlik(text, other) >= ESKI_TEKRAR_ESIK for other in varolan):
+        return "tekrar"
+    return ""
+
+
+def eski_parcala(bloklar: "list[tuple[str, str]]", sinir: int = ESKI_PARCA_MAX) -> "tuple[list[str], int]":
+    """Sohbet bloklarını (başlık, gövde) en çok `sinir` karakterlik parçalara böler; bir mesaj ASLA bölünmez. Tek başına `sinir`i aşan
+    mesaj parçaya girmez, sayılır. Döner: (parçalar eskiden yeniye, atlanan büyük mesaj sayısı). Saf işlev."""
+    parts: list[str] = []
+    current = ""
+    skipped = 0
+    for head, body in bloklar:
+        block = f"[{head}]\n{body}\n\n"
+        if len(block) > sinir:
+            skipped += 1
+            continue
+        if current and len(current) + len(block) > sinir:
+            parts.append(current)
+            current = ""
+        current += block
+    if current:
+        parts.append(current)
+    return parts, skipped
+
+
+def eski_etiketler(raw: "object") -> "list[str]":
+    """Modelin yazdığı etiketler (dize ya da liste): bozuk olanı ATAR (hata vermez), katlar, en çok ESKI_ETIKET_SAYI tane. Saf işlev."""
+    items = re.split(r"[,;\s]+", raw) if isinstance(raw, str) else [x for x in raw if isinstance(x, str)] if isinstance(raw, (list, tuple)) else []
+    tags: list[str] = []
+    for item in items:
+        tag = bilgi_fold(item).strip("-")
+        if tag and len(tag) <= ESKI_ETIKET_MAX and re.fullmatch(r"[a-z0-9-]+", tag) and tag not in tags:
+            tags.append(tag)
+        if len(tags) >= ESKI_ETIKET_SAYI:
+            break
+    return tags
+
+
+ESKI_CIKTI_MAX = 12  # bir parçadan en çok bu kadar aday alınır
+ESKI_CIKTI_SATIR = 60  # yanıtın en çok bu kadar satırına bakılır
+
+
+def eski_cikti_oku(metin: "object", parca: int) -> "list[dict]":
+    """Yerel modelin yanıtını (B dilimi) aday listesine çevirir. Yanıt VERİDİR: yalnız `TÜR | cümle | etiketler` satırları alınır,
+    TÜR beş türden biri olmalı; açıklama, "YOK", talimata benzeyen ya da tanınmayan her satır yok sayılır (hiçbir şey çalıştırılmaz).
+    Madde imi, numara, ** ve ` işaretleri atılır; etiket son sütundur (bozuk etiket `eski_etiketler`de atılır). Saf işlev."""
+    if not isinstance(metin, str):
+        return []
+    adaylar: list[dict] = []
+    for satir in metin.replace("\r", "").split("\n")[:ESKI_CIKTI_SATIR]:
+        temiz = re.sub(r"^\s*(?:[-*\u2022>]+|\d+[.)])\s*", "", satir.replace("**", "").replace("`", ""))
+        sutunlar = [parca_.strip() for parca_ in temiz.split("|", 2)]
+        if len(sutunlar) < 2:
+            continue
+        tur = bilgi_fold(sutunlar[0]).strip(" :.-*")
+        if tur not in ESKI_KART_TURLER or not sutunlar[1]:
+            continue
+        adaylar.append({"parca": parca, "tur": tur, "metin": sutunlar[1], "etiket": sutunlar[2] if len(sutunlar) > 2 else ""})
+        if len(adaylar) >= ESKI_CIKTI_MAX:
+            break
+    return adaylar
+
+
+def eski_bagli(metin: str, etiket: "list[str]", digerleri: "list[dict]") -> "list[str]":
+    """Yeni karta bağlanacak en çok ESKI_BAGLI_MAX kart kodu: ortak etiket en az 2 ya da kelime örtüşmesi %30 ve üstü.
+    KODLA hesaplanır (model değil). `digerleri`: {"kod", "metin", "etiket"} (yalnız aktif kartlar verilir)."""
+    mine = set(etiket or [])
+    scored = []
+    for other in digerleri:
+        common = len(mine & set(other.get("etiket") or []))
+        overlap = eski_benzerlik(metin, other.get("metin", ""))
+        if common >= 2 or overlap >= ESKI_BAGLI_ORTUSME:
+            scored.append((common + overlap, other["kod"]))
+    scored.sort(key=lambda row: (-row[0], row[1]))
+    return [code for _score, code in scored[:ESKI_BAGLI_MAX]]
+
+
 def bilgi_yukle(path: Path) -> dict | None:
     """Derlenmiş bilgiyi okur (dosya değişmedikçe bellekten). Yoksa ya da bozuksa None."""
     try:
