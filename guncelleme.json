@@ -1,11 +1,11 @@
 {
-  "surum": "0.130.0",
-  "notlar": "Dialab'da bir projenin ya da odanın adı değişince Santral bunu kendisi algılıyor: eski ad ve eski çağrı adı aynı yeri göstermeye devam ediyor, liste yapıştırmak gerekmiyor.",
+  "surum": "0.130.1",
+  "notlar": "Model devralma ve bağlantı testleri, Mac'te Ollama açıkken de sahte bağlantılarla çalışıyor.",
   "dosyalar": {
     "Baslat.command": "4bf306ccdeae1d6d2be1dfb9b03ddb628f6b5048c3c0c4c1c14c1536740c78cb",
     "OKU.md": "82434f9fbbb76dd01185f51a6cb006af2061bd34de804aa625620ae986f3cf31",
     "README.md": "8954d10e508e11f49f43284f7b495cc09ebec8b1965ddb1cbdcc86ab03cf7a9c",
-    "VERSION": "6a3710122bc9f6ab514dc17b063af7c8791fe5f27fbcd45b39efb90f4b863f54",
+    "VERSION": "b84f30e6143cee064f1aa50c0a92701155a7076caaa74c1b5a8b1477e7aba418",
     "app.py": "cd435648373d5b193619ec74b235c5f418abb8cca4f637e41376356382240bae",
     "belge.py": "9edb8d8fa7629f8d1c6e04ee6998feb6a75b95668ac58e55da52a9cf5febf8f5",
     "guncelle.py": "fadc4b6fa86ec1c354754bbe0abb5519809d4a6ecdc012fbf224d6ae7b84d13f",
@@ -15,7 +15,7 @@
     "static/arka_oda.js": "a1d2445a345cdfc594ca0f211774ef9e1357636e3ad3281b6aa07bc1d87af1f8",
     "static/baslangic.js": "fdae3813f77a349f5d4e555a58b9521c50c37857c842ca748301852a556be64f",
     "static/bugun.js": "e745f85270e02c6f85ea37f85aebc151d757abb25f2ceded077c82b0ad91fdf4",
-    "static/degisiklikler.js": "328983dabfdc664a44cd64439d17ab7f53c10db7604730d9446d60b1a3ac0dc5",
+    "static/degisiklikler.js": "9a5fe7b75d60cb342944792b1afae2131e7282a2b497b1b057f30080b4f93d44",
     "static/dil.js": "442fddf96ba3ebab6ad57534e77f567612cca204d628f43d7423565f85b2468f",
     "static/dil_en.js": "1f807114e80f4cb38e30fedb53545214b41b7547834340368e3c1e4fac351a13",
     "static/fis.js": "6fced113c579d61d0d0d6bd37770344572cb54d0e7ef3246bccd6aabe068779f",
