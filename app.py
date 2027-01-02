@@ -20471,6 +20471,10 @@ YONET_KOPRU_SAATI: list[float] = []
 GELEN_ANAHTARLAR = {"islem", "proje", "oda", "ust", "kime", "yanit", "son", "kimden"}
 GELEN_KILIT = threading.RLock()
 GELEN_BEKLEYEN: list[dict[str, Any]] = []
+# 2 Oca 2027: kullanıcı bir işe Gönder dediğinde başka model akışı sürüyorsa onay reddedilmez, burada SIRAYA girer (kimlik -> {ozet, yanit}) ve akış
+# bitince gelen_tara kendiliğinden gönderir. Yalnız bellekte durur: uygulama yeniden başlarsa iş kartına döner (güvenli yön). Dosya değişirse
+# (özet tutmazsa) onay geçersizdir. Yeni çağrı ya da yetki yok: kullanıcının verdiği onay yalnız ertelenir; onaysız sayacına girmez.
+GELEN_SIRADA: dict[str, dict[str, Any]] = {}
 GELEN_ACMA: list[float] = []
 GELEN_DURUM: dict[str, Any] = {"t": 0.0, "metin": "", "hata": 0.0}
 GELEN_IMZA: dict[str, Any] = {"imza": None, "t": 0.0}  # döngü: klasör değişmediyse aynı işi tekrar yapma
@@ -20965,6 +20969,25 @@ def gelen_uygula_ac(item: dict[str, Any]) -> str:
     return result
 
 
+def gelen_sirada_dene(item: dict[str, Any], path: Path) -> bool:
+    """Kullanıcının Gönder dediği ama akış sürdüğü için sıraya giren görevi, uygulama boşalınca gönderir. True: gönderildi.
+    Dosya onaydan sonra değiştiyse onay düşer ve görev yeniden kartla bekler. Meşgulse sırada kalır (kart üstünde "Sırada" yazar)."""
+    onay = GELEN_SIRADA[item["id"]]
+    if onay["ozet"] != item["ozet"]:
+        GELEN_SIRADA.pop(item["id"], None)
+        return False
+    try:
+        gelen_gonder(item, onay["yanit"])
+    except MesgulHata:
+        return False
+    except ValueError:
+        GELEN_SIRADA.pop(item["id"], None)  # oda artık kullanılamıyor: onay düşer, kart kalır
+        return False
+    GELEN_SIRADA.pop(item["id"], None)
+    gelen_tasi(path, "islendi")
+    return True
+
+
 def gelen_oto_dene(item: dict[str, Any], path: Path, state: dict[str, Any]) -> bool:
     """Kartsız projede görevi göndermeyi dener: görev başına ve günlük çağrı sınırı içindeyse ve uygulama boşsa gönderir.
     Olmazsa görev kartla bekler (item["oto_not"] nedenini söyler). True: gönderildi."""
@@ -21017,7 +21040,7 @@ def gelen_tara(tekrar_atla: bool = False) -> list[dict[str, Any]]:
         except OSError:
             GELEN_BEKLEYEN[:] = []
             return []
-        if tekrar_atla and imza == GELEN_IMZA["imza"] and time.time() - GELEN_IMZA["t"] < 30 and not any(i.get("oto") for i in GELEN_BEKLEYEN):
+        if tekrar_atla and imza == GELEN_IMZA["imza"] and time.time() - GELEN_IMZA["t"] < 30 and not GELEN_SIRADA and not any(i.get("oto") for i in GELEN_BEKLEYEN):
             return list(GELEN_BEKLEYEN)
         GELEN_IMZA.update(imza=imza, t=time.time())
         waiting: list[dict[str, Any]] = []
@@ -21065,9 +21088,13 @@ def gelen_tara(tekrar_atla: bool = False) -> list[dict[str, Any]]:
                     topics = konular.list_all(KONULAR_DIR)
                     baglar = kopru_baglar()
                     continue
+                if item["islem"] == "gorev" and item["id"] in GELEN_SIRADA and gelen_sirada_dene(item, path):
+                    continue
                 if item["islem"] == "gorev" and item.get("oto") and gelen_oto_dene(item, path, baglar):
                     continue
                 waiting.append(item)
+        for stale in [k for k in GELEN_SIRADA if k not in {p.stem for p in files}]:
+            GELEN_SIRADA.pop(stale, None)  # dosya kutudan çıktı (işlendi, taşındı ya da silindi): onay da düşer
         GELEN_BEKLEYEN[:] = waiting[:GELEN_BEKLEYEN_MAX]
         kopru_durum_yaz(zorla=not (inbox.parent / "DURUM.md").exists())
         return list(GELEN_BEKLEYEN)
@@ -21209,6 +21236,9 @@ def gelen_liste() -> dict[str, Any]:
             row = {k: item[k] for k in ("id", "baslik", "islem", "proje_ad", "oda_ad", "ust_ad", "kime", "yanit", "metin", "ozet")}
             row["oto"] = bool(item.get("oto"))
             row["oto_not"] = item.get("oto_not", "")
+            row["sirada"] = item["id"] in GELEN_SIRADA
+            if row["sirada"]:
+                row["oto_not"] = "Sırada: çalışan iş bitince kendiliğinden gönderilecek."
             if item["islem"] == "gorev":
                 row["tahmin"] = gelen_tahmin(item)
                 row["kime_var"] = row["tahmin"]["kime_var"]
@@ -21294,7 +21324,7 @@ def gelen_gonder(item: dict[str, Any], yanit: bool) -> None:
     job_id = uuid.uuid4().hex
     with run_state.lock:
         if not run_state.begin(job_id):
-            raise ValueError("Bir model akışı sürüyor; bitince gönder.")
+            raise MesgulHata("Bir model akışı sürüyor; bitince gönder.")
     mark_activity()
     threading.Thread(
         target=gorev_calistir,
@@ -21451,6 +21481,7 @@ def gelen_islem(body: Any) -> dict[str, Any]:
             raise ValueError("Bu görev artık kutuda yok; listeyi yenile.")
         path = inbox / f"{item_id}.md"
         if action == "reddet":
+            GELEN_SIRADA.pop(item_id, None)
             gelen_tasi(path, "reddedildi", "Kullanıcı reddetti.", gorev=item_id)
             GELEN_BEKLEYEN[:] = [i for i in GELEN_BEKLEYEN if i["id"] != item_id]
             return gelen_liste()
@@ -21458,7 +21489,12 @@ def gelen_islem(body: Any) -> dict[str, Any]:
             raise ValueError("Dosya sen baktıktan sonra değişti; listeyi yenile ve yeniden bak.")
         if item["islem"] == "gorev":
             yanit = body.get("yanit")
-            gelen_gonder(item, item["yanit"] if yanit is None else yanit is True)
+            wants_answer = item["yanit"] if yanit is None else yanit is True
+            try:
+                gelen_gonder(item, wants_answer)
+            except MesgulHata:  # başka akış sürüyor: onay sıraya girer, görev kutuda kalır, akış bitince kendiliğinden gider
+                GELEN_SIRADA[item_id] = {"ozet": item["ozet"], "yanit": wants_answer}
+                return gelen_liste()
         else:
             gelen_uygula_ac(item)
         gelen_tasi(path, "islendi")

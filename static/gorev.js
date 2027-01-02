@@ -105,6 +105,10 @@
     const gonder = q(".gorev-gonder");
     const reddet = q(".gorev-reddet");
     gonder.textContent = dugmeYazisi(item);
+    if (item.sirada) {  // onayı verildi, çalışan iş bitince kendiliğinden gidecek: yeniden basmaya gerek yok, Reddet açık kalır
+      gonder.textContent = "Sırada";
+      gonder.disabled = true;
+    }
     gonder.addEventListener("click", () => onayla(item, yanit.checked, [gonder, reddet]));
     reddet.addEventListener("click", () => reddetIs(item, [gonder, reddet]));
     return kart;
@@ -135,7 +139,9 @@
       veri = await api("/api/gelen", { method: "POST", body: JSON.stringify({ islem: "onayla", id: item.id, ozet: item.ozet, yanit }) });
       listeCiz();
       baglarCiz();
-      mesaj(item.islem === "gorev" ? "Gönderildi. Ekip çalışıyor; yanıt bitince köprü klasörüne yazılır." : "Tamam, açıldı.");
+      const sirada = veri.gorevler.some((g) => g.id === item.id && g.sirada);
+      if (sirada) mesaj("Sıraya alındı. Çalışan iş bitince kendiliğinden gönderilir; yanıt köprü klasörüne yazılır.");
+      else mesaj(item.islem === "gorev" ? "Gönderildi. Ekip çalışıyor; yanıt bitince köprü klasörüne yazılır." : "Tamam, açıldı.");
       if (typeof refreshStatus === "function") await refreshStatus();
       if (typeof refreshChat === "function") await refreshChat();
       if (item.islem !== "gorev" && typeof loadAll === "function") await loadAll();
