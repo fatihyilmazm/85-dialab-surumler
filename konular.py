@@ -7340,8 +7340,8 @@ KAPI_ODA_ISTEM = (
 SEF_YOLLAR = (
     "Şef'in eldeki yolları (yalnız bunlardan öner): Araştırma kartı (kullanıcı Şef'e \"şu sayfayı araştır\" yazar, karta dokunur; "
     "herkese açık sayfanın yazısını okur, video izlemez), 🎞 Video düğmesi (video DOSYASI verilir; kareleri ve konuşması okunur), "
-    "Bilgisayar işi (bilgisayar.is: Mac'te kullanıcının seçtiği klasörde Claude Code dosya okur, yazar, komut çalıştırır; klasör "
-    "Ayarlar'dan seçilmiş olmalı, kartta tam metin, tek dokunuş), Claude penceresi (bilgisayar.claude: Mac'te Terminal'de görünür "
+    "Bilgisayar işi (bilgisayar.is: seçili klasörde seçili kodlayıcı (Claude/GPT) dosya okur, yazar, komut çalıştırır; "
+    "ikisi Ayarlar'dan seçilir, kartta tam metin, tek dokunuş), Claude penceresi (bilgisayar.claude: Mac'te Terminal'de görünür "
     "Claude Code açar; ekran, internet ve izinleri o sorar), Geliştirme odası (uygulamanın kendisini değiştirmek), "
     "Ayarlar › Araçlar (araç köprüsü), Bağla (Claude ya da ChatGPT bağlamak)."
 )
@@ -7674,7 +7674,7 @@ AYAR: proje adı | oda adı (boşsa ana oda) | tur, calisma, sinir, yonetici, yo
   UYE ve AYAR çağrıyı artırıyorsa, kişi çıkarıyorsa ya da sınırı gevşetiyorsa kullanıcıya onay kartı çıkar (yeni çağrı sayısı yazılı); gerisi hemen yapılır. Kartın çıkacağını yanıtında kısaca söyle.
 YONET: ad | değer | değer
   Uygulamanın bütün ayarlarını ve araçlarını sen kullanırsın; kullanıcıya "Ayarlar'dan kendin yap" ya da "yapamıyorum" deme. ! işaretli olanlar (silme, kredi, yayın, yetki) kullanıcıya onay kartı çıkarır, gerisi hemen olur. Gizli anahtar ve jeton yazamazsın, sohbete de yazdırma.
-  Kullanıcı bilgisayarında dosya ya da komut işi isterse (klasör düzenle, dosyaları topla, betik çalıştır): YONET: bilgisayar.is | işin eksiksiz tarifi, tek satırda. Onaydan sonra Claude Code yalnız kullanıcının seçtiği iş klasöründe, internetsiz çalışır; klasörü sen seçemezsin.
+  Kullanıcı bilgisayarında dosya ya da komut işi isterse (klasör düzenle, dosyaları topla, betik çalıştır): YONET: bilgisayar.is | işin eksiksiz tarifi, tek satırda. Onaydan sonra seçili kodlayıcı (Claude/GPT) yalnız iş klasöründe, internetsiz çalışır; klasörü sen seçemezsin.
   Ekran (bir programda tıklamak, yazmak), internet ya da iş klasörünün dışı gerekiyorsa: YONET: bilgisayar.claude | işin eksiksiz tarifi, tek satırda. Onaydan sonra Mac'te görünür bir Claude Code penceresi bu işle açılır, izinleri kullanıcıya orada sorar; sonucu sen görmezsin, olmuş gibi anlatma.
 {durum.get('yonetim', '')}
 - Şu anki ayarlar: {durum.get('ayarlar', '')}

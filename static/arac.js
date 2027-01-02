@@ -452,11 +452,26 @@
     kaydet: $("#bilgisayarKaydet"),
     hazir: $("#bilgisayarHazir"),
     kapat: $("#bilgisayarKapat"),
+    motor: $("#bilgisayarMotor"),
+    gpt: $("#bilgisayarGpt"),
   };
+  let bilgisayarKayitli = "";
+
+  function gptSatiri(data) {
+    const gpt = data.gpt || {};
+    if (data.motor !== "gpt") return "Claude yapar. GPT seçersen ChatGPT hakkından düşer.";
+    if (!gpt.kurulu) return "GPT için Codex kurulu değil: Yapay zekâ bağlantıları'ndan bağla.";
+    if (gpt.giris === "girissiz") return "GPT girişi yok: Yapay zekâ bağlantıları'ndan giriş yap.";
+    if (gpt.limit) return "GPT'nin hakkı dolu; açılınca yeniden iste. İş Claude'a geçmez.";
+    return "GPT seçili: Codex kurulu. Her işten önce klasör sınırı denenir; kurulamazsa iş başlamaz.";
+  }
 
   function bilgisayarCiz(data) {
-    bilgisayar.klasor.value = data.klasor || "";
+    bilgisayarKayitli = data.klasor || "";
+    bilgisayar.klasor.value = bilgisayarKayitli;
     bilgisayar.kapat.disabled = !data.klasor;
+    bilgisayar.motor.value = data.motor === "gpt" ? "gpt" : "claude";
+    bilgisayar.gpt.textContent = gptSatiri(data);
     bilgisayar.durum.textContent = data.sorun || (data.klasor ? "Açık. Şef'e işi söyle." : "Kapalı. Bir klasör seç.");
   }
 
@@ -471,7 +486,8 @@
   }
 
   if (bilgisayar.klasor) {
-    bilgisayar.kaydet.addEventListener("click", () => bilgisayarIstek({ islem: "ayar", klasor: bilgisayar.klasor.value }));
+    bilgisayar.kaydet.addEventListener("click", () => bilgisayarIstek({ islem: "ayar", klasor: bilgisayar.klasor.value, motor: bilgisayar.motor.value }));
+    bilgisayar.motor.addEventListener("change", () => bilgisayarIstek({ islem: "ayar", klasor: bilgisayarKayitli, motor: bilgisayar.motor.value }));
     bilgisayar.hazir.addEventListener("click", () => bilgisayarIstek({ islem: "kur" }));
     bilgisayar.kapat.addEventListener("click", () => bilgisayarIstek({ islem: "kapat" }));
   }

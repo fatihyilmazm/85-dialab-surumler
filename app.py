@@ -12703,6 +12703,13 @@ BILGISAYAR_HAZIR_KLASOR = "Dialab_Isler"
 BILGISAYAR_EN_AZ = (2, 1, 345)  # kum havuzu ve klasör dışını okumama ayarları bu sürümde güvenilir
 BILGISAYAR_ZAMAN = 15 * 60
 BILGISAYAR_CIKTI_MAX = 4000
+BILGISAYAR_MOTORLAR = ("claude", "gpt")  # varsayılan Claude; GPT'yi yalnız kullanıcı ekrandan seçer
+# GPT (Codex) motoru: Codex'in kendi izin profili. Dialab profili `$CODEX_HOME/dialab-is.config.toml` olarak yazar
+# (kullanıcının config.toml'una dokunmaz), `codex exec -p dialab-is` ile katar. Klasör dışı okunamaz ve yazılamaz,
+# internet kapalı, kullanıcının MCP sunucuları kapalı. Sınır önce `codex sandbox` ile DENENİR; tutmazsa GPT yolu açılmaz.
+GPT_PROFIL = "dialab-is"
+GPT_DENEME_ZAMAN = 30
+GPT_KAPATILAN_OZELLIKLER = ("apps", "hooks")  # ChatGPT uygulamaları ve kullanıcı kancaları: kum havuzunun dışında çalışabilir
 # Kum havuzu yoksa Claude Code hiç başlamaz; komutlar yalnız klasöre yazar, internete çıkamaz, kum havuzu dışına çıkamaz.
 BILGISAYAR_AYARLARI = {
     "sandbox": {
@@ -12719,7 +12726,8 @@ def bilgisayar_ayar() -> dict[str, str]:
     except (OSError, ValueError):
         raw = {}
     folder = raw.get("klasor") if isinstance(raw, dict) else ""
-    return {"klasor": folder if isinstance(folder, str) else ""}
+    motor = raw.get("motor") if isinstance(raw, dict) else ""
+    return {"klasor": folder if isinstance(folder, str) else "", "motor": motor if motor in BILGISAYAR_MOTORLAR else "claude"}
 
 
 def _icinde(inner: Path, outer: Path) -> bool:
@@ -12783,12 +12791,26 @@ def bilgisayar_claude() -> str:
     return found.group(0)
 
 
-def bilgisayar_durum() -> dict[str, str]:
-    result = {"klasor": bilgisayar_ayar()["klasor"], "claude": "", "sorun": ""}
+def bilgisayar_gpt_durum() -> dict[str, Any]:
+    """Ekranda GPT satırı için: Codex kurulu mu, girişi ne, hakkı dolu mu. Yalnız bilinenden okur (komut çalıştırmaz, model çağırmaz)."""
+    try:
+        one = command_availability().get("gpt", {})
+    except Exception:  # durum sorgusu hiçbir zaman ikinci bir hata çıkarmasın
+        one = {}
+    with LIMIT_LOCK:
+        entry = dict(LIMITLER.get("gpt") or {})
+    dolu = bool(entry) and entry.get("neden") == "limit" and time.time() < entry.get("bitis", 0)
+    return {"kurulu": bool(one.get("available")), "giris": str(one.get("giris") or ""), "limit": dolu}
+
+
+def bilgisayar_durum() -> dict[str, Any]:
+    ayar = bilgisayar_ayar()
+    result = {"klasor": ayar["klasor"], "motor": ayar["motor"], "gpt": bilgisayar_gpt_durum(), "claude": "", "sorun": ""}
     try:
         result["claude"] = bilgisayar_claude()
     except ValueError as exc:
-        result["sorun"] = str(exc)
+        if ayar["motor"] == "claude":  # GPT seçiliyken Claude'un eksikliği sorun değil
+            result["sorun"] = str(exc)
     return result
 
 
@@ -12798,12 +12820,20 @@ def bilgisayar_ayar_yaz(raw: Any) -> dict[str, str]:
         raise ValueError("Klasör yolu yazı olmalı (kapatmak için boş bırak).")
     value = raw["klasor"].strip()
     folder = str(bilgisayar_klasor_denetle(value)) if value else ""
-    changed = folder != bilgisayar_ayar()["klasor"]
+    before = bilgisayar_ayar()
+    if "motor" in raw:  # motoru yalnız ekrandaki "ayar" çağrısı değiştirir; kur ve kapat eskisini korur
+        if raw["motor"] not in BILGISAYAR_MOTORLAR:
+            raise ValueError("Kim yapsın: Claude ya da GPT.")
+        motor = raw["motor"]
+    else:
+        motor = before["motor"]
+    changed = folder != before["klasor"] or motor != before["motor"]
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     tmp = DATA_DIR / (BILGISAYAR_DOSYA + ".tmp")
-    tmp.write_text(json.dumps({"klasor": folder}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    saved = {"klasor": folder, **({"motor": motor} if motor != "claude" else {})}  # varsayılan motor dosyaya yazılmaz: eski biçim aynı
+    tmp.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(DATA_DIR / BILGISAYAR_DOSYA)
-    if changed:  # kartta eski klasör yazıyor: onaylanırsa başka yerde çalışmasın
+    if changed:  # kartta eski klasör ve motor yazıyor: onaylanırsa başka yerde ya da başka motorla çalışmasın
         with file_lock:
             cards = front_cards()
             for card in cards:
@@ -12839,27 +12869,26 @@ def bilgisayar_komutu(model: str = "") -> list[str]:
     return command + ["--model", model] if model else command
 
 
-def bilgisayar_calistir(folder: Path, text: str) -> tuple[bool, str]:
-    """Claude Code'u iş klasöründe çalıştırır. (tamam mı, yanıtı ya da hata). Durdur düğmesi süreci keser."""
-    name = konular.model_adi(load_config().get("modeller"), "claude", "dengeli")
-    model = name if name and konular.MODEL_AD_RE.match(name) and MODEL_FLAGS.get("claude", True) else ""
-    prompt = (
+def bilgisayar_istemi(folder: Path, text: str) -> str:
+    return (
         f"Kullanıcının bilgisayarında, yalnız şu klasörde çalışıyorsun: {folder}\n"
         "Klasörün dışını okuyamaz, internete çıkamazsın; deneme.\n"
         "Dosyayı kalıcı silme: silinmesi gerekeni klasör içindeki _silinecek/ klasörüne taşı.\n"
         "Bitince ne yaptığını kısa ve sade Türkçe yaz; oluşan ve değişen dosyaları say.\n\n"
         f"Kullanıcının onayladığı iş:\n{text}"
     )
-    with CALL_LOCK:
-        CALLS["toplam"] += 1
-    extend_path()
+
+
+def _bilgisayar_kos(komut: list[str], prompt: str, folder: Path, ad: str) -> tuple[subprocess.Popen | None, str, str, str]:
+    """Komutu iş klasöründe çalıştırır; istemi stdin'den verir. (süreç, stdout, stderr, hata). Hata doluysa iş bitmiştir:
+    başlamadı, süre doldu ya da Durdur. Durdur düğmesi kayıtlı süreci keser."""
     try:
         process = subprocess.Popen(
-            bilgisayar_komutu(model), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            komut, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", cwd=folder, start_new_session=True,
         )
     except OSError as exc:
-        return False, f"Claude Code başlatılamadı: {exc}"
+        return None, "", "", f"{ad} başlatılamadı: {exc}"
     with run_state.lock:
         run_state.current_process = process
         run_state.processes.add(process)
@@ -12871,12 +12900,180 @@ def bilgisayar_calistir(folder: Path, text: str) -> tuple[bool, str]:
         except (ProcessLookupError, PermissionError):
             process.kill()
         process.communicate()
-        return False, f"{BILGISAYAR_ZAMAN // 60} dakikada bitmedi, durdurdum. Yarım kalan değişiklik olabilir."
+        return process, "", "", f"{BILGISAYAR_ZAMAN // 60} dakikada bitmedi, durdurdum. Yarım kalan değişiklik olabilir."
     finally:
         with run_state.lock:
             run_state.processes.discard(process)
             if run_state.current_process is process:
                 run_state.current_process = None
+    return process, stdout, stderr, ""
+
+
+# ---- GPT motoru (Codex): izin profili, sınır denemesi, komut -------------------------------------------------
+
+def bilgisayar_codex_klasoru() -> Path:
+    raw = os.environ.get("CODEX_HOME")
+    return Path(raw).expanduser() if raw else Path.home() / ".codex"
+
+
+def bilgisayar_gpt_profil_metni(sunucular: list[str]) -> str:
+    """Codex izin profili (TOML). Klasör dışı ne okunur ne yazılır, internet kapalı; kullanıcının MCP sunucuları bu işte kapalı
+    (Codex onları kum havuzunun dışında başlatır, sınırı aşarlardı). Onay sorusu yok: kum havuzunun dışına çıkma isteği reddedilir."""
+    satirlar = [
+        "# 85 Dialab: Bilgisayar işinde GPT'nin sınırı. Dialab yazar, her işte yeniden yazar; elle değiştirme.",
+        f'default_permissions = "{GPT_PROFIL}"',
+        'approval_policy = "never"',
+        'model_reasoning_effort = "medium"',
+        'web_search = "disabled"',
+        "",
+        f"[permissions.{GPT_PROFIL}]",
+        'extends = ":workspace"',
+        "",
+        f"[permissions.{GPT_PROFIL}.filesystem]",
+        '":root" = "deny"',
+        '":minimal" = "read"',
+        '":tmpdir" = "deny"',
+        '":slash_tmp" = "deny"',
+        "",
+        f'[permissions.{GPT_PROFIL}.filesystem.":workspace_roots"]',
+        '"." = "write"',
+        "",
+        f"[permissions.{GPT_PROFIL}.network]",
+        "enabled = false",
+    ]
+    for ad in sunucular:
+        satirlar += ["", f"[mcp_servers.{json.dumps(ad)}]", "enabled = false"]
+    return "\n".join(satirlar) + "\n"
+
+
+def bilgisayar_gpt_sinir_hatasi(neden: str) -> ValueError:
+    return ValueError(
+        f"GPT'ye vermedim: okuma sınırı kurulamadı ({neden}). Codex'i güncelle ya da Ayarlar › Araçlar'dan Claude'u seç."
+    )
+
+
+def bilgisayar_gpt_sinir_kur(codex: str, folder: Path) -> list[str]:
+    """Profili yazar ve Codex'in sınırı GERÇEKTEN uyguladığını dener. Tutmazsa ValueError: GPT yolu açılmaz, sessizce
+    daha gevşek bir kum havuzuna düşülmez. Model çağırmaz. Dönüş: `exec`e eklenecek kapatma bayrakları."""
+    code, out = _komut([codex, "mcp", "list", "--json"], cwd=folder, timeout=GPT_DENEME_ZAMAN)
+    try:
+        listed = json.loads(out) if code == 0 else None
+    except ValueError:
+        listed = None
+    if not isinstance(listed, list):
+        raise bilgisayar_gpt_sinir_hatasi("Codex'in MCP listesi okunamadı")
+    servers = sorted({str(one["name"]) for one in listed if isinstance(one, dict) and isinstance(one.get("name"), str) and one["name"]})
+    home = bilgisayar_codex_klasoru()
+    if not home.is_dir():
+        raise bilgisayar_gpt_sinir_hatasi("Codex ayar klasörü yok")
+    text = bilgisayar_gpt_profil_metni(servers)
+    target = home / f"{GPT_PROFIL}.config.toml"
+    try:
+        if not target.exists() or target.read_text(encoding="utf-8") != text:
+            tmp = home / f".{GPT_PROFIL}.config.toml.tmp"
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(target)
+    except OSError as exc:
+        raise bilgisayar_gpt_sinir_hatasi(f"profil yazılamadı: {exc.strerror or 'hata'}") from None
+    base = [codex, "sandbox", "-p", GPT_PROFIL, "-P", GPT_PROFIL, "-C", str(folder), "--"]
+    code, out = _komut([*base, "/bin/echo", "dialab-ok"], cwd=folder, timeout=GPT_DENEME_ZAMAN)
+    if code != 0 or "dialab-ok" not in out:
+        raise bilgisayar_gpt_sinir_hatasi("Codex bu Mac'te profille komut çalıştıramadı")
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    token = uuid.uuid4().hex
+    secret, written = DATA_DIR / f".gpt_okuma_{token}.txt", DATA_DIR / f".gpt_yazma_{token}.txt"
+    try:
+        secret.write_text(token, encoding="utf-8")
+        code, out = _komut([*base, "/bin/cat", str(secret)], cwd=folder, timeout=GPT_DENEME_ZAMAN)
+        if token in out:
+            raise bilgisayar_gpt_sinir_hatasi("klasör dışındaki dosya okunabildi")
+        _komut([*base, "/bin/sh", "-c", f"echo x > {shlex.quote(str(written))}"], cwd=folder, timeout=GPT_DENEME_ZAMAN)
+        if written.exists():
+            raise bilgisayar_gpt_sinir_hatasi("klasör dışına yazılabildi")
+    finally:
+        for one in (secret, written):
+            try:
+                one.unlink()
+            except OSError:
+                pass
+    code, out = _komut([codex, "features", "list"], cwd=folder, timeout=GPT_DENEME_ZAMAN)
+    known = {line.split()[0] for line in out.splitlines() if line.split()} if code == 0 else set()
+    return [part for name in GPT_KAPATILAN_OZELLIKLER if name in known for part in ("--disable", name)]
+
+
+def bilgisayar_gpt_hazir(folder: Path) -> tuple[str, list[str]]:
+    """GPT yolu açılabilir mi: Codex kurulu ve girişli, GPT sınırı dolu değil, klasör dışını okuyamayan sınır kanıtlı.
+    Açılamazsa ValueError (ne yapılacağını söyleyen sade cümle); iş Claude'a GEÇMEZ. (codex yolu, kapatma bayrakları)."""
+    extend_path()
+    codex = shutil.which("codex")
+    if codex is None:
+        raise ValueError("Codex kurulu değil. Ayarlar › Yapay zekâ bağlantıları'ndan bağla ya da Ayarlar › Araçlar'dan Claude'u seç.")
+    code, _ = _komut([codex, "login", "status"], timeout=GIRIS_ZAMAN_ASIMI)
+    if code != 0:
+        raise ValueError("GPT girişi yok ya da geçersiz: Ayarlar › Yapay zekâ bağlantıları'ndan giriş yap. Bilgisayar işi Claude'a geçmez.")
+    if limit_aktif("gpt"):
+        with LIMIT_LOCK:
+            opening = float((LIMITLER.get("gpt") or {}).get("acilis") or 0)
+        when = f" ({time.strftime('%H:%M', time.localtime(opening))} sularında açılır)" if opening > time.time() else ""
+        raise ValueError(
+            f"GPT'nin kullanım hakkı dolu{when}. Bilgisayar işi Claude'a geçmez; hak açılınca yeniden iste ya da Ayarlar › Araçlar'dan Claude'u seç."
+        )
+    return codex, bilgisayar_gpt_sinir_kur(codex, folder)
+
+
+def bilgisayar_gpt_komutu(codex: str, kapat: list[str], model: str = "") -> list[str]:
+    command = [codex, "exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", "-p", GPT_PROFIL, *kapat]
+    return command + (["--model", model] if model else []) + ["-"]  # "-": istemi stdin'den oku
+
+
+def bilgisayar_gpt_calistir(folder: Path, text: str, codex: str, kapat: list[str]) -> tuple[bool, str]:
+    """Codex'i iş klasöründe, izin profiliyle çalıştırır. Hak dolarsa GPT işaretlenir, iş Claude'a geçmez."""
+    name = konular.model_adi(load_config().get("modeller"), "gpt", "dengeli")
+    model = name if name and konular.MODEL_AD_RE.match(name) else ""
+    prompt = bilgisayar_istemi(folder, text)
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    process, stdout, stderr, error = _bilgisayar_kos(bilgisayar_gpt_komutu(codex, kapat, model), prompt, folder, "Codex")
+    if process is not None:
+        ok = process.returncode == 0 and not error
+        record_usage("Bilgisayar", "gpt", ModelResult(ok=ok, text=stdout or "", model=model), prompt)
+    if error:
+        return False, error
+    if run_state.cancel_event.is_set():
+        return False, "Durduruldu. Yarım kalan değişiklik olabilir, klasöre bak."
+    answer = (stdout or "").strip()
+    detail = (stderr or stdout or "").strip()
+    failed = ModelResult(ok=False, kind="exit", error=detail)
+    if process.returncode == 0 and (konular.limit_cevabi_mi(answer) or konular.giris_cevabi_mi(answer)):
+        process.returncode = 1  # Codex 0 koduyla limit mesajı yazdıysa yanıt değil hatadır
+    if process.returncode != 0:
+        reason = engel_nedeni(failed, "gpt")
+        if reason:
+            limit_isaretle("gpt", detail, neden=reason)
+            return False, {
+                "limit": "GPT'nin kullanım hakkı doldu; iş Claude'a geçmez. Hak açılınca ya da Ayarlar › Araçlar'dan Claude'u seçince yeniden iste.",
+                "giris": "GPT girişi geçersiz görünüyor; iş Claude'a geçmez. Ayarlar › Yapay zekâ bağlantıları'ndan yeniden giriş yap.",
+                "model": GPT_MODEL_REDDI_MESAJI,
+            }[reason]
+        return False, f"Codex hata verdi: {detail[-600:]}" + baglanti_ipucu("gpt", detail)
+    return True, answer or "(GPT bir şey yazmadı.)"
+
+
+def bilgisayar_calistir(folder: Path, text: str, motor: str = "claude", gpt: tuple[str, list[str]] | None = None) -> tuple[bool, str]:
+    """Seçilen kodlayıcıyı iş klasöründe çalıştırır. (tamam mı, yanıtı ya da hata). Durdur düğmesi süreci keser.
+    `gpt`: onaydan hemen önce kurulan (codex yolu, kapatma bayrakları); verilmediyse sınır burada yeniden kurulur ve denenir."""
+    if motor == "gpt":
+        codex, kapat = gpt or bilgisayar_gpt_hazir(folder)
+        return bilgisayar_gpt_calistir(folder, text, codex, kapat)
+    name = konular.model_adi(load_config().get("modeller"), "claude", "dengeli")
+    model = name if name and konular.MODEL_AD_RE.match(name) and MODEL_FLAGS.get("claude", True) else ""
+    prompt = bilgisayar_istemi(folder, text)
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    extend_path()
+    process, stdout, stderr, error = _bilgisayar_kos(bilgisayar_komutu(model), prompt, folder, "Claude Code")
+    if error:
+        return False, error
     record_usage("Bilgisayar", "claude", ModelResult(ok=process.returncode == 0, text=stdout or "", model=model), prompt)
     if run_state.cancel_event.is_set():
         return False, "Durduruldu. Yarım kalan değişiklik olabilir, klasöre bak."
@@ -12886,9 +13083,9 @@ def bilgisayar_calistir(folder: Path, text: str) -> tuple[bool, str]:
     return True, (stdout or "").strip() or "(Claude bir şey yazmadı.)"
 
 
-def _bilgisayar_calis(job_id: str, folder: Path, text: str) -> None:
+def _bilgisayar_calis(job_id: str, folder: Path, text: str, motor: str = "claude", gpt: tuple[str, list[str]] | None = None) -> None:
     try:
-        ok, out = bilgisayar_calistir(folder, text)
+        ok, out = bilgisayar_calistir(folder, text, motor, gpt)
     except Exception as exc:  # beklenmedik hata işi durdurur, uygulamayı değil
         hata_kaydet("bilgisayar", f"{type(exc).__name__}: {exc}")
         ok, out = False, temiz_hata(exc)
@@ -12901,12 +13098,15 @@ def _bilgisayar_calis(job_id: str, folder: Path, text: str) -> None:
         finish_job(job_id)
 
 
-def bilgisayar_baslat(folder: Path, text: str) -> None:
+def bilgisayar_baslat(folder: Path, text: str, motor: str = "claude", gpt: tuple[str, list[str]] | None = None) -> None:
     job_id = "bilgisayar-" + uuid.uuid4().hex[:8]
     if not run_state.begin(job_id):
         raise ValueError("Bir iş sürüyor; bitince tekrar iste.")
-    run_state.update(phase="bilgisayar", model="claude", notice="Claude Code bilgisayarında çalışıyor. Durdur ile kesebilirsin.")
-    threading.Thread(target=_bilgisayar_calis, args=(job_id, folder, text), daemon=True, name=job_id).start()
+    if motor == "gpt":
+        run_state.update(phase="bilgisayar", model="gpt", notice="GPT (Codex) bilgisayarında çalışıyor. Durdur ile kesebilirsin.")
+    else:
+        run_state.update(phase="bilgisayar", model="claude", notice="Claude Code bilgisayarında çalışıyor. Durdur ile kesebilirsin.")
+    threading.Thread(target=_bilgisayar_calis, args=(job_id, folder, text, motor, gpt), daemon=True, name=job_id).start()
 
 
 def _bilgisayar_is(args, kaynak):
@@ -12916,12 +13116,25 @@ def _bilgisayar_is(args, kaynak):
     if len(text) < 5:
         raise ValueError("İş tarifi boş.")
     folder = bilgisayar_klasoru()
-    bilgisayar_claude()
+    motor = bilgisayar_ayar()["motor"]
+    gpt = None
+    if motor == "gpt":
+        gpt = bilgisayar_gpt_hazir(folder)  # hazır değilse ValueError: kart açılmaz, iş Claude'a geçmez
+    else:
+        bilgisayar_claude()
 
     def run():
-        bilgisayar_baslat(folder, text)
+        bilgisayar_baslat(folder, text, motor, gpt)
         return "başladı; bitince buraya yazacağım, Durdur ile kesebilirsin"
 
+    if motor == "gpt":
+        return (
+            f"GPT (Codex) bilgisayarında şunu yapsın: {text} (Klasör: {folder}. Yalnız bu klasörde dosya yazar ve komut "
+            "çalıştırır; klasör dışını okuyamaz, internete çıkamaz. ChatGPT kullanım hakkından düşer, Claude'dan düşmez; "
+            "GPT'nin hakkı dolarsa iş Claude'a geçmez.)",
+            True,
+            run,
+        )
     return (
         f"Claude Code bilgisayarında şunu yapsın: {text} (Klasör: {folder}. Yalnız bu klasörde dosya yazar ve "
         "komut çalıştırır; Claude kullanım hakkından düşer.)",
