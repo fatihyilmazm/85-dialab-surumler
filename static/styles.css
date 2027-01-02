@@ -568,6 +568,9 @@ kbd { padding: 1px 4px; border: 1px solid #3a423c; border-radius: 4px; backgroun
 .settings-group h3 { margin: 0 0 12px; font-size: 12px; }
 .settings-group .field { margin-bottom: 14px; }
 .settings-group select:disabled { opacity: 0.45; }
+.gel-sira { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.gel-sira li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.gel-sira li span { overflow-wrap: anywhere; }
 .model-names { padding-bottom: 14px; }
 .model-names summary { cursor: pointer; color: #dce0db; font-size: 12px; font-weight: 700; }
 .model-names[open] summary { margin-bottom: 10px; }

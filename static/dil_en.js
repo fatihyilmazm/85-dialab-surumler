@@ -119,7 +119,7 @@ window.DIL_EN = {
 "Kartsız (Onaysız)": "Cardless (No approval)",
 "Sohbeti paylaşılan": "Chat-shared",
 "Bekleyen görev": "Waiting tasks",
-"Bekleyen bir iş var: önce onu yayınla ya da Geliştirici'de kapat.": "There is a waiting job: publish it first or close it in the Developer panel.",
+"Bekleyen bir iş var: önce onu yayınla ya da Geliştirici'de kapat; sıradaki iş ondan sonra başlar.": "There is a waiting job: publish it first or close it in the Developer panel; the next job in line starts after that.",
 "Oda ve proje açabilir": "Can open rooms and projects",
 "Ayar değiştirebilir": "Can change settings",
 "Telsiz defteri": "Radio ledger",
@@ -3532,7 +3532,19 @@ window.DIL_EN = {
 "Karar": "Decision",
 "Olgu": "Fact",
 "Kural": "Rule",
-"Tercih": "Preference"
+"Tercih": "Preference",
+"Sırada": "In line",
+"Sırayı sürdür": "Continue the line",
+"Sıradaki iş başlatılıyor…": "Starting the next job…",
+"Bu işi sıradan çıkarır; metni kaybolmaz, kayıtta kalır.": "Takes this job out of the line; its text is not lost and stays on record.",
+"Bir iş sürerken ya da yayın kartı bekleyen iş varken verdiğin iş reddedilmez: sıraya girer ve sırası gelince kendiliğinden başlar. Bekleyen işin değişikliğine dokunulmaz.": "A job you give while another is running, or while a job is waiting for its publish card, is not refused: it goes into the line and starts by itself when its turn comes. The waiting job's changes are never touched.",
+"Bir iş sürüyor; bitince sıradaki başlar.": "A job is running; the next one starts when it finishes.",
+"Geliştirici kapalı; açınca sıra devam eder.": "The developer is off; the line continues when you turn it on.",
+"Önceki iş bitmedi ya da durduruldu; sıra bekliyor. İşi Kapat'a ya da Sırayı sürdür'e basınca devam eder.": "The previous job did not finish or was stopped; the line is waiting. It continues when you press Close on that job or Continue the line.",
+"Bu iş sırada değil.": "This job is not in the line.",
+"Sırada iş yok.": "There is nothing in the line.",
+"Sıra kaydedilemedi.": "The line could not be saved.",
+"Sıradaki iş şu an başlatılamıyor.": "The next job cannot be started right now."
 },
 "k": {
 "Yerel çağrı {0}/{1}": "Local call {0}/{1}",
@@ -4351,7 +4363,9 @@ window.DIL_EN = {
 "Seçilen: {0} oda": "Selected: {0} room(s)",
 "Seçilen: {0} oda, {1} uzman": "Selected: {0} room(s), {1} expert(s)",
 "En fazla {0} karakter yazabilirsin.": "You can write at most {0} characters.",
-"Filme en çok {0} oda bağlanabilir.": "At most {0} rooms can be linked to a film."
+"Filme en çok {0} oda bağlanabilir.": "At most {0} rooms can be linked to a film.",
+"Sıraya alındı: {0}. sırada. Öncekiler bitince kendiliğinden başlar.": "Added to the line: number {0}. It starts by itself when the ones before it are done.",
+"Sıra dolu (en çok {0} iş). Önce birini kaldır ya da bitmesini bekle.": "The line is full (at most {0} jobs). Remove one first or wait for one to finish."
 },
 "h": {
 "2. Elinde ne var? <small>(birden çok seçebilirsin)</small>": "2. What do you have? <small>(you can pick several)</small>",

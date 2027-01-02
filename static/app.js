@@ -6189,6 +6189,10 @@ const gel = {
   oneri: document.querySelector("#gelOneri"),
   seviye: document.querySelector("#gelSeviye"),
   start: document.querySelector("#gelStart"),
+  sira: document.querySelector("#gelSira"),
+  siraListe: document.querySelector("#gelSiraListe"),
+  siraNeden: document.querySelector("#gelSiraNeden"),
+  siraSurdur: document.querySelector("#gelSiraSurdur"),
   job: document.querySelector("#gelJob"),
   jobTitle: document.querySelector("#gelJobTitle"),
   jobState: document.querySelector("#gelJobState"),
@@ -6252,6 +6256,27 @@ function renderGelChecks(items) {
   }
 }
 
+function renderGelSira(data) {
+  const list = data.sira || [];
+  gel.sira.hidden = !list.length;
+  gel.siraListe.replaceChildren();
+  for (const item of list) {
+    const li = document.createElement("li");
+    const title = document.createElement("span");
+    title.textContent = item.baslik || "İş";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "ghost-button small";
+    remove.textContent = "Kaldır";
+    remove.title = DIL.t("Bu işi sıradan çıkarır; metni kaybolmaz, kayıtta kalır.");
+    remove.addEventListener("click", () => gelPost({ islem: "sira_kaldir", id: item.id }));
+    li.append(title, remove);
+    gel.siraListe.append(li);
+  }
+  gel.siraNeden.textContent = data.sira_neden || "";
+  gel.siraSurdur.hidden = !data.sira_surdur;
+}
+
 function renderGel(data) {
   const set = data.ayar || {};
   gel.open.checked = Boolean(set.acik);
@@ -6262,7 +6287,8 @@ function renderGel(data) {
   window.gelistirici = { acik: Boolean(set.acik) };
   const job = data.is;
   gel.job.hidden = !job;
-  gel.start.disabled = Boolean(data.calisiyor) || !set.acik;
+  gel.start.disabled = !set.acik; // iş sürerken de verilebilir: sıraya girer ve sırası gelince kendiliğinden başlar
+  renderGelSira(data);
   if (!job) return;
   const running = GEL_CALISAN.includes(job.durum);
   gel.jobTitle.textContent = job.baslik || "İş";
@@ -6354,8 +6380,12 @@ gel.yayin.addEventListener("change", () => gelPost({ islem: "ayar", yayin: gel.y
 gel.check.addEventListener("click", () => gelPost({ islem: "kontrol" }, "Bakıyor…"));
 gel.start.addEventListener("click", async () => {
   const data = await gelPost({ islem: "baslat", oneri: gel.oneri.value, seviye: gel.seviye.value }, "Başlatılıyor…");
-  if (data) gel.oneri.value = "";
+  if (data) {
+    gel.oneri.value = "";
+    if (data.mesaj) gelSay(data.mesaj); // sıraya alındıysa kaçıncı sırada olduğu
+  }
 });
+gel.siraSurdur.addEventListener("click", () => gelPost({ islem: "sira_surdur" }, "Sıradaki iş başlatılıyor…"));
 gel.publish.addEventListener("click", () => gelPost({ islem: "yayinla" }, "Yayınlanıyor…"));
 gel.force.addEventListener("click", () => {
   if (window.confirm(DIL.t("Sorulan şeylere rağmen yayınlansın mı? Yayın herkesin güncellemesine gider."))) {

@@ -2052,6 +2052,15 @@
           </div>
         </div>
 
+        <div id="gelSira" class="settings-group" hidden>
+          <h3>Sırada</h3>
+          <ul id="gelSiraListe" class="gel-sira"></ul>
+          <p id="gelSiraNeden" class="field-hint"></p>
+          <div class="clean-actions">
+            <button id="gelSiraSurdur" type="button" class="ghost-button small" hidden>Sırayı sürdür</button>
+          </div>
+        </div>
+
         <div class="settings-group">
           <h3>Yeni iş</h3>
           <textarea id="gelOneri" rows="6" maxlength="4000" placeholder="Geliştirme odasındaki öneriyi buraya koy (odadaki cevabın altındaki Geliştiriciye ver düğmesi kendiliğinden koyar)." aria-label="Yapılacak iş"></textarea>
@@ -2065,6 +2074,7 @@
             </select>
           </label>
           <p class="field-hint">Maliyet: 1 kodlayıcı çağrısı; testler geçmezse 1 çağrı daha. Testler ve denetim ücretsizdir.</p>
+          <p class="field-hint">Bir iş sürerken ya da yayın kartı bekleyen iş varken verdiğin iş reddedilmez: sıraya girer ve sırası gelince kendiliğinden başlar. Bekleyen işin değişikliğine dokunulmaz.</p>
           <button id="gelStart" type="button" class="primary-button">Geliştiriciye ver</button>
         </div>
 

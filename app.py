@@ -7708,7 +7708,17 @@ def gelistirici_mesgul() -> bool:
 
 
 GEL_GUNCELLEME_ENGEL = "Geliştirici bir işte (kod yazıyor, test koşuyor ya da yayınlıyor). Bitince güncelle ya da Geliştirici'de işi durdur."
-GEL_BEKLEYEN_ENGEL = "Bekleyen bir iş var: önce onu yayınla ya da Geliştirici'de kapat."
+GEL_BEKLEYEN_ENGEL = "Bekleyen bir iş var: önce onu yayınla ya da Geliştirici'de kapat; sıradaki iş ondan sonra başlar."
+# Sıra (2 Oca 2027, kullanıcı sesle: "bir şey geliştiriliyor, ikinci bir düzeltme yapamıyor"): iş sürerken ya da yayın kartı bekleyen iş varken
+# verilen yeni iş reddedilmez, `gelistirici/sira.json` dosyasına sırayla yazılır ve boşalınca kendiliğinden başlar. Bekleyen işin değişikliğine
+# dokunulmaz: sıradaki iş ancak bekleyen iş yayınlanınca ya da kapatılınca (değişikliği önce dalına kaydedilir) başlar.
+GEL_SIRA_MAX = 10
+GEL_SIRA_DOSYA = "sira.json"
+GEL_SIRA_KALDIRILAN_MAX = 20
+GEL_SIRA_DURAKLAT = ("hata", "iptal")  # bu durumdaki işin ardından sıra kendiliğinden gitmez: kullanıcı işi Kapat'ar ya da Sırayı sürdür der
+GEL_SIRA_SURUYOR = "Bir iş sürüyor; bitince sıradaki başlar."
+GEL_SIRA_KAPALI = "Geliştirici kapalı; açınca sıra devam eder."
+GEL_SIRA_DURDU = "Önceki iş bitmedi ya da durduruldu; sıra bekliyor. İşi Kapat'a ya da Sırayı sürdür'e basınca devam eder."
 
 
 def gelistirici_bekleyen() -> dict[str, Any] | None:
@@ -7719,33 +7729,93 @@ def gelistirici_bekleyen() -> dict[str, Any] | None:
 
 
 def gelistirici_durum() -> dict[str, Any]:
+    neden = gelistirici_sira_neden()
     return {
         "ayar": gelistirici_ayar(),
         "is": gelistirici_is_oku(),
         "calisiyor": gelistirici_mesgul(),
         "yayinda": bool(GEL.get("yayin")),
+        "sira": gelistirici_sira(),
+        "sira_neden": neden,
+        "sira_surdur": bool(neden) and neden not in (GEL_SIRA_SURUYOR, GEL_BEKLEYEN_ENGEL, GEL_SIRA_KAPALI),  # "Sırayı sürdür" yalnız sıra durdurulmuşken
     }
 
 
-def gelistirici_baslat(oneri: Any, seviye: Any = "") -> dict[str, Any]:
-    ayar = gelistirici_ayar()
-    if not ayar["acik"]:
-        raise ValueError("Geliştirici kapalı. Önce Geliştirici panelinden aç.")
-    text = oneri.strip() if isinstance(oneri, str) else ""
-    if len(text) < 20:
-        raise ValueError("Öneri çok kısa.")
-    if seviye not in konular.SEVIYE_IDS:
-        raise ValueError("Model seviyesi geçersiz.")
+def _gel_baslik(text: str) -> str:
+    first = next((line.strip(" #*") for line in text.splitlines() if line.strip()), "Öneri")
+    return re.sub(r"^(ÖNERİ|ONERI)\s*:\s*", "", first, flags=re.IGNORECASE)[:100]
+
+
+def _gel_sira_oku() -> dict[str, list[dict[str, Any]]]:
+    """Sıra dosyası: {"sira": [bekleyen işler], "kaldirilan": [kullanıcının sıradan çıkardıkları; metni kaybolmaz]}. Okunamazsa boş."""
+    data: dict[str, list[dict[str, Any]]] = {"sira": [], "kaldirilan": []}
+    try:
+        raw = json.loads((gelistirici_dir() / GEL_SIRA_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return data
+    if not isinstance(raw, dict):
+        return data
+    for key in data:
+        for item in raw.get(key) or []:
+            if not (isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("oneri"), str)) or len(item["oneri"].strip()) < 20:
+                continue
+            data[key].append({
+                "id": item["id"][:16], "oneri": item["oneri"][: konular.GELISTIRICI_ONERI_MAX],
+                "baslik": str(item.get("baslik") or "")[:100] or _gel_baslik(item["oneri"]),
+                "seviye": item["seviye"] if item.get("seviye") in konular.SEVIYE_IDS else "",
+                "kartsiz": item.get("kartsiz") is True, "z": str(item.get("z") or "")[:25],
+            })
+    data["sira"] = data["sira"][:GEL_SIRA_MAX]
+    data["kaldirilan"] = data["kaldirilan"][-GEL_SIRA_KALDIRILAN_MAX:]
+    return data
+
+
+def _gel_sira_yaz(data: dict[str, list[dict[str, Any]]]) -> None:
+    try:
+        gelistirici_dir().mkdir(parents=True, exist_ok=True)
+        atomic_write_json(gelistirici_dir() / GEL_SIRA_DOSYA, data)
+    except OSError:
+        raise ValueError("Sıra kaydedilemedi.") from None
+
+
+def gelistirici_sira() -> list[dict[str, Any]]:
+    """Sırada bekleyen işler (sırayla): kimlik, başlık, köprüden kartsız gelip gelmediği. İşin tam metni ekrana gitmez."""
     with GEL["lock"]:
+        return [{"id": i["id"], "baslik": i["baslik"], "kartsiz": i["kartsiz"]} for i in _gel_sira_oku()["sira"]]
+
+
+def gelistirici_sira_neden() -> str:
+    """Sıra doluysa: baştaki iş şu an neden başlamıyor (boşsa sıra ilerliyor ya da sıra boş)."""
+    with GEL["lock"]:
+        data = _gel_sira_oku()
+        if not data["sira"]:
+            return ""
         if GEL["calisiyor"] or GEL.get("yayin"):
-            raise ValueError("Geliştirici şu an başka bir işte.")
+            return GEL_SIRA_SURUYOR
         if gelistirici_bekleyen():
-            raise ValueError(GEL_BEKLEYEN_ENGEL)
+            return GEL_BEKLEYEN_ENGEL
+        if not gelistirici_ayar()["acik"]:
+            return GEL_SIRA_KAPALI
+        son = gelistirici_is_oku()
+        if son and son.get("durum") in GEL_SIRA_DURAKLAT:
+            return GEL_SIRA_DURDU
+        if data["sira"][0]["kartsiz"]:
+            uygun, neden = gel_kopru_seri_kontrol(data["sira"][0]["oneri"])
+            if not uygun:
+                return f"Sıradaki iş kartsız başlamaz: {neden} Sırayı sürdür'e basarsan yine de başlar."
+        return ""
+
+
+def gelistirici_sira_mesaji(sirada: int) -> str:
+    return f"Sıraya alındı: {sirada}. sırada. Öncekiler bitince kendiliğinden başlar."
+
+
+def _gel_is_baslat(text: str, seviye: str, ayar: dict[str, Any], kimlik: str = "") -> dict[str, Any]:
+    """İş kaydını açar ve işi arka planda başlatır. Boşta olduğu ve bekleyen iş bulunmadığı ÇAĞIRANIN işidir."""
+    with GEL["lock"]:
         level = seviye or konular.gelistirici_boyut(text)
-        first = next((line.strip(" #*") for line in text.splitlines() if line.strip()), "Öneri")
-        title = re.sub(r"^(ÖNERİ|ONERI)\s*:\s*", "", first, flags=re.IGNORECASE)[:100]
         job = {
-            "id": uuid.uuid4().hex[:8], "baslik": title, "oneri": text[: konular.GELISTIRICI_ONERI_MAX],
+            "id": kimlik or uuid.uuid4().hex[:8], "baslik": _gel_baslik(text), "oneri": text[: konular.GELISTIRICI_ONERI_MAX],
             "motor": ayar["motor"], "seviye": level, "yayin": ayar["yayin"], "durum": "hazirlaniyor",
             "adimlar": [], "dal": "", "surum": "", "degisen": [], "sebepler": [], "ozet": "", "cagri": "",
             "veri": "", "pr": "", "hata": "", "deneme": 0,
@@ -7755,6 +7825,104 @@ def gelistirici_baslat(oneri: Any, seviye: Any = "") -> dict[str, Any]:
         _gel_kaydet(job)
     threading.Thread(target=_gel_is, args=(job,), daemon=True).start()
     return job
+
+
+def gelistirici_baslat(oneri: Any, seviye: Any = "", kartsiz: bool = False) -> dict[str, Any]:
+    """Geliştirici boşsa işi hemen başlatır ve iş kaydını döner. Bir iş sürüyorsa, yayın kartı bekleyen iş varsa ya da sırada iş varsa
+    REDDETMEZ: işi sıraya alır ve {"sirada": kaçıncı sırada, ...} döner; sıra boşalınca kendiliğinden başlar. `kartsiz`: köprüden kartsız gelen
+    iş; günlük onaysız hakkı sıraya girerken ayrılır (sıradaki işler hakkı birlikte aşamaz), sıradan çıkarılırsa geri verilir."""
+    ayar = gelistirici_ayar()
+    if not ayar["acik"]:
+        raise ValueError("Geliştirici kapalı. Önce Geliştirici panelinden aç.")
+    text = oneri.strip() if isinstance(oneri, str) else ""
+    if len(text) < 20:
+        raise ValueError("Öneri çok kısa.")
+    if seviye not in konular.SEVIYE_IDS:
+        raise ValueError("Model seviyesi geçersiz.")
+    with GEL["lock"]:
+        data = _gel_sira_oku()
+        if not (GEL["calisiyor"] or GEL.get("yayin") or gelistirici_bekleyen() or data["sira"]):
+            return _gel_is_baslat(text, seviye, ayar)
+        if len(data["sira"]) >= GEL_SIRA_MAX:
+            raise ValueError(f"Sıra dolu (en çok {GEL_SIRA_MAX} iş). Önce birini kaldır ya da bitmesini bekle.")
+        item = {
+            "id": uuid.uuid4().hex[:8], "baslik": _gel_baslik(text), "oneri": text[: konular.GELISTIRICI_ONERI_MAX],
+            "seviye": seviye, "kartsiz": bool(kartsiz), "z": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        data["sira"].append(item)
+        _gel_sira_yaz(data)
+        if kartsiz:
+            gel_kopru_ekle()
+        sirada = len(data["sira"])
+    started = gelistirici_sira_adim()  # boşta ama sırada bekleyen varsa (ör. yayın bitmiş, açık kalmış) baştaki iş başlar
+    if started is not None and started["id"] == item["id"]:
+        return started
+    return {**item, "sirada": sirada}
+
+
+def gelistirici_sira_adim(zorla: bool = False) -> dict[str, Any] | None:
+    """Sıradaki işi başlatır; başlarsa iş kaydını, başlamazsa None döner. Yalnız hiçbir iş sürmüyorsa, yayın kartı bekleyen iş yoksa ve
+    Geliştirici açıksa başlar: bekleyen işin değişikliği ezilmez (`zorla` da bunu aşmaz). Önceki iş "hata" ya da "iptal" ile bittiyse sıra
+    kendiliğinden gitmez (`zorla`: kullanıcı Sırayı sürdür dedi; iş kaydı Kapat'ılınca da sıra ilerler). Köprüden kartsız gelen işin art arda
+    başarısızlık ve aynı tarif kuralı başlarken yeniden bakılır."""
+    ayar = gelistirici_ayar()
+    with GEL["lock"]:
+        if GEL["calisiyor"] or GEL.get("yayin") or gelistirici_bekleyen() or not ayar["acik"]:
+            return None
+        data = _gel_sira_oku()
+        if not data["sira"]:
+            return None
+        if not zorla:
+            son = gelistirici_is_oku()
+            if son and son.get("durum") in GEL_SIRA_DURAKLAT:
+                return None
+            if data["sira"][0]["kartsiz"] and not gel_kopru_seri_kontrol(data["sira"][0]["oneri"])[0]:
+                return None
+        item = data["sira"].pop(0)
+        _gel_sira_yaz(data)
+        job = _gel_is_baslat(item["oneri"], item["seviye"], ayar, item["id"])
+    if item["kartsiz"]:
+        gel_kopru_isaretle(job)  # kodlayıcı sınırı ya da girişi yüzünden hiç başlayamazsa hak iade edilir
+        kopru_yaz(
+            "islem", "Geliştirici işi başladı (onaysız)",
+            f"{item['oneri'][:300]}\n\nSıradan başladı. En çok {GEL_KOPRU_CAGRI} çağrı (günlük onaysız hak sıraya girerken ayrılmıştı). "
+            "Testler ve denetim temizse yayın kipine göre yayınlanır; sonucu ayrıca rapor olarak gelir.",
+            yer="",
+        )
+    return job
+
+
+def _gel_sira_dene() -> None:
+    """Sıra ilerlemesi için kanca: iş, yayın ya da Kapat bitince çağrılır; hiçbir zaman asıl işi bozmaz."""
+    try:
+        gelistirici_sira_adim()
+    except Exception as exc:
+        hata_kaydet("geliştirici", f"Sıradaki iş başlatılamadı: {type(exc).__name__}: {exc}")
+
+
+def gelistirici_sira_kaldir(kimlik: Any) -> None:
+    """Sıradaki işi sıradan çıkarır (kullanıcı vazgeçti). Metni `kaldirilan` listesinde kalır; kartsız işin ayrılan hakkı geri verilir."""
+    with GEL["lock"]:
+        data = _gel_sira_oku()
+        item = next((i for i in data["sira"] if i["id"] == kimlik), None)
+        if item is None:
+            raise ValueError("Bu iş sırada değil.")
+        data["sira"].remove(item)
+        data["kaldirilan"] = (data["kaldirilan"] + [{**item, "z": time.strftime("%Y-%m-%d %H:%M:%S")}])[-GEL_SIRA_KALDIRILAN_MAX:]
+        _gel_sira_yaz(data)
+        if item["kartsiz"]:
+            gel_kopru_geri_ver()
+
+
+def gelistirici_sira_surdur() -> dict[str, Any]:
+    """Kullanıcı "Sırayı sürdür" dedi: önceki iş bitmemiş olsa da baştaki iş başlar; çalışan ya da bekleyen iş varsa başlamaz, nedenini söyler."""
+    with GEL["lock"]:
+        if not _gel_sira_oku()["sira"]:
+            raise ValueError("Sırada iş yok.")
+        job = gelistirici_sira_adim(True)
+        if job is None:
+            raise ValueError(gelistirici_sira_neden() or "Sıradaki iş şu an başlatılamıyor.")
+        return job
 
 
 def _gel_yedegi(hari: set[str]) -> str | None:
@@ -7922,6 +8090,7 @@ def _gel_is(job: dict[str, Any]) -> None:
             except OSError:
                 pass
     vekil_yayin_planla(job)  # denetimde "Model çağrısı artıyor" diye durduysa ve vekil açıksa: tek çağrıyla yayın kararı (arka planda)
+    _gel_sira_dene()  # sırada iş varsa ve bu iş bekleyen bir yayın kartı bırakmadıysa sıradaki başlar
 
 
 def _gel_is_yap(job: dict[str, Any]) -> None:
@@ -8020,6 +8189,7 @@ def gelistirici_yayinla(zorla: bool = False) -> dict[str, Any]:
     finally:
         with GEL["lock"]:
             GEL["yayin"] = False
+        _gel_sira_dene()  # yayınlandıysa bekleyen iş kalmadı: sıradaki başlar (iş thread'inden gelen otomatik yayında iş hâlâ sürüyor sayılır, bir şey olmaz)
 
 
 GEL_SURUM_DOSYALARI = ("VERSION", "SURUM_NOTU.txt", "guncelleme.json", "static/degisiklikler.js")
@@ -8398,6 +8568,7 @@ def gelistirici_vazgec() -> None:
             (gelistirici_dir() / "is.json").unlink()
         except OSError:
             pass
+    _gel_sira_dene()  # kapatılan iş sırayı bekletiyordu (bekleyen, hatalı ya da durdurulmuş iş): sıradaki başlar
 
 
 def project_payload() -> dict[str, Any] | None:
@@ -12139,8 +12310,6 @@ def _gel_baslat(args, kaynak):
     ayar = gelistirici_ayar()
     if not ayar["acik"]:
         raise ValueError("Geliştirici kapalı; önce onu aç (gelistirici.ayar | acik | ac).")
-    if gelistirici_bekleyen():  # kart açılıp onaylandıktan sonra boşa reddedilmesin; sayaç da harcanmaz (plan kurulurken çıkar)
-        raise ValueError(GEL_BEKLEYEN_ENGEL)
     if len(text) < 20:
         raise ValueError("İş tarifi en az 20 karakter olsun.")
     publish = " Testler geçerse sürümü kendisi herkese yayınlar." if ayar["yayin"] == "otomatik" else ""
@@ -12151,8 +12320,21 @@ def _gel_baslat(args, kaynak):
             gel_kopru_haber(why)
 
     def run():
-        job = gelistirici_baslat(text, "")
-        if kaynak == "kopru" and free:  # iş gerçekten başladıysa sayılır (başlayamayan işi saymaz)
+        # Geliştirici meşgulse ya da yayın kartı bekleyen iş varsa iş reddedilmez, sıraya girer (2 Oca 2027); kartsız işin günlük hakkı o zaman ayrılır.
+        kartsiz = kaynak == "kopru" and free
+        job = gelistirici_baslat(text, "", kartsiz=True) if kartsiz else gelistirici_baslat(text, "")
+        sirada = int(job.get("sirada") or 0) if isinstance(job, dict) else 0
+        if sirada:
+            if kartsiz:
+                kopru_yaz(
+                    "islem",
+                    "Geliştirici işi sıraya alındı (onaysız)",
+                    f"{text[:300]}\n\n{sirada}. sırada. Günlük onaysız çağrı hakkından en çok {GEL_KOPRU_CAGRI} çağrı ayrıldı. "
+                    "Sürmekte olan iş bitince ya da bekleyen iş yayınlanınca kendiliğinden başlar; başlayınca ayrıca yazılır.",
+                    yer="",
+                )
+            return f"sıraya alındı ({sirada}. sırada); önceki iş bitince kendiliğinden başlar, durumu Geliştirme odasında"
+        if kartsiz:  # iş gerçekten başladıysa sayılır (başlayamayan işi saymaz)
             say = gel_kopru_ekle()
             gel_kopru_isaretle(job)  # kodlayıcı sınırı ya da girişi yüzünden hiç başlayamazsa hak iade edilir
             kalan = max(0, kopru_baglar()["gunluk"] - gelen_oto_sayac()["cagri"])
@@ -12295,6 +12477,13 @@ def gel_kopru_iade(job: dict[str, Any]) -> None:
         if job.get("iade"):
             return
         job["iade"] = True
+        gel_kopru_geri_ver()
+        _gel_adim(job, job.get("durum") or "hata", "İş başlayamadığı için bugünkü kartsız iş hakkı geri verildi.")
+
+
+def gel_kopru_geri_ver() -> None:
+    """Kartsız işe ayrılan günlük hakkı geri verir (iş sayısı ve onaysız çağrı sayacı). Sıradan çıkarılan ya da başlayamayan iş için."""
+    with GEL["lock"]:
         count = gel_kopru_sayac()
         count["say"] = max(0, count["say"] - 1)
         gel_kopru_yaz(count)
@@ -12303,7 +12492,6 @@ def gel_kopru_iade(job: dict[str, Any]) -> None:
             DATA_DIR / GELEN_OTO_SAYAC,
             {"gun": auto["gun"], "cagri": max(0, auto["cagri"] - GEL_KOPRU_CAGRI), "say": max(0, auto["say"] - 1)},
         )
-        _gel_adim(job, job.get("durum") or "hata", "İş başlayamadığı için bugünkü kartsız iş hakkı geri verildi.")
 
 
 def gel_kopru_haber(why: str) -> None:
@@ -12341,6 +12529,11 @@ def gel_kopru_kartsiz(text: str) -> tuple[bool, str]:
         return False, f"günlük onaysız çağrı sınırı dolacak ({used}/{daily})."
     if daily - used <= daily // GEL_KOPRU_YAVAS_BOLU:
         return False, f"bugünkü onaysız çağrı hakkının çoğu kullanıldı ({used}/{daily}); yeni işler kartta bekler."
+    return gel_kopru_seri_kontrol(text)
+
+
+def gel_kopru_seri_kontrol(text: str) -> tuple[bool, str]:
+    """Kartsız şartın son ikisi (art arda başarısızlık, aynı tarif); sıradaki kartsız işin sırası gelince de yeniden bakılır."""
     count = gel_kopru_sayac()
     if count["art"] >= GEL_KOPRU_ART_ARDA:
         return False, f"son {count['art']} iş üst üste bitmedi; sebebine bakılana kadar yeni işler kartta bekler."
@@ -20947,7 +21140,7 @@ def kopru_durum_metni() -> str:
         if topic.get("gelistirme"):
             if topic["id"] in state["oto"] and state["gunluk"] > 0:
                 lines += ["", "Bu oda uygulamayı ve kodu yönetir. Kullanıcı Onaysız işaretledi: görevin kartsız başlar (çağrı sınırları geçerli). Kodun yazılması ve yayını yine Geliştirici'nin testlerinden, denetiminden ve yayın kipinden geçer; Geliştirici ayarlarını bu yoldan değiştiremezsin.",
-                          f"Küçük bir Geliştirici işini yonet işlemiyle kartsız başlatabilirsin: YONET: gelistirici.baslat | iş tarifi (iş sayısı sınırı yok; tarif en çok {GEL_KOPRU_TARIF_MAX} karakter, her iş en çok {GEL_KOPRU_CAGRI} çağrı). Çağrı hakkı azalınca ve üst üste başarısız işlerden sonra her iş kullanıcının kartını bekler; kart nedenini yazar. Yayında kullanıcıya yine sorulur: silinen dosya, veri biçimi, güvenlik ayarı, korumalı dosya ve kural dosyasından silinen ya da değişen satır (kural dosyasına yalnız satır eklemek beklemez)."]
+                          f"Küçük bir Geliştirici işini yonet işlemiyle kartsız başlatabilirsin: YONET: gelistirici.baslat | iş tarifi (iş sayısı sınırı yok; tarif en çok {GEL_KOPRU_TARIF_MAX} karakter, her iş en çok {GEL_KOPRU_CAGRI} çağrı). Geliştirici meşgulse ya da yayın kartı bekleyen iş varsa işin reddedilmez, sıraya girer ve kendiliğinden başlar. Çağrı hakkı azalınca ve üst üste başarısız işlerden sonra her iş kullanıcının kartını bekler; kart nedenini yazar. Yayında kullanıcıya yine sorulur: silinen dosya, veri biçimi, güvenlik ayarı, korumalı dosya ve kural dosyasından silinen ya da değişen satır (kural dosyasına yalnız satır eklemek beklemez)."]
             else:
                 lines += ["", "Bu oda uygulamayı ve kodu yönetir: kullanıcı Onaysız işaretlemedikçe görevler kullanıcının kart onayını bekler."]
         lines.append("")
@@ -27145,9 +27338,11 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/gelistirici":
             action = body.get("islem") if isinstance(body, dict) else None
+            extra: dict[str, Any] = {}
             try:
                 if action == "ayar":
                     gelistirici_ayar_yaz(body)
+                    _gel_sira_dene()  # kapalıyken bekleyen sıra, açılınca kendiliğinden sürer
                 elif action == "kontrol":
                     self.send_json({**gelistirici_durum(), "kontrol": gelistirici_kontrol()})
                     return
@@ -27155,7 +27350,13 @@ class AppHandler(BaseHTTPRequestHandler):
                     self.send_json({**gelistirici_durum(), "gh": gelistirici_gh_bagla()})
                     return
                 elif action == "baslat":
-                    gelistirici_baslat(body.get("oneri"), body.get("seviye", ""))
+                    sonuc = gelistirici_baslat(body.get("oneri"), body.get("seviye", ""))
+                    if sonuc.get("sirada"):
+                        extra["mesaj"] = gelistirici_sira_mesaji(sonuc["sirada"])
+                elif action == "sira_kaldir":
+                    gelistirici_sira_kaldir(body.get("id"))
+                elif action == "sira_surdur":
+                    gelistirici_sira_surdur()
                 elif action == "yayinla":
                     gelistirici_yayinla(body.get("zorla") is True)
                 elif action == "iptal":
@@ -27167,7 +27368,7 @@ class AppHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
-            self.send_json(gelistirici_durum())
+            self.send_json({**gelistirici_durum(), **extra})
             return
 
         if path == "/api/resolve":
