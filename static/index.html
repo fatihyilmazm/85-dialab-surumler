@@ -37,6 +37,13 @@
           <button id="gorevAc" type="button" class="update-now">Bak</button>
         </span>
       </div>
+      <div id="bildirimSerit" class="update-bar gorev-bar" role="status" hidden>
+        <span>Bildirime tıklayınca sohbete gitsin</span>
+        <span class="update-actions">
+          <button id="bildirimSeritAc" type="button" class="update-now">Aç</button>
+          <button id="bildirimSeritSonra" type="button" class="ghost-button small">Şimdi değil</button>
+        </span>
+      </div>
       <button id="sideAi" class="side-ai" type="button" title="Yapay zekâ bağlantıları: ayrıntı ve Bağla" hidden>
         <span class="side-ai-head">Yapay zekâ bağlantıları</span>
         <span id="sideAiList" class="side-ai-list"></span>
@@ -1120,6 +1127,15 @@
             <span class="check-line"><input id="notifyOn" type="checkbox" /> İş bitince Mac bildirimi göster</span>
             <small>Sayfaya bakarken gösterilmez. Onay beklerken ve yönetici sana soru bıraktığında da haber verir. Bütün odalarda aynıdır.</small>
           </label>
+          <div class="as-row">
+            <div>
+              <b>Tıklanabilir bildirim</b>
+              <small>Bildirime tıklayınca Dialab ilgili sohbeti açar; onay bildirimlerinde kısa yanıt düğmeleri de çıkar. Tarayıcı bir kez izin ister. Model çağırmaz, kredi harcamaz.</small>
+              <small id="bildirimDurum" class="as-note" role="status"></small>
+              <small id="bildirimDenemeSonuc" class="as-note" role="status"></small>
+            </div>
+            <span class="as-value"><button type="button" id="bildirimAc" class="ghost-button small">Aç</button> <button type="button" id="bildirimDene" class="ghost-button small">Deneme bildirimi</button></span>
+          </div>
           </section>
 
           <section class="as-sec" data-sec="baglanti" data-title="Yapay zekâ bağlantıları" hidden>

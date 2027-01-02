@@ -130,6 +130,13 @@ const ui = {
   usageTotals: document.querySelector("#usageTotals"),
   usageAcilis: document.querySelector("#usageAcilis"),
   notifyOn: document.querySelector("#notifyOn"),
+  bildirimSerit: document.querySelector("#bildirimSerit"),
+  bildirimSeritAc: document.querySelector("#bildirimSeritAc"),
+  bildirimSeritSonra: document.querySelector("#bildirimSeritSonra"),
+  bildirimDurum: document.querySelector("#bildirimDurum"),
+  bildirimDenemeSonuc: document.querySelector("#bildirimDenemeSonuc"),
+  bildirimAc: document.querySelector("#bildirimAc"),
+  bildirimDene: document.querySelector("#bildirimDene"),
   modelNames: document.querySelector("#modelNames"),
   chatPanel: document.querySelector("#chatPanel"),
   sadeBar: document.querySelector("#sadeBar"),
@@ -3420,6 +3427,7 @@ function renderConfig(config) {
   for (const [model, box] of Object.entries(ui.yedek)) box.checked = (config.yedek || {})[model] !== false;
   ui.capInput.value = config.sinir || 0;
   ui.notifyOn.checked = config.bildirim !== false;
+  bildirimDurumYaz();
   document.querySelector("#lengthSelect").value = config.uzunluk || "kisa";
   renderModelNames(config.modeller);
   for (const [model, { level }] of Object.entries(modelBlocks)) fillLevelSelect(level, (config.seviye || {})[model] || "");
@@ -3864,9 +3872,151 @@ function pageVisible() {
   return document.visibilityState === "visible" && document.hasFocus() ? 1 : 0;
 }
 
+// ---- Tıklanabilir bildirim ----
+// Eski yol (osascript) bildirimi Script Editor adına gösterir, tıklanınca Script Editor açılır. Tarayıcı izin verdiyse sunucu bildirim
+// metnini bu sayfaya yollar (durum sorgusunda `bildirimler`), sayfa burada gösterir: tıklayınca ilgili sohbet açılır (static/bildirim_sw.js).
+// Onay bildirimlerinde en çok iki düğme çıkar ve yalnız çağrı sayısını artırmayan seçimleri taşır (sunucu da yalnız bunları kabul eder).
+// İzin yalnız kullanıcının dokunuşuyla (şerit ya da Ayarlar > Bildirimler) istenir. Model çağrısı yok, kredi harcamaz.
+const BILDIRIM_SONRA_KEY = "dialab.bildirimSonra";
+let bildirimKayit = null; // service worker kaydı (yoksa düğmesiz yalın bildirim)
+
+function bildirimDestekli() {
+  return "Notification" in window;
+}
+
+function bildirimHazir() {
+  return bildirimDestekli() && Notification.permission === "granted";
+}
+
+async function bildirimKur() {
+  if (!bildirimHazir() || bildirimKayit || !("serviceWorker" in navigator)) return;
+  try {
+    bildirimKayit = await navigator.serviceWorker.register("/bildirim_sw.js");
+    await navigator.serviceWorker.ready;
+  } catch {
+    bildirimKayit = null; // worker kurulamadıysa düğmesiz yalın bildirim gösterilir
+  }
+}
+
+function bildirimSonraSecildi() {
+  try {
+    return window.localStorage.getItem(BILDIRIM_SONRA_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+// Şerit yalnız izin henüz sorulmamışsa, bildirim ayarı açıksa ve "Şimdi değil" denmediyse görünür; Ayarlar satırı hep durumu yazar.
+function bildirimDurumYaz() {
+  const izin = bildirimDestekli() ? Notification.permission : "yok";
+  ui.bildirimSerit.hidden = !(izin === "default" && ui.notifyOn.checked && !bildirimSonraSecildi());
+  ui.bildirimAc.hidden = izin !== "default";
+  ui.bildirimDene.disabled = false;
+  ui.bildirimDurum.textContent = DIL.t(
+    izin === "granted"
+      ? "Açık: bildirime tıklayınca ilgili sohbet açılır."
+      : izin === "denied"
+        ? "İzin verilmedi: tarayıcının site ayarlarından bu adrese bildirim iznini aç."
+        : izin === "yok"
+          ? "Bu tarayıcı desteklemiyor: bildirim eskisi gibi gelir, tıklayınca sohbete gitmez."
+          : "Henüz kapalı: Aç'a bas, tarayıcı sorunca İzin Ver de."
+  );
+}
+
+async function bildirimIzinIste() {
+  if (!bildirimDestekli()) return;
+  try {
+    if (Notification.permission === "default") await Notification.requestPermission();
+  } catch {
+    /* eski tarayıcılar: izin sorusu açılmadı, durum aşağıda yazılır */
+  }
+  await bildirimKur();
+  bildirimDurumYaz();
+}
+
+// En çok tarayıcının izin verdiği kadar düğme; yalnız çağrı sayısını artırmayan seçimler.
+function bildirimDugmeleri(ask) {
+  const liste = [];
+  if (ask.tur === "ok") {
+    liste.push({ action: "evet", title: DIL.t("Devam et · 1 çağrı") }, { action: "hayir", title: DIL.t("Atla") });
+  } else if (ask.toplam) {
+    const kisa = Array.isArray(ask.kisa) ? ask.kisa : [];
+    if (kisa.length) liste.push({ action: "kis", title: DIL.t("Sınıra indir · {0} çağrı", kisa.length + (ask.yonetici ? 1 : 0)) });
+    liste.push({ action: "hayir", title: DIL.t("Vazgeç") });
+  } else {
+    liste.push({ action: "hayir", title: DIL.t("Vazgeç") });
+  }
+  return liste.slice(0, Math.max(0, Number(Notification.maxActions) || 0));
+}
+
+async function bildirimGoster(item, status) {
+  if (!bildirimHazir() || !item || !item.metin) return;
+  const ask = item.onay && status && status.phase === "onay" && status.onay ? status.onay : null;
+  if (item.onay && !ask) return; // onay arada cevaplandı: geç kalmış "onayın bekleniyor" gösterilmez
+  const baslik = ask ? `${DIL.t("85 Dialab")} · ${DIL.t("Onayın bekleniyor")}` : DIL.t("85 Dialab");
+  const etiket = ask ? `dialab-onay-${ask.id}` : `dialab-${item.id}`;
+  if (bildirimKayit) {
+    await bildirimKayit.showNotification(baslik, {
+      body: item.metin,
+      tag: etiket,
+      requireInteraction: Boolean(ask),
+      actions: ask ? bildirimDugmeleri(ask) : [],
+      data: {
+        konu: item.konu,
+        oda: item.oda,
+        onay: ask ? ask.id : "",
+        eski: DIL.t("Bu onay eskimiş ya da başka yerden verilmiş."),
+        olmadi: DIL.t("Onay iletilemedi; Dialab sayfasından ver."),
+      },
+    });
+    return;
+  }
+  const yalin = new Notification(baslik, { body: item.metin, tag: etiket });
+  yalin.onclick = () => {
+    window.focus();
+    if (item.konu && item.oda) topicAction({ islem: "sec", konu: item.konu, oda: item.oda });
+    yalin.close();
+  };
+}
+
+ui.bildirimSeritAc.addEventListener("click", () => bildirimIzinIste());
+ui.bildirimAc.addEventListener("click", () => bildirimIzinIste());
+ui.bildirimSeritSonra.addEventListener("click", () => {
+  try {
+    window.localStorage.setItem(BILDIRIM_SONRA_KEY, "1");
+  } catch {
+    /* saklanamazsa şerit bu açılışta kapalı kalır */
+  }
+  ui.bildirimSerit.hidden = true;
+});
+ui.notifyOn.addEventListener("change", bildirimDurumYaz);
+ui.bildirimDene.addEventListener("click", async () => {
+  ui.bildirimDene.disabled = true;
+  ui.bildirimDenemeSonuc.textContent = "";
+  try {
+    const data = await api("/api/bildirim-deneme", { method: "POST", body: "{}" });
+    ui.bildirimDenemeSonuc.textContent = DIL.t(
+      !data.gonderildi
+        ? data.neden === "kapali"
+          ? "Bildirim ayarı kapalı: önce yukarıdan aç."
+          : "Bildirim gönderilemedi."
+        : data.yol === "sayfa"
+          ? "Deneme bildirimi gitti: sağ üstte çıkana tıkla, bu sohbet açılmalı."
+          : "Deneme gitti ama izin yok: tıklayınca Script Editor açılır. Önce Aç'a bas."
+    );
+  } catch (error) {
+    ui.bildirimDenemeSonuc.textContent = error.message;
+  } finally {
+    ui.bildirimDene.disabled = false;
+  }
+});
+
 async function refreshStatus() {
   try {
-    const data = await api(`/api/status?gorunur=${pageVisible()}&etkin=${userActive()}`);
+    const data = await api(`/api/status?gorunur=${pageVisible()}&etkin=${userActive()}&tb=${bildirimHazir() ? 1 : 0}`);
+    if (Array.isArray(data.bildirimler)) {
+      for (const item of data.bildirimler) bildirimGoster(item, data.status).catch(() => {}); // sunucu bunları yalnız izinli sayfaya verir
+    }
     if (data.surum && updateState.surum && data.surum !== updateState.surum) {
       reloadForNewVersion(); // yeni sürüm kendiliğinden kuruldu: sayfa yenilenir, yarım mesaj saklanır
       return;
@@ -6561,6 +6711,7 @@ function renderGeneral(data) {
   document.querySelector("#pfTercihler").value = data.profil.tercihler;
   document.querySelector("#pfGonder").checked = data.profil.gonder;
   ui.notifyOn.checked = data.bildirim;
+  bildirimDurumYaz();
   document.querySelector("#asFolder").textContent = `Klasör: ${data.veri_klasoru}`;
 }
 
@@ -8295,3 +8446,4 @@ autoUi.box.addEventListener("change", async () => {
 
 loadAll();
 syncLanguage();
+bildirimKur().then(bildirimDurumYaz);

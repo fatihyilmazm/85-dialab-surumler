@@ -1,5 +1,22 @@
 window.DIL_EN = {
 "s": {
+"Bildirime tıklayınca sohbete gitsin": "Open the chat when I click a notification",
+"Tıklanabilir bildirim": "Clickable notification",
+"Bildirime tıklayınca Dialab ilgili sohbeti açar; onay bildirimlerinde kısa yanıt düğmeleri de çıkar. Tarayıcı bir kez izin ister. Model çağırmaz, kredi harcamaz.": "Clicking a notification opens the right chat in Dialab; approval notifications also get short reply buttons. The browser asks for permission once. It calls no model and spends no credit.",
+"Deneme bildirimi": "Test notification",
+"Onayın bekleniyor": "Waiting for your approval",
+"Açık: bildirime tıklayınca ilgili sohbet açılır.": "On: clicking a notification opens the right chat.",
+"İzin verilmedi: tarayıcının site ayarlarından bu adrese bildirim iznini aç.": "Permission denied: allow notifications for this address in the browser's site settings.",
+"Bu tarayıcı desteklemiyor: bildirim eskisi gibi gelir, tıklayınca sohbete gitmez.": "This browser does not support it: notifications arrive as before and do not open the chat when clicked.",
+"Henüz kapalı: Aç'a bas, tarayıcı sorunca İzin Ver de.": "Not on yet: press Open, then choose Allow when the browser asks.",
+"Devam et · 1 çağrı": "Continue · 1 call",
+"Atla": "Skip",
+"Bu onay eskimiş ya da başka yerden verilmiş.": "This approval is out of date or was already given elsewhere.",
+"Onay iletilemedi; Dialab sayfasından ver.": "Could not send the approval; give it from the Dialab page.",
+"Bildirim ayarı kapalı: önce yukarıdan aç.": "The notification setting is off: turn it on above first.",
+"Bildirim gönderilemedi.": "Could not send the notification.",
+"Deneme bildirimi gitti: sağ üstte çıkana tıkla, bu sohbet açılmalı.": "Test notification sent: click the one that appears at the top right; this chat should open.",
+"Deneme gitti ama izin yok: tıklayınca Script Editor açılır. Önce Aç'a bas.": "The test went out but there is no permission: clicking it opens Script Editor. Press Open first.",
 "Tek dokunuşla kur": "One-tap setup",
 "Dialab Ollama'yı ve bu Mac'in belleğine uygun küçük bir modeli kendisi indirir, dener ve açar. Ne ineceği, kaç GB olduğu ve hangi işlere gideceği aşağıda yazıyor; sen yalnız bir kez dokunursun.": "Dialab downloads Ollama and a small model that suits this Mac's memory, tests it and opens it by itself. What will be downloaded, how many GB it is and which jobs it goes to is written below; you only tap once.",
 "Kurulumu durdur": "Stop the setup",
@@ -3425,6 +3442,7 @@ window.DIL_EN = {
 "Görsel ve video komutları ile iş sırası.": "Image and video prompts with the work order."
 },
 "k": {
+"Sınıra indir · {0} çağrı": "Reduce to the limit · {0} calls",
 "Telsiz → {0}: «{1}» ({2}).": "Radio → {0}: “{1}” ({2}).",
 "İner: Ollama programı, yaklaşık 0,2 GB (üst sınır {0} GB; resmî sürüm, Dialab'ın kendi klasörüne).": "Downloads: the Ollama program, about 0.2 GB (upper limit {0} GB; official release, into Dialab's own folder).",
 "İner: {0} modeli, {1} GB.": "Downloads: the {0} model, {1} GB.",

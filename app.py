@@ -1206,8 +1206,11 @@ class RunState:
             }
             return True
 
-    def ask_approval(self, payload: dict[str, Any], notice: str) -> str:
-        """Akışı durdurup kullanıcının kararını bekler: "evet", "kis" ya da "hayir"."""
+    def ask_approval(self, payload: dict[str, Any], notice: str, bildirim: Any = None) -> str:
+        """Akışı durdurup kullanıcının kararını bekler: "evet", "kis" ya da "hayir".
+
+        `bildirim` (isteğe bağlı): onay kaydı ve kimliği hazır olunca bir kez çağrılır (Mac bildirimi); hatası akışı bozmaz.
+        Zamanlı turda kimse yoktur, onay sorulmaz ve bildirim de gitmez."""
         if self.otomatik:  # zamanlı tur: kimse yok. Çağrı sınırını aşma: sınıra indir, çağrı artıran adımı atla; takılma.
             short = "kisa" in payload
             self.add_note("Zamanlı tur: çağrı sınırı aşılacaktı, sınıra indirildi." if short else "Zamanlı tur: onay gerektiren bir adım atlandı.")
@@ -1223,6 +1226,11 @@ class RunState:
             santral_onay_haberi(yer)
         except Exception:
             pass
+        if bildirim is not None:
+            try:  # Mac bildirimi onay kaydı görünür olduktan SONRA çıkar: sayfa bildirimle birlikte düğmelerin kaydını da bulur
+                bildirim()
+            except Exception:
+                pass
         while not self.approval.wait(0.2):
             if self.cancel_event.is_set():
                 break
@@ -4621,10 +4629,22 @@ def efektif_seviye(config: dict[str, Any], person_level: str, moderator_level: s
 # ---- Mac bildirimi ---------------------------------------------------------------
 # Sayfa her saniye durumu sorarken görünür olup olmadığını da söyler. Kullanıcı sayfaya
 # bakıyorsa bildirim gösterilmez; başka bir uygulamadaysa ya da sekme kapalıysa gösterilir.
-PAGE = {"gorunur": False, "zaman": 0.0}
+#
+# İki yol vardır. (1) Sayfa bildirim gösterebiliyorsa (tarayıcı izni var, `tb=1`): metin kısa bir bellek kuyruğuna
+# yazılır, sayfa durum sorgusunda alır ve Web Bildirimi olarak gösterir. Tıklanınca ilgili sohbet açılır (static/bildirim_sw.js).
+# (2) Aksi halde eski yol: osascript "display notification". macOS bunu Script Editor adına gösterir ve tıklanınca
+# Script Editor açılır; osascript'te tıklama eylemi ya da düğme yoktur. Sayfa kuyruktakini BILDIRIM_DUSME_SN içinde almazsa
+# (sekme kapandı) metin yine osascript ile gider. Model çağrısı yok, ağ yok, veri dosyası yok.
+PAGE = {"gorunur": False, "zaman": 0.0, "tb": 0.0}
 PAGE_LOCK = threading.Lock()
 PAGE_FRESH_SECONDS = 4.0
 NOTIFY_TITLE = "85 Dialab"
+BILDIRIM_SAYFA_SN = 75.0  # sayfa "bildirim gösterebilirim" (tb=1) dedikten sonra sinyal bu kadar taze sayılır (arka sekme dakikada bir sorabilir)
+BILDIRIM_DUSME_SN = 90.0  # sayfa kuyruktakini bu sürede almazsa eski yola düşülür
+BILDIRIM_KUYRUK_EN_COK = 20
+BILDIRIM_KUYRUK_OMUR = 300.0
+BILDIRIM: dict[str, Any] = {"sira": 0, "kuyruk": []}
+BILDIRIM_KILIT = threading.Lock()
 
 
 def page_seen(visible: bool) -> None:
@@ -4637,7 +4657,73 @@ def page_watching() -> bool:
         return bool(PAGE["gorunur"]) and time.time() - PAGE["zaman"] < PAGE_FRESH_SECONDS
 
 
-def notify_mac(text: str) -> bool:
+def page_tb(can: bool) -> None:
+    """Sayfa, bildirimi kendisinin gösterebildiğini (izin var) bu durum sorgusunda söyledi mi."""
+    with PAGE_LOCK:
+        PAGE["tb"] = time.time() if can else 0.0
+
+
+def page_can_notify() -> bool:
+    with PAGE_LOCK:
+        return time.time() - PAGE.get("tb", 0.0) < BILDIRIM_SAYFA_SN
+
+
+def bildirim_metni(text: str) -> str:
+    return " ".join(str(text).split())[:220]
+
+
+def bildirim_kuyruga_ekle(text: str, yer: dict[str, Any] | None, onay: bool) -> None:
+    with BILDIRIM_KILIT:
+        BILDIRIM["sira"] += 1
+        item = {
+            "id": BILDIRIM["sira"],
+            "metin": bildirim_metni(text),
+            "konu": (yer or {}).get("konu"),
+            "oda": (yer or {}).get("oda"),
+            "onay": bool(onay),
+            "z": time.time(),
+        }
+        BILDIRIM["kuyruk"].append(item)
+        del BILDIRIM["kuyruk"][: -BILDIRIM_KUYRUK_EN_COK]
+    timer = threading.Timer(BILDIRIM_DUSME_SN, bildirim_dus, args=(item["id"],))
+    timer.daemon = True
+    timer.start()
+
+
+def bildirim_teslim() -> list[dict[str, Any]]:
+    """Kuyruktakileri sayfaya verir (her bildirim bir kez). Eskimiş olanlar düşer."""
+    with BILDIRIM_KILIT:
+        taze = [item for item in BILDIRIM["kuyruk"] if time.time() - item["z"] < BILDIRIM_KUYRUK_OMUR]
+        BILDIRIM["kuyruk"].clear()
+    return [{key: item[key] for key in ("id", "metin", "konu", "oda", "onay")} for item in taze]
+
+
+def bildirim_dus(item_id: int) -> None:
+    """Sayfa bildirimi almadı (sekme kapandı ya da yoklamayı bıraktı): eski osascript yoluyla gönderilir."""
+    with BILDIRIM_KILIT:
+        item = next((i for i in BILDIRIM["kuyruk"] if i["id"] == item_id), None)
+        if item is None:
+            return
+        BILDIRIM["kuyruk"].remove(item)
+    if item["onay"] and run_state.snapshot().get("phase") != "onay":
+        return  # onay arada cevaplandı: geç kalmış "onayın gerekiyor" gösterilmez
+    notify_osascript(item["metin"])
+
+
+def bildirim_onay_izinli(karar: str, ask: dict[str, Any]) -> bool:
+    """Bildirimin düğmelerinden yalnız çağrı sayısını artırmayan seçimler verilir: 1 çağrılık adım ("ok") için Devam et,
+    kısaltma önerisi varsa Sınıra indir, ve her zaman Vazgeç. Sınırı aşan "Hepsi konuşsun", alt oda görevi ve odaya geçirme
+    yalnız sayfadaki onay kutusundan verilir. Kapı kartları (silme, ücret, anahtar, güvenlik, kurulum, ayar) bu yoldan geçmez."""
+    if karar == "hayir":
+        return True
+    if karar == "evet":
+        return ask.get("tur") == "ok"
+    if karar == "kis":
+        return bool(ask.get("kisa"))
+    return False
+
+
+def notify_osascript(text: str) -> bool:
     """macOS bildirim merkezine kısa bir not gönderir (osascript). Mac değilse bir şey yapmaz.
 
     Metin AppleScript'e kod olarak değil argüman olarak gider: içinde tırnak olsa da çalışmaz.
@@ -4652,7 +4738,7 @@ def notify_mac(text: str) -> bool:
         "display notification (item 1 of argv) with title (item 2 of argv)",
         "-e",
         "end run",
-        " ".join(text.split())[:220],
+        bildirim_metni(text),
         NOTIFY_TITLE,
     ]
 
@@ -4673,11 +4759,40 @@ def notify_mac(text: str) -> bool:
     return True
 
 
-def maybe_notify(config: dict[str, Any], text: str) -> bool:
+def notify_mac(text: str, yer: dict[str, Any] | None = None, onay: bool = False) -> bool:
+    """Bildirimi gösterir: sayfa gösterebiliyorsa sayfaya (tıklanınca `yer` sohbeti açılır), yoksa osascript ile.
+
+    `yer` = {"konu", "oda"} (işin çalıştığı sohbet), `onay` = bildirim bir onay beklediğini söylüyor.
+    """
+    if page_can_notify():
+        bildirim_kuyruga_ekle(text, yer, onay)
+        return True
+    return notify_osascript(text)
+
+
+def bildirim_yeri() -> dict[str, str] | None:
+    """Çalışan işin sohbeti (bildirime tıklayınca açılır); iş yoksa None."""
+    yer = run_state.snapshot().get("yer")
+    if isinstance(yer, dict) and isinstance(yer.get("konu"), str) and isinstance(yer.get("oda"), str) and yer["konu"] and yer["oda"]:
+        return {"konu": yer["konu"], "oda": yer["oda"]}
+    return None
+
+
+def maybe_notify(config: dict[str, Any], text: str, onay: bool = False) -> bool:
     """Bildirim açıksa ve kullanıcı sayfaya bakmıyorsa Mac bildirimi gösterir."""
     if not config.get("bildirim", True) or page_watching():
         return False
-    return notify_mac(text)
+    return notify_mac(text, yer=bildirim_yeri(), onay=onay)
+
+
+def bildirim_deneme() -> dict[str, Any]:
+    """Ayarlar > Bildirimler > "Deneme bildirimi": gerçek bildirimlerle aynı yoldan, açık sohbete dönen bir bildirim. Model çağrısı yok."""
+    if not load_config().get("bildirim", True):
+        return {"gonderildi": False, "neden": "kapali"}
+    yol = "sayfa" if page_can_notify() else "mac"
+    yer = {"konu": ACTIVE["konu"], "oda": ACTIVE["oda"]} if ACTIVE.get("konu") and ACTIVE.get("oda") else None
+    sent = notify_mac("Deneme bildirimi: tıklayınca bu sohbete dönersin.", yer=yer)
+    return {"gonderildi": bool(sent), "yol": yol}
 
 
 def active_room_name() -> str:
@@ -6090,7 +6205,7 @@ def cap_check(info: dict[str, Any], left: int, moderated: bool, where: str, cap:
     if total <= left:
         return info
     full = total + (cap - left)
-    maybe_notify(load_config(), f"{where}Onayın gerekiyor: bu mesaj {full} çağrı istiyor, sınırın {cap}.")
+    notice_text = f"{where}Onayın gerekiyor: bu mesaj {full} çağrı istiyor, sınırın {cap}."
     short = trim_plan(info, max(left, 1))
     answer = run_state.ask_approval(
         {
@@ -6103,6 +6218,7 @@ def cap_check(info: dict[str, Any], left: int, moderated: bool, where: str, cap:
             "oda": room_name(ctx().konu, ctx().oda),
         },
         f"Onayını bekliyor: bu mesaj {full} çağrı istiyor, sınırın {cap}.",
+        bildirim=lambda: maybe_notify(load_config(), notice_text, onay=True),
     )
     if answer == "hayir" or run_state.cancel_event.is_set():
         stopped = run_state.cancel_event.is_set()
@@ -6325,10 +6441,12 @@ def run_speakers(
                         continue
                     sources = flow.onay_isteyen(name)
                     if sources and name not in approved:
-                        maybe_notify(config, f"{here + ': ' if here else ''}Onayın gerekiyor: {name} çalışsın mı?")
                         answer = run_state.ask_approval(
                             {"tur": "ok", "kisi": name, "kaynak": ", ".join(sources), "oda": here},
                             f"Onayını bekliyor: {', '.join(sources)} bitti. {name} çalışsın mı? (1 çağrı)",
+                            bildirim=lambda name=name: maybe_notify(
+                                config, f"{here + ': ' if here else ''}Onayın gerekiyor: {name} çalışsın mı? (1 çağrı)", onay=True
+                            ),
                         )
                         if run_state.cancel_event.is_set():
                             run_state.update(phase="cancelled", model=None, notice="Akış durduruldu; söz sizde.")
@@ -9476,7 +9594,7 @@ def sef_yaz(**degisen: Any) -> None:
 UZAK_DOSYA = "uzak.json"
 UZAK_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.ts\.net(?::\d{1,5})?$")
 UZAK_EPOSTA_RE = re.compile(r"^[a-z0-9._%+\-]{1,64}@(?:[a-z0-9\-]+\.)+[a-z0-9\-]{2,30}$|^[a-z0-9._\-]{1,64}@github$")
-UZAK_YASAK_YOL = frozenset({"/api/kapat", "/api/tarayici", "/api/guncelleme", "/api/uzak"})  # telefondan yapılmaz: uygulamayı kapatır, pencere açar, güncelleme yapar, erişimi değiştirir
+UZAK_YASAK_YOL = frozenset({"/api/kapat", "/api/tarayici", "/api/guncelleme", "/api/uzak", "/api/bildirim-deneme"})  # telefondan yapılmaz: uygulamayı kapatır, pencere açar, güncelleme yapar, erişimi değiştirir
 
 
 def uzak_ayar() -> dict[str, Any]:
@@ -24798,12 +24916,17 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/status":
             query = parse_qs(urlparse(self.path).query)
             seen = query.get("gorunur")
+            tb = query.get("tb", [""])[-1] == "1"  # sayfa Web Bildirimi gösterebiliyor (izin verilmiş)
             if seen:
                 page_seen(seen[-1] == "1")
+                page_tb(tb)
             if query.get("etkin", [""])[-1] == "1":  # kullanıcı sayfada bir şey yapıyor: güncelleme beklesin
                 mark_activity()
+            # Kuyruk ÖNCE alınır: onay bildirimi, onay kaydı hazır olunca kuyruğa girer; durum sonra okunduğu için aynı yanıtta görünür.
+            bildirimler = bildirim_teslim() if tb else []
             self.send_json(
                 {
+                    "bildirimler": bildirimler,
                     "status": run_state.snapshot(),
                     "availability": command_availability(),
                     "aktif": dict(ACTIVE),
@@ -25739,12 +25862,21 @@ class AppHandler(BaseHTTPRequestHandler):
             approval_id = body.get("id") if isinstance(body, dict) else ""
             if not isinstance(approval_id, str) or len(approval_id) > 40:
                 approval_id = ""
+            if isinstance(body, dict) and body.get("kaynak") == "bildirim":
+                ask = run_state.snapshot().get("onay") or {}
+                if ask and not bildirim_onay_izinli(answer, ask):  # Mac bildiriminin düğmeleri yalnız çağrı artırmayan seçimleri verir
+                    self.send_json({"error": "Bu seçenek yalnız sayfadan verilir."}, HTTPStatus.FORBIDDEN)
+                    return
             if run_state.answer_approval(answer, approval_id):
                 self.send_json({"tamam": True})
             elif run_state.was_answered(approval_id):  # yenile + tıkla: aynı onay zaten cevaplandı, ikinci tık sessizce geçer
                 self.send_json({"tamam": True, "tekrar": True})
             else:
                 self.send_json({"error": "Onay bekleyen bir iş yok ya da bu onay eskimiş."}, HTTPStatus.CONFLICT)
+            return
+
+        if path == "/api/bildirim-deneme":
+            self.send_json(bildirim_deneme())
             return
 
         if path == "/api/hesap":
