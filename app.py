@@ -50,7 +50,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlparse, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse, urlsplit
 
 import belge
 import guncelle
@@ -790,6 +790,18 @@ def profile_block(moderator: bool = False) -> str:
         + "\n".join(lines)
         + "\n\n"
     )
+
+
+def open_folder(yol: Path) -> dict[str, Any]:
+    """Verilen klasörü Finder'da açar (yalnız Mac). Yolu çağıran kod verir; istekten gelen metin buraya ASLA ulaşmaz."""
+    if sys.platform != "darwin" or shutil.which("open") is None:
+        return {"acildi": False, "mesaj": f"Klasör: {yol}"}
+    try:
+        subprocess.run(["open", str(yol)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=15, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return {"acildi": False, "mesaj": f"Açılamadı. Klasör: {yol}"}
+    return {"acildi": True, "mesaj": "Finder'da açıldı."}
 
 
 def open_data_folder() -> dict[str, Any]:
@@ -9595,7 +9607,7 @@ def sef_yaz(**degisen: Any) -> None:
 UZAK_DOSYA = "uzak.json"
 UZAK_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.ts\.net(?::\d{1,5})?$")
 UZAK_EPOSTA_RE = re.compile(r"^[a-z0-9._%+\-]{1,64}@(?:[a-z0-9\-]+\.)+[a-z0-9\-]{2,30}$|^[a-z0-9._\-]{1,64}@github$")
-UZAK_YASAK_YOL = frozenset({"/api/kapat", "/api/tarayici", "/api/guncelleme", "/api/uzak", "/api/bildirim-deneme"})  # telefondan yapılmaz: uygulamayı kapatır, pencere açar, güncelleme yapar, erişimi değiştirir
+UZAK_YASAK_YOL = frozenset({"/api/kapat", "/api/tarayici", "/api/guncelleme", "/api/uzak", "/api/fis/gelen", "/api/bildirim-deneme"})  # telefondan yapılmaz: uygulamayı kapatır, pencere açar, güncelleme yapar, erişimi değiştirir, Mac'in Fişler gelen klasörünü açar ya da boşaltır
 
 
 def uzak_ayar() -> dict[str, Any]:
@@ -24081,6 +24093,29 @@ FIS_KATEGORILER = (
 FIS_KIMIN = (("kisisel", "Kişisel"), ("sirket", "Şirket"))
 FIS_FOTO_MAX = 8 * 1024 * 1024  # bayt; sayfa göndermeden önce küçültür, yine de telefon dosyası büyük gelebilir
 FIS_FOTO_TUR = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "heic": "image/heic"}
+# 0.135.0: her tür dosya (fatura PDF'i, ekstre, tablo...) ve "Gelen" klasörü. Dosya yolu fotoğraf yolundan AYRIDIR (`fisler/dosya/`),
+# yalnız indirilir (sayfada açılmaz), hiçbir modele gitmez. Sınırlar testle sabittir; gevşetmek "Dur ve sor" listesindedir.
+FIS_DOSYA_MAX = 25 * 1024 * 1024  # bayt: yükleme yolunda dosya başına (kamera yolu FIS_FOTO_MAX'ta kalır)
+FIS_TOPLU_DOSYA = 200  # "Gelen klasörden al" tek basışta en çok bu kadar dosya alır (sayfa da klasör seçiminde aynısını uygular)
+FIS_TOPLU_BOYUT = 500 * 1024 * 1024  # tek basışta toplam bayt
+FIS_AD_MAX = 120  # ekranda görünen dosya adı (diskteki ad sunucu üretimidir)
+FIS_EK_UZANTILAR = frozenset(("pdf", "csv", "tsv", "txt", "xlsx", "xls", "docx", "doc", "bin"))  # diskteki uzantı: bunun dışı okunmaz
+FIS_EK_TURLER = ("pdf", "tablo", "metin", "word", "diger")
+FIS_EK_TUR_UZANTI = {"csv": "tablo", "tsv": "tablo", "txt": "metin", "xlsx": "tablo", "xls": "tablo", "docx": "word", "doc": "word"}
+# Adın söylediği uzantının bekleyeceği içerik ailesi: uyuşmazsa 415 (adı PDF olup içi başka olan dosya alınmaz).
+FIS_UZANTI_AILE = {
+    "pdf": "pdf", "png": "png", "jpg": "jpg", "jpeg": "jpg", "webp": "webp", "heic": "heic", "heif": "heic",
+    "xlsx": "zip", "docx": "zip", "xls": "ole", "doc": "ole", "csv": "metin", "tsv": "metin", "txt": "metin",
+}
+# Çalıştırılan, betik olan ya da tarayıcıda sayfa gibi açılan türler alınmaz (belge.py BLOCKED_EXTS'in üstüne betik ve sayfa türleri).
+FIS_YASAK_UZANTI = frozenset((
+    "exe", "dll", "msi", "dmg", "pkg", "app", "apk", "jar", "dylib", "so", "bin", "iso", "com", "scr", "bat", "cmd", "ps1", "vbs", "wsf",
+    "sh", "bash", "zsh", "command", "scpt", "scptd", "workflow", "action", "terminal", "lnk", "url", "webloc", "reg",
+    "js", "mjs", "cjs", "html", "htm", "xhtml", "svg", "py", "pl", "rb", "php", "swf", "deb", "rpm", "ipa",
+))
+FIS_TUR_YASAK = "Bu dosya türü alınmaz."
+FIS_TUR_UYUSMAZ = "Dosyanın adı ile içeriği uyuşmuyor."
+FIS_MACHO = (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 FIS_TUTAR_MAX = 100_000_000_000  # kuruş (1 milyar TL): yazım hatası kayda girmesin
 FIS_NEREDE_MAX = 80
 FIS_NOT_MAX = 300
@@ -24217,11 +24252,14 @@ def fis_ac(kayit: dict[str, Any]) -> dict[str, Any]:
     kimin = kayit.get("kimin") if isinstance(kayit.get("kimin"), str) and kayit["kimin"] in dict(FIS_KIMIN) else "kisisel"
     tarih = kayit.get("tarih") if isinstance(kayit.get("tarih"), str) and FIS_TARIH_RE.match(kayit["tarih"]) else ""
     tutar = fis_pozitif(kayit.get("tutar_kurus"))
+    ek = kayit.get("ek") if isinstance(kayit.get("ek"), str) and kayit["ek"] in FIS_EK_UZANTILAR else ""  # dosya yolu ASLA gitmez
     return {
         "id": kayit.get("id"), "tarih": tarih, "tutar_kurus": tutar, "kdv_kurus": fis_pozitif(kayit.get("kdv_kurus")),
         "nerede": str(kayit.get("nerede") or "")[:FIS_NEREDE_MAX], "kategori": kategori, "kimin": kimin,
         "not": str(kayit.get("not") or "")[:FIS_NOT_MAX], "foto": isinstance(kayit.get("foto"), str) and kayit["foto"] in FIS_FOTO_TUR, "eksik": tutar is None,
         "olusturma": str(kayit.get("olusturma") or ""), "arsiv": kayit.get("arsiv") is True,
+        "ek": ek, "ek_tur": (kayit.get("ek_tur") if kayit.get("ek_tur") in FIS_EK_TURLER else "diger") if ek else "",
+        "dosya_ad": str(kayit.get("dosya_ad") or "")[:FIS_AD_MAX], "boyut": fis_pozitif(kayit.get("boyut")) or 0,
     }
 
 
@@ -24334,8 +24372,218 @@ def fis_foto_ekle(kimlik: Any, veri: bytes) -> dict[str, Any]:
         gecici.write_bytes(veri)
         gecici.replace(hedef)
         kayit["foto"] = uzanti
+        kayit.setdefault("sha256", hashlib.sha256(veri).hexdigest())  # aynı dosya sonra yüklenirse "zaten var" denir
         fis_yaz(kayitlar)
     return fis_ac(kayit)
+
+
+def fis_dosya_adi(ad: Any) -> str:
+    """Ekranda görünen ad: yol parçası, denetim karakteri ve uzun kuyruk atılır. Diskteki ad buradan GELMEZ (sunucu üretir)."""
+    metin = re.sub(r"[\x00-\x1f\x7f]+", "", ad if isinstance(ad, str) else "")
+    metin = re.split(r"[\\/]", metin)[-1].strip().strip(".").strip()
+    if not metin:
+        return "dosya"
+    if len(metin) > FIS_AD_MAX:
+        ana, nokta, uzanti = metin.rpartition(".")
+        metin = f"{ana[:FIS_AD_MAX - len(uzanti) - 1]}.{uzanti}" if nokta and 0 < len(uzanti) <= 10 else metin[:FIS_AD_MAX]
+    return metin
+
+
+def fis_dosya_uzanti(ad: str) -> str:
+    ana, nokta, uzanti = ad.rpartition(".")
+    uzanti = uzanti.lower()
+    return uzanti if nokta and ana and re.fullmatch(r"[a-z0-9]{1,10}", uzanti) else ""
+
+
+def fis_dosya_aile(veri: bytes) -> str:
+    """İçeriğin ailesi, başlıktaki imzadan (adın söylediğine bakılmaz): jpg png webp heic pdf zip ole metin bilinmeyen.
+    Program, betik ve sayfa içeriği 415 ile reddedilir."""
+    if veri[:2] == b"MZ" or veri[:4] == b"\x7fELF" or veri[:4] in FIS_MACHO or veri[:2] == b"#!":
+        raise FisHata(FIS_TUR_YASAK, 415)
+    gorsel = fis_foto_turu(veri)
+    if gorsel:
+        return gorsel
+    if veri[:1024].lstrip(b"\xef\xbb\xbf \t\r\n\x00").startswith(b"%PDF-"):
+        return "pdf"
+    if veri[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
+        return "zip"
+    if veri[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return "ole"
+    bas = veri[:512].lstrip(b"\xef\xbb\xbf \t\r\n\x00").lower()
+    if bas.startswith((b"<!doctype html", b"<html", b"<head", b"<body", b"<script", b"<iframe")) or b"<svg" in bas:
+        raise FisHata(FIS_TUR_YASAK, 415)
+    if veri[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" not in veri[:8192]:  # UTF-16 dışa aktarımı da düz metindir
+        return "metin"
+    return "bilinmeyen"
+
+
+def fis_dosya_sinifla(ad: str, veri: bytes) -> tuple[str, str, bool]:
+    """(tür, diskteki uzantı, görsel mi). Adın uzantısı ile içerik uyuşmalı; bilinmeyen tür "diger" olur ve `bin` diye saklanır."""
+    uzanti = fis_dosya_uzanti(ad)
+    if uzanti in FIS_YASAK_UZANTI:
+        raise FisHata(FIS_TUR_YASAK, 415)
+    aile = fis_dosya_aile(veri)
+    beklenen = FIS_UZANTI_AILE.get(uzanti)
+    if aile in FIS_FOTO_TUR:  # resim: resim uzantılarının hepsi birbirinin yerine geçebilir (telefon HEIC'i .jpg diye verebilir)
+        if beklenen is not None and beklenen not in FIS_FOTO_TUR:
+            raise FisHata(FIS_TUR_UYUSMAZ, 415)
+        return "gorsel", aile, True
+    if beklenen is not None and beklenen != aile:
+        raise FisHata(FIS_TUR_UYUSMAZ, 415)
+    if aile == "pdf":
+        return "pdf", "pdf", False
+    if aile in ("zip", "ole", "metin") and uzanti in FIS_EK_TUR_UZANTI:
+        return FIS_EK_TUR_UZANTI[uzanti], uzanti, False
+    return "diger", "bin", False
+
+
+def fis_dosya_yukle(ad: Any, veri: bytes, kimin: Any = "kisisel") -> dict[str, Any]:
+    """Yüklenen HER dosya kendi kaydını açar (tutar boş, `eksik`). Kayıt açılmadan önce boyut, tür ve tekrar denetlenir: reddedilen
+    dosya boş kayıt bırakmaz. Resim `foto/`ya (sayfada görünür), gerisi `dosya/`ya yazılır; var olanın üstüne yazılmaz."""
+    alanlar = fis_alanlar({"kimin": kimin or "kisisel"}, True)
+    if not veri:
+        raise FisHata("Dosya boş geldi.")
+    if len(veri) > FIS_DOSYA_MAX:
+        raise FisHata(f"Dosya çok büyük. En çok {FIS_DOSYA_MAX // (1024 * 1024)} MB.", 413)
+    temiz = fis_dosya_adi(ad)
+    tur, uzanti, gorsel = fis_dosya_sinifla(temiz, veri)
+    sha = hashlib.sha256(veri).hexdigest()
+    with file_lock:
+        kayitlar = fis_oku()
+        for eski in kayitlar:
+            if eski.get("sha256") == sha:
+                raise FisHata("Bu dosya zaten var (arşivde)." if eski.get("arsiv") is True else "Bu dosya zaten var.", 409)
+        klasor = fis_yol() / ("foto" if gorsel else "dosya")
+        kullanilan = {k.get("id") for k in kayitlar}
+        kimlik = ""
+        while not kimlik or kimlik in kullanilan or (klasor / f"{kimlik}.{uzanti}").exists():
+            kimlik = uuid.uuid4().hex[:12]
+        yeni = {"id": kimlik, "olusturma": time.strftime("%Y-%m-%dT%H:%M:%S"), **alanlar, "foto": "", "arsiv": False,
+                "dosya_ad": temiz, "boyut": len(veri), "sha256": sha}
+        yeni["foto" if gorsel else "ek"] = uzanti
+        if not gorsel:
+            yeni["ek_tur"] = tur
+        klasor.mkdir(parents=True, exist_ok=True)
+        hedef = klasor / f"{kimlik}.{uzanti}"
+        gecici = hedef.with_suffix(hedef.suffix + ".tmp")
+        gecici.write_bytes(veri)
+        gecici.replace(hedef)  # önce dosya, sonra kayıt: yarıda kalırsa kayıt yok, yalnız artık dosya kalır
+        kayitlar.append(yeni)
+        fis_yaz(kayitlar)
+    return fis_ac(yeni)
+
+
+def fis_dosya_oku(kimlik: Any) -> tuple[bytes, str, str]:
+    """(bayt, ekranda görünen ad, uzantı). Diskteki yol kayıttaki izinli uzantıdan kurulur, kullanıcı metninden değil."""
+    kayit = fis_bul(fis_oku(), kimlik)
+    uzanti = kayit.get("ek")
+    if not isinstance(uzanti, str) or uzanti not in FIS_EK_UZANTILAR:
+        raise FisHata("Bu fişin dosyası yok.", 404)
+    try:
+        veri = (fis_yol() / "dosya" / f"{kayit['id']}.{uzanti}").read_bytes()
+    except OSError:
+        raise FisHata("Dosya bulunamadı.", 404) from None
+    return veri, fis_dosya_adi(kayit.get("dosya_ad")) if kayit.get("dosya_ad") else f"fis-{kayit['id']}.{uzanti}", uzanti
+
+
+# ---- Gelen klasörü: kullanıcı dosyaları `DATA_DIR/fisler/gelen/` içine atar, "Gelen klasörden al"a basar. Kendiliğinden tarama YOK.
+# Yalnız bu klasörün en üstüne bakılır (alt klasöre inilmez, kısayol ve gizli dosya izlenmez). Alınan dosya fişlere KOPYALANIR, özgün
+# dosya `gelen/alindi/<tarih>/` altına TAŞINIR (silinmez, üstüne yazılmaz). Reddedilen dosya yerinde kalır ve nedeni söylenir.
+FIS_GELEN = "gelen"
+FIS_ALINDI = "alindi"
+
+
+def fis_gelen_yol() -> Path:
+    return fis_yol() / FIS_GELEN
+
+
+def fis_gelen_hazirla() -> Path:
+    yol = fis_gelen_yol()
+    yol.mkdir(parents=True, exist_ok=True)
+    return yol
+
+
+def fis_gelen_tara() -> tuple[list[Path], int, int]:
+    """(alınabilir dosyalar, gizli sayısı, atlanan klasör ve kısayol sayısı). Yalnız okur; klasör yoksa boş döner."""
+    dosyalar: list[Path] = []
+    gizli = atlanan = 0
+    try:
+        with os.scandir(fis_gelen_yol()) as girdiler:
+            for girdi in sorted(girdiler, key=lambda g: g.name):
+                if girdi.name == FIS_ALINDI:
+                    continue
+                if girdi.name.startswith("."):
+                    gizli += 1
+                elif girdi.is_symlink() or not girdi.is_file(follow_symlinks=False):
+                    atlanan += 1
+                else:
+                    dosyalar.append(Path(girdi.path))
+    except OSError:
+        return [], 0, 0
+    return dosyalar, gizli, atlanan
+
+
+def fis_gelen_durum() -> dict[str, Any]:
+    dosyalar, gizli, atlanan = fis_gelen_tara()
+    return {"hazir": fis_gelen_yol().is_dir(), "yol": str(fis_gelen_yol()), "dosya": len(dosyalar), "gizli": gizli, "atlanan": atlanan}
+
+
+def fis_gelen_oku(yol: Path) -> bytes:
+    """Kısayolu izlemeden açar (O_NOFOLLOW): klasör dışındaki bir dosyaya işaret eden bağ okunmaz."""
+    kimlik = os.open(yol, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(kimlik, "rb") as dosya:
+        return dosya.read(FIS_DOSYA_MAX + 1)
+
+
+def fis_gelen_tasi(yol: Path) -> None:
+    klasor = fis_gelen_yol() / FIS_ALINDI / time.strftime("%Y-%m-%d")
+    klasor.mkdir(parents=True, exist_ok=True)
+    hedef = klasor / yol.name
+    while hedef.exists():
+        hedef = klasor / f"{yol.stem}-{secrets.token_hex(2)}{yol.suffix}"
+    os.replace(yol, hedef)
+
+
+def fis_gelen_al(kimin: Any = "kisisel") -> dict[str, Any]:
+    kimin = kimin or "kisisel"
+    if not isinstance(kimin, str) or kimin not in dict(FIS_KIMIN):
+        raise FisHata("Kimin geçersiz.")
+    fis_gelen_hazirla()
+    dosyalar, gizli, atlanan = fis_gelen_tara()
+    secilen: list[tuple[Path, int]] = []
+    toplam = 0
+    for yol in dosyalar:
+        try:
+            boyut = yol.lstat().st_size
+        except OSError:
+            boyut = 0
+        if len(secilen) >= FIS_TOPLU_DOSYA or toplam + boyut > FIS_TOPLU_BOYUT:
+            break
+        secilen.append((yol, boyut))
+        toplam += boyut
+    sonuc: list[dict[str, str]] = []
+    sayac = {"alindi": 0, "zaten": 0, "hata": 0}
+    for yol, boyut in secilen:
+        durum, mesaj = "alindi", ""
+        try:
+            if boyut <= 0:
+                raise FisHata("Dosya boş geldi.")
+            if boyut > FIS_DOSYA_MAX:
+                raise FisHata(f"Dosya çok büyük. En çok {FIS_DOSYA_MAX // (1024 * 1024)} MB.", 413)
+            fis_dosya_yukle(yol.name, fis_gelen_oku(yol), kimin)
+        except FisHata as exc:
+            durum, mesaj = ("zaten", str(exc)) if exc.durum == 409 else ("hata", str(exc))
+        except OSError:
+            durum, mesaj = "hata", "Dosya okunamadı."
+        if durum != "hata":
+            try:
+                fis_gelen_tasi(yol)
+            except OSError:
+                mesaj = "Alındı ama özgün dosya taşınamadı."
+        sayac[durum] += 1
+        sonuc.append({"ad": yol.name, "durum": durum, "mesaj": mesaj})
+    return {"alinan": sayac["alindi"], "zaten": sayac["zaten"], "hata": sayac["hata"], "kalan": len(dosyalar) - len(secilen),
+            "gizli": gizli, "atlanan": atlanan, "sonuc": sonuc}
 
 
 def fis_foto_oku(kimlik: Any) -> tuple[bytes, str]:
@@ -24376,6 +24624,7 @@ def fis_liste(ay: Any = "") -> dict[str, Any]:
         "kayitlar": ayda,
         "eksikler": eksikler,
         "arsivde": arsivde[:FIS_ARSIV_GOSTER],
+        "sinirlar": {"dosya_mb": FIS_DOSYA_MAX // (1024 * 1024), "toplu_dosya": FIS_TOPLU_DOSYA, "toplu_mb": FIS_TOPLU_BOYUT // (1024 * 1024)},
         "ozet": {
             "kisisel_kurus": toplam("kisisel", "tutar_kurus"), "sirket_kurus": toplam("sirket", "tutar_kurus"),
             "sirket_kdv_kurus": toplam("sirket", "kdv_kurus"), "adet": len(ayda),
@@ -25122,6 +25371,13 @@ class AppHandler(BaseHTTPRequestHandler):
             elif path == "/api/fis/csv":
                 veri, ad = fis_csv(sorgu.get("ay", ""), sorgu.get("kimin", ""))
                 self.send_bytes(veri, "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="{ad}"'})
+            elif path == "/api/fis/dosya":
+                veri, ad, uzanti = fis_dosya_oku(sorgu.get("id", ""))
+                self.send_bytes(veri, "application/octet-stream", {
+                    "Content-Disposition": f"attachment; filename=\"fis-{sorgu.get('id', '')}.{uzanti}\"; filename*=UTF-8''{quote(ad, safe='')}",
+                })
+            elif path == "/api/fis/gelen":
+                self.send_json(fis_gelen_durum())
             else:
                 self.send_json({"error": "Böyle bir yol yok."}, HTTPStatus.NOT_FOUND)
         except FisHata as exc:
@@ -25210,6 +25466,58 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json({"error": f"Fotoğraf kaydedilemedi: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
             return
         self.send_json({"ok": True, "kayit": kayit})
+
+    def handle_fis_yukle(self) -> None:
+        """POST /api/fis/yukle?ad=<dosya adı>&kimin=<kisisel|sirket>: ham dosya gövdesi, HER tür. Tür ve boyut gövde okunmadan/okunduktan sonra
+        denetlenir; kayıt yalnız dosya kabul edilince açılır. Model ve ağ yok."""
+        sorgu = parse_qs(urlparse(self.path).query)
+        try:
+            kimin = sorgu.get("kimin", [""])[-1] or "kisisel"
+            if kimin not in dict(FIS_KIMIN):
+                raise FisHata("Kimin geçersiz.")
+            try:
+                uzunluk = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                raise FisHata("Content-Length eksik.") from None
+            if uzunluk <= 0:
+                raise FisHata("Dosya boş geldi.")
+            if uzunluk > FIS_DOSYA_MAX:
+                raise FisHata(f"Dosya çok büyük. En çok {FIS_DOSYA_MAX // (1024 * 1024)} MB.", 413)
+            veri = self.rfile.read(uzunluk)
+            if len(veri) != uzunluk:
+                raise FisHata("Yükleme yarım kaldı.")
+            kayit = fis_dosya_yukle(sorgu.get("ad", [""])[-1], veri, kimin)
+        except FisHata as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus(exc.durum))
+            return
+        except OSError as exc:
+            self.send_json({"error": f"Dosya kaydedilemedi: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json({"ok": True, "kayit": kayit})
+
+    def handle_fis_gelen(self, body: Any) -> None:
+        """POST /api/fis/gelen: hazirla, ac (Finder), al. Yalnız Fişler'in kendi `gelen/` klasörü; istekten yol ALINMAZ. SİLME YOK."""
+        if not isinstance(body, dict):
+            self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+            return
+        islem = body.get("islem")
+        try:
+            if islem == "hazirla":
+                fis_gelen_hazirla()
+                veri = fis_gelen_durum()
+            elif islem == "ac":
+                veri = {**fis_gelen_durum(), **open_folder(fis_gelen_hazirla()), "hazir": True}
+            elif islem == "al":
+                veri = fis_gelen_al(body.get("kimin"))
+            else:
+                raise FisHata("Bilinmeyen işlem.")
+        except FisHata as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus(exc.durum))
+            return
+        except OSError as exc:
+            self.send_json({"error": f"Gelen klasörü kullanılamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json(veri)
 
     def handle_upload(self) -> None:
         """Ham dosya gövdesi (X-File-Name başlığıyla) al, belge olarak ekle."""
@@ -25646,6 +25954,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/fis/foto":
             self.handle_fis_foto()
             return
+        if path == "/api/fis/yukle":
+            self.handle_fis_yukle()
+            return
         if path == "/api/ses/veri":
             self.handle_voice_audio()
             return
@@ -25699,6 +26010,10 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/fis":
             self.handle_fis(body)
+            return
+
+        if path == "/api/fis/gelen":
+            self.handle_fis_gelen(body)
             return
 
         if path == "/api/akil":

@@ -2996,8 +2996,11 @@ async function handleDroppedFiles(files) {
 
 let dragDepth = 0;
 const dragHasFiles = (event) => Array.from((event.dataTransfer && event.dataTransfer.types) || []).includes("Files");
+// data-kendi-birak taşıyan bölüm (85 Home Fişler) bırakılan dosyayı kendisi alır: dosya sohbete belge olarak EKLENMEZ (fiş ve fatura modele gitmesin),
+// "sohbete eklensin" ipucu da orada görünmez.
+const ownDrop = (event) => event.target instanceof Element && Boolean(event.target.closest("[data-kendi-birak]"));
 window.addEventListener("dragenter", (event) => {
-  if (!dragHasFiles(event)) return; // metin ya da bağlantı sürüklemesine karışma
+  if (!dragHasFiles(event) || ownDrop(event)) return; // metin ya da bağlantı sürüklemesine karışma
   event.preventDefault();
   dragDepth += 1;
   ui.dropHint.hidden = false;
@@ -3008,7 +3011,7 @@ window.addEventListener("dragover", (event) => {
   event.dataTransfer.dropEffect = "copy";
 });
 window.addEventListener("dragleave", (event) => {
-  if (!dragHasFiles(event)) return;
+  if (!dragHasFiles(event) || ownDrop(event)) return;
   dragDepth = Math.max(0, dragDepth - 1);
   if (!dragDepth) ui.dropHint.hidden = true;
 });
@@ -3017,6 +3020,7 @@ window.addEventListener("drop", (event) => {
   event.preventDefault();
   dragDepth = 0;
   ui.dropHint.hidden = true;
+  if (ownDrop(event)) return;
   handleDroppedFiles(Array.from(event.dataTransfer.files));
 });
 

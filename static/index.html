@@ -1742,7 +1742,7 @@
           <p id="bugunBos" class="fis-bos">Liste boş. Denemek için beş örnek kayıt ekle; ilki bir dakika sonra, öbürleri birer dakika arayla gelir.</p>
           <div id="bugunListe" class="bugun-liste" aria-live="polite"></div>
         </div>
-        <div id="fisKutu" class="fis-kutu">
+        <div id="fisKutu" class="fis-kutu" data-kendi-birak>
           <div class="fis-ust">
             <h3 class="telsiz-baslik">Fişler</h3>
             <span class="house-rozet">Yalnız bu Mac'te · 0 çağrı</span>
@@ -1751,8 +1751,32 @@
           <div class="fis-dugmeler">
             <button id="fisCek" class="primary-button fis-cek" type="button"><span aria-hidden="true">📷</span> Fiş çek</button>
             <input id="fisDosya" class="fis-dosya" type="file" accept="image/*" capture="environment" hidden>
+            <button id="fisYukle" class="ghost-button" type="button">Dosya yükle</button>
+            <input id="fisYukleDosya" class="fis-dosya" type="file" multiple hidden>
+            <button id="fisKlasor" class="ghost-button" type="button">Klasör seç</button>
+            <input id="fisKlasorDosya" class="fis-dosya" type="file" webkitdirectory multiple hidden>
             <button id="fisElle" class="ghost-button" type="button">Elle yaz</button>
           </div>
+          <p class="fis-not">Fatura PDF'i, ekstre ya da başka bir dosya da olur. Dosyaları buraya sürükleyebilirsin; her dosya kendi kaydını açar, tutarı sonra yazarsın.</p>
+          <div id="fisYukleDurum" class="fis-yukle" aria-live="polite" hidden>
+            <p id="fisYukleBaslik" class="fis-yukle-baslik"></p>
+            <div id="fisYukleListe" class="fis-yukle-liste"></div>
+            <div class="fis-alt">
+              <button id="fisYukleAl" class="primary-button" type="button" hidden>Al</button>
+              <button id="fisYukleVazgec" class="ghost-button" type="button" hidden>Vazgeç</button>
+              <button id="fisYukleTamam" class="ghost-button" type="button" hidden>Tamam</button>
+            </div>
+          </div>
+          <details id="fisGelen" class="fis-arsiv fis-gelen">
+            <summary>Gelen klasörü</summary>
+            <p class="fis-not">Fişlerini, faturalarını ve ekstrelerini bu klasöre at, sonra "Gelen klasörden al"a bas. Dosyalar Fişler'e girer; özgün dosyalar silinmez, klasörün içindeki "alindi" klasörüne taşınır. Kendiliğinden taranmaz.</p>
+            <p id="fisGelenYol" class="fis-gelen-yol" data-dil="yok"></p>
+            <p id="fisGelenSay" class="fis-not"></p>
+            <div class="fis-dugmeler">
+              <button id="fisGelenAc" class="ghost-button" type="button">Klasörü aç</button>
+              <button id="fisGelenAl" class="primary-button" type="button">Gelen klasörden al</button>
+            </div>
+          </details>
           <p id="fisHata" class="fis-hata" role="alert" hidden></p>
           <form id="fisForm" class="fis-form" hidden>
             <p id="fisFormBaslik" class="fis-form-baslik">Yeni fiş</p>

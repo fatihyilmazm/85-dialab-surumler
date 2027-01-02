@@ -1991,6 +1991,19 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .fis-kdv, .fis-satir-not { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .fis-islem { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .fis-csv { display: flex; flex-wrap: wrap; gap: 8px; }
+.fis-kutu.fis-surukle { outline: 2px dashed var(--fatih); outline-offset: 2px; }
+.fis-yukle { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.fis-yukle[hidden] { display: none; }
+.fis-yukle-baslik { margin: 0; font-weight: 600; font-size: 14px; }
+.fis-yukle-liste { display: grid; gap: 4px; max-height: 220px; overflow-y: auto; font-size: 12px; }
+.fis-yukle-satir { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--muted); }
+.fis-yukle-satir .ad { color: var(--text); overflow-wrap: anywhere; }
+.fis-yukle-satir.ok .son { color: var(--gemini); }
+.fis-yukle-satir.var .son { color: var(--gpt); }
+.fis-yukle-satir.hata .son { color: var(--danger); }
+.fis-dosya-kutu { flex-direction: column; gap: 2px; font-size: 13px; font-weight: 600; color: var(--text); }
+.fis-dosya-kutu .boyut { font-size: 10px; font-weight: 400; color: var(--muted); }
+.fis-gelen-yol { margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; user-select: all; }
 .fis-arsiv summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
 @media (max-width: 520px) {
   .fis-alanlar, .fis-toplamlar { grid-template-columns: minmax(0, 1fr); }

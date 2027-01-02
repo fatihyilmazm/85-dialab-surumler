@@ -3,6 +3,9 @@
 // Veri yalnız bu Mac'tedir (GET/POST /api/fis, /api/fis/foto, /api/fis/csv); model çağrısı, internet ve dış hesap YOK.
 // Katı CSP: satır içi stil ve betik yok, bütün metin textContent ile yazılır. Kullanıcının yazdığı metin (yer, not, tutar) çevrilmez (data-dil="yok").
 // Telefonda "Fiş çek" doğrudan kamerayı açar (capture), Mac'te dosya seçtirir. Fotoğraf yüklenmeden önce tarayıcıda küçültülür (uzun kenar 1800 piksel).
+// 0.135.0: "Dosya yükle" HER tür dosyayı alır (fatura PDF'i, ekstre...), sürükle-bırak da olur; her dosya kendi kaydını açar ve dosyalar birer birer gider.
+// "Klasör seç" önce "N dosya bulundu, M tanesi alınacak" der, Al'a basınca yükler. "Gelen klasörü": Mac'teki fisler/gelen klasörüne atılan dosyalar
+// düğmeye basınca alınır (kendiliğinden taranmaz). Diske yalnız sunucu yazar; dosya adı yalnız ekranda görünür, hiçbir dosya modele gitmez.
 (() => {
   "use strict";
 
@@ -36,10 +39,32 @@
     archive: document.querySelector("#fisArsiv"),
     archiveTitle: document.querySelector("#fisArsivBaslik"),
     archiveList: document.querySelector("#fisArsivListe"),
+    box: document.querySelector("#fisKutu"),
+    upload: document.querySelector("#fisYukle"),
+    uploadFile: document.querySelector("#fisYukleDosya"),
+    folder: document.querySelector("#fisKlasor"),
+    folderFile: document.querySelector("#fisKlasorDosya"),
+    status: document.querySelector("#fisYukleDurum"),
+    statusTitle: document.querySelector("#fisYukleBaslik"),
+    statusList: document.querySelector("#fisYukleListe"),
+    statusGo: document.querySelector("#fisYukleAl"),
+    statusCancel: document.querySelector("#fisYukleVazgec"),
+    statusDone: document.querySelector("#fisYukleTamam"),
+    inbox: document.querySelector("#fisGelen"),
+    inboxPath: document.querySelector("#fisGelenYol"),
+    inboxCount: document.querySelector("#fisGelenSay"),
+    inboxOpen: document.querySelector("#fisGelenAc"),
+    inboxTake: document.querySelector("#fisGelenAl"),
   };
   const OWNER_KEY = "dialab.fis.kimin";
   const SHRINK_EDGE = 1800;
-  const state = { month: thisMonth(), data: null, editing: "", busy: false, shown: false };
+  const MB = 1024 * 1024;
+  const SCAN_MAX = 2000; // sürüklenen klasörde en çok bu kadar dosyaya bakılır (dev ağaçta takılmasın)
+  const KIND_NAMES = { pdf: "PDF", tablo: "Tablo", word: "Word", metin: "Metin", diger: "Diğer" };
+  const state = {
+    month: thisMonth(), data: null, editing: "", busy: false, shown: false, pending: [], inbox: null,
+    limits: { dosya_mb: 25, toplu_dosya: 200, toplu_mb: 500 },
+  };
 
   const tag = () => (window.DIL && typeof window.DIL.tag === "function" ? window.DIL.tag() : undefined);
 
@@ -130,6 +155,7 @@
   async function load() {
     try {
       state.data = await call(`/api/fis?ay=${encodeURIComponent(state.month)}`);
+      if (state.data.sinirlar) state.limits = state.data.sinirlar;
       showError("");
       render();
     } catch (error) {
@@ -157,7 +183,20 @@
     return node("span", `fis-rozet ${owner}`, owner === "sirket" ? "Şirket" : "Kişisel");
   }
 
+  function sizeText(bytes) {
+    if (!bytes) return "";
+    return bytes >= MB ? `${(bytes / MB).toLocaleString(tag(), { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+
+  function fileCell(item) {
+    const cell = node("div", "fis-foto fis-dosya-kutu");
+    cell.append(node("span", "", KIND_NAMES[item.ek_tur] || KIND_NAMES.diger));
+    if (item.boyut) cell.append(plain("span", "boyut", sizeText(item.boyut)));
+    return cell;
+  }
+
   function photoCell(item) {
+    if (item.ek && !item.foto) return fileCell(item);
     const cell = node("div", "fis-foto");
     if (!item.foto) {
       cell.classList.add("yok");
@@ -182,6 +221,20 @@
     return cell;
   }
 
+  function downloadButton(id) {
+    const button = node("button", "ghost-button small", "İndir");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      const link = document.createElement("a");
+      link.href = `/api/fis/dosya?id=${encodeURIComponent(id)}`;
+      link.download = "";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    });
+    return button;
+  }
+
   function row(item, archived) {
     const box = node("div", `fis-satir${item.eksik ? " eksik" : ""}`);
     box.dataset.id = item.id;
@@ -195,6 +248,7 @@
     sub.append(where, plain("span", "fis-tarih", item.tarih), node("span", "fis-kategori", categoryName(item.kategori)));
     info.append(sub);
     if (item.kdv_kurus) info.append(node("div", "fis-kdv", `KDV ${money(item.kdv_kurus)}`));
+    if (item.dosya_ad) info.append(plain("div", "fis-satir-not", item.dosya_ad));
     if (item.not) info.append(plain("div", "fis-satir-not", item.not));
     box.append(info);
     const actions = node("div", "fis-islem");
@@ -203,6 +257,7 @@
       back.type = "button";
       back.addEventListener("click", () => act("geri", item.id));
       actions.append(back);
+      if (item.ek) actions.append(downloadButton(item.id));
     } else {
       const edit = node("button", "ghost-button small", "Düzelt");
       edit.type = "button";
@@ -211,6 +266,7 @@
       archive.type = "button";
       archive.addEventListener("click", () => act("arsivle", item.id));
       actions.append(edit, archive);
+      if (item.ek) actions.append(downloadButton(item.id));
     }
     box.append(actions);
     return box;
@@ -365,6 +421,233 @@
     }
   }
 
+  // ---- Dosya yükleme, klasör seçme, Gelen klasörü -----------------------------------------------------------------------
+  function setBusy(on) {
+    state.busy = on;
+    for (const button of [ui.take, ui.upload, ui.folder, ui.inboxTake, ui.inboxOpen]) button.disabled = on;
+  }
+
+  function statusButtons(go, cancel, done) {
+    ui.statusGo.hidden = !go;
+    ui.statusCancel.hidden = !cancel;
+    ui.statusDone.hidden = !done;
+  }
+
+  function addLine(name, kind, message) {
+    const line = node("div", `fis-yukle-satir ${kind}`);
+    line.append(plain("span", "ad", name), node("span", "son", message));
+    ui.statusList.append(line);
+    return line;
+  }
+
+  function addNote(text) {
+    ui.statusList.append(node("div", "fis-yukle-satir", text));
+  }
+
+  function clearStatus() {
+    state.pending = [];
+    ui.status.hidden = true;
+    ui.statusList.replaceChildren();
+    statusButtons(false, false, false);
+  }
+
+  function capFiles(items) {
+    const take = [];
+    let total = 0;
+    for (const item of items) {
+      if (take.length >= state.limits.toplu_dosya || total + item.file.size > state.limits.toplu_mb * MB) break;
+      take.push(item);
+      total += item.file.size;
+    }
+    return { take, rest: items.length - take.length };
+  }
+
+  async function uploadOne(file) {
+    if (file.size === 0) throw new Error("Dosya boş geldi.");
+    if (file.size > state.limits.dosya_mb * MB) throw new Error(`Dosya çok büyük. En çok ${state.limits.dosya_mb} MB.`);
+    const response = await fetch(`/api/fis/yukle?ad=${encodeURIComponent(file.name)}&kimin=${rememberedOwner()}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.error || `İstek başarısız (${response.status}).`);
+      error.status = response.status;
+      throw error;
+    }
+    return data.kayit;
+  }
+
+  // Dosyalar sırayla, birer birer gider; biri hata verse öbürleri alınır. Her dosya kendi kaydını açar.
+  async function sendFiles(items, rest) {
+    if (state.busy || !items.length) return;
+    setBusy(true);
+    showError("");
+    ui.status.hidden = false;
+    ui.statusList.replaceChildren();
+    statusButtons(false, false, false);
+    let taken = 0;
+    let same = 0;
+    let failed = 0;
+    let index = 0;
+    try {
+      for (const item of items) {
+        index += 1;
+        ui.statusTitle.textContent = `Yükleniyor: ${index} / ${items.length}`;
+        try {
+          await uploadOne(item.file);
+          taken += 1;
+          addLine(item.file.name, "ok", "Alındı");
+        } catch (error) {
+          if (error.status === 409) {
+            same += 1;
+            addLine(item.file.name, "var", error.message);
+          } else {
+            failed += 1;
+            addLine(item.file.name, "hata", error.message);
+          }
+        }
+      }
+      if (rest) addNote(`${rest} dosya sonraya kaldı: tek seferde en çok ${state.limits.toplu_dosya} dosya alınır. Yine seç.`);
+      ui.statusTitle.textContent = `${taken} alındı, ${same} zaten vardı, ${failed} alınamadı.`;
+      state.month = thisMonth();
+      await load();
+    } finally {
+      setBusy(false);
+      statusButtons(false, false, true);
+      ui.uploadFile.value = "";
+      ui.folderFile.value = "";
+    }
+  }
+
+  function startFiles(list) {
+    const items = Array.from(list || []).map((file) => ({ file, path: file.name }));
+    const { take, rest } = capFiles(items);
+    sendFiles(take, rest);
+  }
+
+  // Klasör: önce önizleme ("N dosya bulundu, M tanesi alınacak"), Al'a basınca yüklenir. Gizli dosya ve gizli klasörler atlanır.
+  function askFolder(items) {
+    if (state.busy) return;
+    const usable = items.filter((item) => !item.path.split("/").some((part) => part.startsWith(".")));
+    const hidden = items.length - usable.length;
+    const { take, rest } = capFiles(usable);
+    ui.status.hidden = false;
+    ui.statusList.replaceChildren();
+    ui.statusTitle.textContent = `${items.length} dosya bulundu, ${take.length} tanesi alınacak.`;
+    if (hidden) addNote(`${hidden} gizli dosya atlanacak.`);
+    if (rest) addNote(`${rest} dosya bu sefer alınmayacak: tek seferde en çok ${state.limits.toplu_dosya} dosya ve ${state.limits.toplu_mb} MB alınır. Sonra yine klasör seç.`);
+    state.pending = take;
+    state.pendingRest = rest;
+    statusButtons(take.length > 0, true, false);
+  }
+
+  function startFolder(list) {
+    askFolder(Array.from(list || []).map((file) => ({ file, path: file.webkitRelativePath || file.name })));
+  }
+
+  // Sürüklenen klasörü gez (webkitGetAsEntry); bırakma olayı bitmeden girdileri almak gerekir.
+  function walkEntry(entry, out) {
+    return new Promise((resolve) => {
+      if (out.length >= SCAN_MAX) return resolve();
+      if (entry.isFile) {
+        entry.file((file) => {
+          out.push({ file, path: (entry.fullPath || file.name).replace(/^\//, "") });
+          resolve();
+        }, () => resolve());
+        return undefined;
+      }
+      if (!entry.isDirectory) return resolve();
+      const reader = entry.createReader();
+      const readBatch = () => reader.readEntries(async (batch) => {
+        if (!batch.length) return resolve();
+        for (const child of batch) await walkEntry(child, out);
+        return readBatch();
+      }, () => resolve());
+      readBatch();
+      return undefined;
+    });
+  }
+
+  async function handleDrop(transfer) {
+    const entries = Array.from(transfer.items || []).map((item) => (item.webkitGetAsEntry ? item.webkitGetAsEntry() : null)).filter(Boolean);
+    const plainFiles = Array.from(transfer.files || []);
+    if (entries.some((entry) => entry.isDirectory)) {
+      const out = [];
+      for (const entry of entries) await walkEntry(entry, out);
+      askFolder(out);
+    } else {
+      startFiles(plainFiles);
+    }
+  }
+
+  function hasFiles(event) {
+    return Array.from((event.dataTransfer && event.dataTransfer.types) || []).includes("Files");
+  }
+
+  function renderInbox() {
+    const data = state.inbox;
+    if (!data) return;
+    ui.inboxPath.textContent = data.yol || "";
+    const waiting = data.dosya || 0;
+    ui.inboxCount.textContent = waiting ? `${waiting} dosya bekliyor.` : "Klasör boş.";
+    ui.inboxTake.disabled = state.busy || !waiting;
+  }
+
+  async function postInbox(body) {
+    return call("/api/fis/gelen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  }
+
+  async function prepareInbox() {
+    try {
+      state.inbox = await postInbox({ islem: "hazirla" });
+      showError("");
+      renderInbox();
+    } catch (error) {
+      showError(error.message);
+    }
+  }
+
+  async function takeInbox() {
+    if (state.busy) return;
+    setBusy(true);
+    showError("");
+    try {
+      const result = await postInbox({ islem: "al", kimin: rememberedOwner() });
+      ui.status.hidden = false;
+      ui.statusList.replaceChildren();
+      for (const item of result.sonuc) {
+        addLine(item.ad, item.durum === "alindi" ? "ok" : item.durum === "zaten" ? "var" : "hata", item.durum === "alindi" ? "Alındı" : item.mesaj);
+      }
+      if (result.kalan) addNote(`${result.kalan} dosya sonraya kaldı: tek seferde en çok ${state.limits.toplu_dosya} dosya alınır. Yine bas.`);
+      if (result.gizli) addNote(`${result.gizli} gizli dosya atlandı.`);
+      if (result.atlanan) addNote(`${result.atlanan} klasör ya da kısayol atlandı.`);
+      ui.statusTitle.textContent = `${result.alinan} alındı, ${result.zaten} zaten vardı, ${result.hata} alınamadı.`;
+      statusButtons(false, false, true);
+      state.month = thisMonth();
+      await load();
+      state.inbox = await call("/api/fis/gelen");
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      setBusy(false);
+      renderInbox();
+    }
+  }
+
+  async function openInbox() {
+    try {
+      const result = await postInbox({ islem: "ac" });
+      state.inbox = result;
+      renderInbox();
+      if (!result.acildi && result.mesaj) showError(result.mesaj);
+      else showError("");
+    } catch (error) {
+      showError(error.message);
+    }
+  }
+
   function download(owner) {
     const link = document.createElement("a");
     link.href = `/api/fis/csv?ay=${encodeURIComponent(state.month)}${owner ? `&kimin=${owner}` : ""}`;
@@ -387,6 +670,37 @@
 
   ui.take.addEventListener("click", () => ui.file.click());
   ui.file.addEventListener("change", () => takePhoto(ui.file.files && ui.file.files[0]));
+  ui.upload.addEventListener("click", () => ui.uploadFile.click());
+  ui.uploadFile.addEventListener("change", () => startFiles(ui.uploadFile.files));
+  ui.folder.addEventListener("click", () => ui.folderFile.click());
+  ui.folderFile.addEventListener("change", () => startFolder(ui.folderFile.files));
+  ui.statusGo.addEventListener("click", () => {
+    const items = state.pending;
+    const rest = state.pendingRest || 0;
+    state.pending = [];
+    sendFiles(items, rest);
+  });
+  ui.statusCancel.addEventListener("click", clearStatus);
+  ui.statusDone.addEventListener("click", clearStatus);
+  ui.inbox.addEventListener("toggle", () => {
+    if (ui.inbox.open) prepareInbox();
+  });
+  ui.inboxTake.addEventListener("click", takeInbox);
+  ui.inboxOpen.addEventListener("click", openInbox);
+  ui.box.addEventListener("dragover", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    ui.box.classList.add("fis-surukle");
+  });
+  ui.box.addEventListener("dragleave", (event) => {
+    if (!ui.box.contains(event.relatedTarget)) ui.box.classList.remove("fis-surukle");
+  });
+  ui.box.addEventListener("drop", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    ui.box.classList.remove("fis-surukle");
+    handleDrop(event.dataTransfer);
+  });
   ui.manual.addEventListener("click", () => openForm(null));
   ui.cancel.addEventListener("click", closeForm);
   ui.form.addEventListener("submit", submitForm);
