@@ -21909,6 +21909,7 @@ SANTRAL_ODA_BASLIK = "Oda adları"  # kendiliğinden kaydedilen oda adı değiş
 SANTRAL_ESKI_ONBELLEK: dict[str, Any] = {"imza": None, "veri": {}}
 SANTRAL_GORULEN_MAX = 600
 SANTRAL_SOZ_MAX = 1500
+TELSIZ_KUTU_MAX = 4000  # Telsiz ekranındaki gönderme kutusu (0.131.0): bir mesajın en çok karakteri (uzun istem de sığar); defter 20.000'e kadar yazar
 SANTRAL_AD_GOSTER = 12
 SANTRAL_POSTA: list[dict[str, Any]] = []  # Santral odasına yazılacaklar: kilit açıldıktan sonra gönderilir (telsiz_posta_gonder)
 SANTRAL_DOLGU = frozenset({
@@ -22600,6 +22601,47 @@ def santral_soz(text: str, front: bool) -> dict[str, Any] | None:
     again = " Yanlış birimse alıcıyı adıyla söyleyip yeniden yaz." if via else ""
     post(f"Telsiz → {parsed['kime']}{via}: “{telsiz_konu({'metin': soz})}” ({no}).{card} Cevabı buraya yazarım.{again}")
     return {"ok": True, "no": no}
+
+
+def telsiz_alicilar() -> list[dict[str, Any]]:
+    """Gönderme kutusunun alıcıları: söz gidebilecek her çağrı adı (santral_adlar), okunur etiketle. anlik: Dialab odası (ALDIM anında yazılır);
+    rol kartlı dış birim ve yalnız izi olan ad oturumu açıksa okur, anında cevap gelmeyebilir. Model YOK, gövde yok."""
+    rooms = telsiz_adlar()
+    cards = telsiz_roller()
+    rows: list[dict[str, Any]] = []
+    for ad in santral_adlar():
+        room = rooms.get(ad)
+        if room:
+            label = f"{room['proje']} › {room['oda']}" if room.get("oda") else room["proje"]
+        elif ad in cards:
+            label = next((ln.strip() for ln in cards[ad]["rol"].split("\n") if ln.strip()), ad)
+        else:
+            label = ad
+        rows.append({"ad": ad, "etiket": label[:80], "anlik": room is not None})
+    return rows
+
+
+def telsiz_gonder(kime: Any, metin: Any, acil: bool = False) -> dict[str, Any]:
+    """Telsiz ekranındaki gönderme kutusu (0.131.0, kullanıcı 2 Oca'da yazdı): seçilen alıcıya söz MODELSİZ ve anında deftere yazılır (santral_soz ile aynı
+    yol: telsiz_yaz, kimden kullanıcının kendi çağrı adı). Alıcı yalnız santral_adlar() içinden olabilir. Dialab odasına bağlı ad mesajı ESKİ kapılardan
+    geçirir (gelen görev, onay kartı, Onaysız, çağrı sınırları): bu yol hiçbir kapıyı gevşetmez. Dönen: {"ok", "no", "kime", "konu", "anlik"} ya da {"ok": False, "hata"}."""
+    if telsiz_klasor() is None:
+        return {"ok": False, "hata": "Telsiz kapalı: köprü klasörü seçilmemiş. Ayarlar'dan köprü klasörünü seç, sonra yeniden gönder."}
+    if not isinstance(kime, str) or not isinstance(metin, str):
+        return {"ok": False, "hata": "Alıcıyı seç ve mesajı yaz."}
+    recipient = next((r for r in telsiz_alicilar() if r["ad"] == kime.strip()), None)
+    if recipient is None:
+        return {"ok": False, "hata": "Bu alıcıyı tanımıyorum; listeden bir alıcı seç."}
+    text = metin.strip()
+    if not text:
+        return {"ok": False, "hata": "Mesaj boş olamaz."}
+    if len(text) > TELSIZ_KUTU_MAX:
+        return {"ok": False, "hata": f"Mesaj en çok {TELSIZ_KUTU_MAX} karakter olabilir."}
+    kind = "acil" if acil else ("soru" if text.endswith("?") else "is")
+    no = telsiz_yaz(santral_kullanici(), recipient["ad"], kind, text)
+    if no is None:
+        return {"ok": False, "hata": "Telsize yazamadım (klasör yazılamıyor olabilir). Yeniden dene."}
+    return {"ok": True, "no": no, "kime": recipient["ad"], "konu": telsiz_konu({"metin": text}), "anlik": recipient["anlik"]}
 
 
 def santral_gonderme(message: str) -> dict[str, Any] | None:
@@ -24843,6 +24885,10 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/telsiz":
             self.send_json(telsiz_payload())
             return
+        if path == "/api/telsiz/alicilar":  # gönderme kutusunun alıcı listesi: salt okunur, tarama ve model yok
+            open_ = telsiz_klasor() is not None
+            self.send_json({"acik": open_, "alicilar": telsiz_alicilar() if open_ else []})
+            return
         if path == "/api/arka-plan":  # üst sohbet şeridi (0.98.0): salt okunur, model çağırmaz
             self.send_json(arka_plan_payload())
             return
@@ -25524,6 +25570,16 @@ class AppHandler(BaseHTTPRequestHandler):
             self.handle_meeting(body)
             return
 
+        if path == "/api/telsiz/gonder":  # Telsiz ekranındaki kutu: modelsiz, anında deftere (0.131.0)
+            if not isinstance(body, dict):
+                self.send_json({"ok": False, "error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+                return
+            sent = telsiz_gonder(body.get("kime"), body.get("metin"), body.get("acil") is True)
+            if not sent["ok"]:
+                self.send_json({"ok": False, "error": sent["hata"]}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(sent)
+            return
         if path == "/api/send":
             mark_activity()
             remember_work_topic(ACTIVE["konu"])

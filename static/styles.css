@@ -1599,6 +1599,14 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .telsiz-panel [hidden] { display: none; }
 .telsiz-ozet { margin: 0 0 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 14px; line-height: 1.45; }
 .telsiz-bugun { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+.telsiz-gonder { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.telsiz-gonder .telsiz-baslik { margin: 0 0 8px; }
+.telsiz-gonder-satir { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; }
+.telsiz-gonder select, .telsiz-gonder textarea { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font-size: 13px; font-family: inherit; box-sizing: border-box; }
+.telsiz-gonder select { flex: 1; min-width: 0; }
+.telsiz-gonder textarea { display: block; width: 100%; margin: 0 0 6px; line-height: 1.5; resize: vertical; }
+.telsiz-acil { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.telsiz-gonder .field-hint { margin: 0 0 6px; }
 .telsiz-baslik { margin: 16px 0 6px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 .telsiz-liste, .telsiz-nabiz { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .telsiz-satir { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px; background: var(--panel); }

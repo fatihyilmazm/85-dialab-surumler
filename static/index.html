@@ -1534,12 +1534,27 @@
     <aside id="telsizPanel" class="settings-panel telsiz-panel" aria-label="Telsiz" aria-hidden="true">
       <div class="settings-head">
         <div>
-          <p class="eyebrow">TELSİZ · yalnız bakmak için</p>
+          <p class="eyebrow">TELSİZ · bak ve mesaj gönder</p>
           <h2>Kim kime ne yazdı</h2>
         </div>
         <button id="closeTelsiz" class="close-button" type="button" aria-label="Telsiz ekranını kapat">×</button>
       </div>
       <p id="telsizOzet" class="telsiz-ozet" role="status" aria-live="polite"></p>
+      <section id="telsizGonder" class="telsiz-gonder" aria-label="Telsize yaz">
+        <h3 class="telsiz-baslik">Telsize yaz</h3>
+        <div class="telsiz-gonder-satir">
+          <select id="telsizAlici" aria-label="Alıcı"></select>
+          <label class="telsiz-acil"><input id="telsizAcil" type="checkbox"><span>Acil</span></label>
+        </div>
+        <textarea id="telsizMetin" rows="3" maxlength="4000" aria-label="Mesaj" placeholder="Mesajı ya da uzun istemi yaz…"></textarea>
+        <p id="telsizAliciNot" class="field-hint"></p>
+        <div class="telsiz-gonder-satir">
+          <button id="telsizGonderBtn" class="ghost-button" type="button">Gönder</button>
+          <span id="telsizSayim" class="field-hint"></span>
+        </div>
+        <p id="telsizGonderDurum" class="field-hint" role="status" aria-live="polite"></p>
+        <p class="field-hint">Model çağrısı harcamaz; mesaj hemen telsiz defterine yazılır.</p>
+      </section>
       <div class="sirket-sayac">
         <div class="sirket-sayi"><b>Açık mesajlar</b><strong id="telsizSayacAcik">0</strong></div>
         <div class="sirket-sayi" id="telsizSayacTakiliKutu"><b>Takılı</b><strong id="telsizSayacTakili">0</strong></div>
@@ -2072,6 +2087,7 @@
     <script src="/harita.js" defer></script>
     <script src="/sirket.js" defer></script>
     <script src="/telsiz.js" defer></script>
+    <script src="/telsiz_gonder.js" defer></script>
     <script src="/sistem.js" defer></script>
     <script src="/house.js" defer></script>
     <script src="/fis.js" defer></script>
