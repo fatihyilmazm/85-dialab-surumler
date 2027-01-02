@@ -18887,7 +18887,7 @@ def premiere_sohbet_loop() -> None:
 # yalnız kullanıcı bir projede "Sohbeti paylaş"ı açarsa yazılır (kısa tur özeti ve istenen son mesajlar); belgeler ASLA yazılmaz.
 # Dosyalar tarih sıralı adlıdır; SON.md en yenilerin listesidir. Yalnız kendi yazdığımız dosyalar silinir.
 # Köprü kökünde en çok KOPRU_TUTULAN kayıt kalır; fazlası SİLİNMEZ, arsiv/ klasörüne taşınır (0.114.0, kullanıcı 28 Ara'da: "silmek kesinlikle yok arşivle").
-# Yalnız tur ve sohbet kayıtları (sohbet özeti içerir) arşive girmez, eskisi gibi silinir.
+# Tur ve sohbet kayıtları (sohbet özeti içerir) arsiv/ klasörüne girmez: köprünün dışına, DATA_DIR/arsiv_sohbet'e taşınır (aşağıda).
 KOPRU_DOSYA = "kopru.json"
 KOPRU_TUTULAN = 100
 KOPRU_LISTE = 25
@@ -18896,6 +18896,10 @@ KOPRU_TURLER = ("rapor", "resolve", "not", "yanit", "islem", "tur", "sohbet")
 KOPRU_AD_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?-(?:rapor|resolve|not|yanit|islem|tur|sohbet)\.md$")
 KOPRU_ARSIV = "arsiv"
 KOPRU_ARSIV_SONEK = ("-rapor.md", "-resolve.md", "-not.md", "-yanit.md", "-islem.md")
+# Tur ve sohbet kayıtları sohbet özeti içerir: köprü klasörünün DIŞINA, DATA_DIR/arsiv_sohbet'e taşınır (silinmez). Bu klasörü
+# hiçbir kod okumaz: MCP, hafiza.db, SON.md, DURUM.md, ekranlar, Şef, modeller ve yedek; paylaşım kapanınca Claude projeleri de göremez.
+KOPRU_SOHBET_ARSIV = "arsiv_sohbet"
+KOPRU_SOHBET_SONEK = ("-tur.md", "-sohbet.md")
 KOPRU_ARSIV_AD_RE = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?-([a-z]+\.md)$")
 KOPRU_YASAK_YOL = ("/System", "/usr", "/bin", "/sbin", "/etc", "/Library", "/private/etc", "/var/root", "/Applications")
 KOPRU_KILIT = threading.Lock()
@@ -18955,10 +18959,29 @@ def kopru_klasor_hazirla() -> str:
     return kopru_ayar_yaz({"klasor": str(kopru_varsayilan_klasor())})["klasor"]
 
 
-def kopru_arsive_tasi(folder: Path, old: Path) -> bool:
+def _kopru_kopyala_tasi(old: Path, hedef: Path) -> bool:
+    """Başka diske taşıma (os.replace EXDEV verir): kopyala, bayt bayt doğrula, sonra kaynağı kaldır. Doğrulanmazsa kaynak yerinde kalır."""
+    gecici = hedef.with_name(hedef.name + ".tasiniyor")
+    try:
+        shutil.copyfile(old, gecici)
+        if gecici.read_bytes() != old.read_bytes():
+            raise OSError("kopya kaynakla aynı değil")
+        os.replace(gecici, hedef)
+        old.unlink()
+        return True
+    except OSError:
+        try:
+            gecici.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def kopru_arsive_tasi(folder: Path, old: Path, arsiv: Path | None = None) -> bool:
     """Köprü kökündeki bir kaydı arsiv/ klasörüne TAŞIR (silmez; ad çakışırsa numara, var olan dosya ezilmez).
+    `arsiv` verilirse (tur ve sohbet kayıtları için DATA_DIR/arsiv_sohbet) oraya taşır.
     Arşiv klasörü kullanılamıyorsa (dosya, bağ, yazılamıyor) ya da taşıma başarısızsa False: kayıt yerinde kalır. KOPRU_KILIT altında çağrılır."""
-    arsiv = folder / KOPRU_ARSIV
+    arsiv = arsiv or folder / KOPRU_ARSIV
     try:
         if arsiv.is_symlink() or (arsiv.exists() and not arsiv.is_dir()):
             return False
@@ -18974,23 +18997,31 @@ def kopru_arsive_tasi(folder: Path, old: Path) -> bool:
                 if not (hedef.exists() or hedef.is_symlink()):
                     break
                 sayi += 1
-        os.replace(old, hedef)
+        try:
+            os.replace(old, hedef)
+        except OSError as exc:
+            return exc.errno == errno.EXDEV and _kopru_kopyala_tasi(old, hedef)
         return True
     except OSError:
         return False
 
 
+def kopru_sohbet_arsive_tasi(folder: Path, old: Path) -> bool:
+    """Tur ya da sohbet kaydını DATA_DIR/arsiv_sohbet klasörüne taşır (aynı çakışma ve başarısızlık kuralları: silinmez)."""
+    return kopru_arsive_tasi(folder, old, DATA_DIR / KOPRU_SOHBET_ARSIV)
+
+
 def kopru_son_yenile(folder: Path, tutulan: int | None = None) -> None:
     """Köprü kökünde en çok `tutulan` kayıt bırakır ve SON.md'yi yeniden yazar. KOPRU_KILIT altında çağrılır.
-    Fazla kayıtlar SİLİNMEZ: rapor, resolve, not, yanıt ve işlem kayıtları arsiv/ klasörüne taşınır (taşınamazsa yerinde kalır);
-    yalnız tur ve sohbet kayıtları (sohbet özeti içerir) eskisi gibi silinir."""
+    Fazla kayıtlar SİLİNMEZ: rapor, resolve, not, yanıt ve işlem kayıtları arsiv/ klasörüne, tur ve sohbet kayıtları (sohbet özeti
+    içerir) köprü klasörünün dışındaki DATA_DIR/arsiv_sohbet klasörüne taşınır (taşınamazsa yerinde kalır)."""
     files = sorted((p for p in folder.iterdir() if p.is_file() and KOPRU_AD_RE.match(p.name)), key=lambda p: p.name)
     if tutulan:
         for old in files[:-tutulan]:
             if old.name.endswith(KOPRU_ARSIV_SONEK):
                 kopru_arsive_tasi(folder, old)
             else:
-                old.unlink()
+                kopru_sohbet_arsive_tasi(folder, old)
         files = files[-tutulan:]
     rows = []
     for path in reversed(files[-KOPRU_LISTE:]):
@@ -19821,7 +19852,8 @@ def kopru_tur_yaz(room: Oda, basla: dict[str, int] | None, message: str) -> str 
 
 
 def kopru_sohbet_temizle(adlar: list[str]) -> None:
-    """Paylaşımı kapanan projelerin tur ve sohbet kayıtlarını köprü klasöründen siler (rapor, yanıt ve işlem kayıtlarına dokunmaz)."""
+    """Paylaşımı kapanan projelerin tur ve sohbet kayıtlarını köprü klasöründen DATA_DIR/arsiv_sohbet'e taşır, silmez (rapor, yanıt
+    ve işlem kayıtlarına dokunmaz). Taşınamazsa kayıt yerinde kalır."""
     folder_text = kopru_ayar()["klasor"]
     wanted = {konular._ad_anahtar(n) for n in adlar if n}
     if not folder_text or not wanted:
@@ -19838,7 +19870,7 @@ def kopru_sohbet_temizle(adlar: list[str]) -> None:
                     continue
                 match = re.search(r"^- Proje: (.+)$", head, re.M)
                 if match and konular._ad_anahtar(match.group(1).strip()) in wanted:
-                    path.unlink()
+                    kopru_sohbet_arsive_tasi(folder, path)
             kopru_son_yenile(folder)
     except OSError:
         return
