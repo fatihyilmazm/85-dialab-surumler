@@ -139,6 +139,17 @@
         <span class="roster-label">Odada</span>
         <span id="rosterChips" class="roster-chips"></span>
         <span id="rosterPurpose" class="roster-purpose"></span>
+        <div id="akilOda" class="akil-oda" hidden>
+          <label class="house-akil-etiket" for="akilOdaSoru">Akıl hocasına sorun ya da kararın</label>
+          <textarea id="akilOdaSoru" rows="3" maxlength="1200"></textarea>
+          <div class="house-akil-alt">
+            <button id="akilOdaGonder" class="primary-button" type="button">Sor · 1 çağrı</button>
+            <button id="akilOdaKapat" class="ghost-button" type="button">Kapat</button>
+            <span id="akilOdaSayac" class="house-akil-sayac">Bugün 0 / 20 çağrı</span>
+          </div>
+          <p class="house-akil-not">Modele yalnız burada yazdığın metin gider; odanın sohbeti ve belgeleri gitmez. Yanıt kaydedilmez ve hiçbir şeyi kendiliğinden çalıştırmaz.</p>
+          <div id="akilOdaCevap" class="house-akil-cevap" role="status" aria-live="polite" hidden></div>
+        </div>
       </section>
 
       <section id="yolBar" class="yol-bar" aria-label="Proje yolu" hidden>

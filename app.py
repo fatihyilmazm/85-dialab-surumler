@@ -4957,6 +4957,7 @@ def kadro_payload() -> dict[str, Any]:
         "hazir": state["hazir"],
         "sohbet_bos": empty,
         "kullanici": USER_NAME,
+        "akil": akil_bilgi(),  # 0.134.0: oda şeridindeki Akıl hocası rozeti yalnız açıksa çıkar (model çağrısı yok, kadroya üye girmez)
         "uyeler": config_to_cast(config, state["unvan"]),
         "sablonlar": konular.kadro_sablonlari(),
         "turler": konular.turler(),
@@ -12524,6 +12525,7 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
     lines: list[str] = []
     made: dict[str, str] = {}
     held = skipped = read_started = False
+    kuruldu = False  # 0.134.0: bu turda yeni proje ya da oda kuruldu (sonuca Akıl hocası satırı eklenir)
     teams: dict[str, list[dict[str, Any]]] = {}
     for action in actions:
         if action["tur"] == "ekip":
@@ -12540,13 +12542,16 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
             if kind == "ekip":
                 rooms = teams.pop(konular._ad_anahtar(action["konu"]), None)
                 if rooms:
-                    lines += front_team(rooms, made)
+                    built = front_team(rooms, made)
+                    lines += built
+                    kuruldu = kuruldu or any(line.startswith("✓") for line in built)  # "•" satırları: zaten var, kurulamadı
             elif kind == "konu":
                 if konular._ad_anahtar(action["ad"]) in teams:  # özel ekip yazıldıysa üstüne hazır paket kurulmaz
                     action = {**action, "paket": "bos"}
                 topic, line = front_open_topic(action)
                 made[konular._ad_anahtar(action["ad"])] = topic
                 lines.append(line)
+                kuruldu = True
             elif kind == "toplanti":
                 lines.append(front_meeting(action, made))
             elif kind == "yonet":
@@ -12564,6 +12569,7 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
                             chat = konular.paths(KONULAR_DIR, topic["id"], room)["chat"]
                             konular.kadro_save(konular.kadro_path(chat), action["amac"], {}, hazir=False, tur="")
                     lines.append(f"✓ {topic['name']} projesine oda açtım: {action['ad']}.")
+                    kuruldu = True
                     continue
                 room = _find_room(topic, action.get("oda", ""))
                 if room is None:
@@ -12629,6 +12635,8 @@ def front_actions(actions: list[dict[str, Any]], sohbet_okundu: bool = False, ta
                 lines += front_report(action["metin"], kind)
         except (ValueError, RuntimeError, OSError, konular.TopicError) as exc:
             lines.append(f"• Yapamadım: {temiz_hata(exc)}")
+    if kuruldu and sef_ayar().get("akil"):
+        lines.append(AKIL_SEF_SATIRI)  # sabit cümle: model çağrısı yok, Şef'in istemine bir şey eklenmedi
     if held:
         lines.append("• Bu turda sohbet okudum; yeni bir şey açmadım, dışarı yazmadım. İstersen ayrı bir mesajla söyle.")
     if skipped:
@@ -13699,6 +13707,17 @@ def ikinci_calis(card_id: str, engine: str, prompt: str, nth: int) -> None:
 AKIL_GUNLUK = 20
 AKIL_KILIT = threading.Lock()
 AKIL_HATA = "Akıl hocası şu an yanıt veremedi; biraz sonra yeniden dene."
+# 0.134.0 (kullanıcı 2 Oca'da sesle istedi: "Akıl hocası bütün projelerde olsun, Şef kurarken ve iş dağıtırken onu da eklesin"): Akıl hocası KADROYA
+# GİRMEZ (girerse odanın sohbeti ona giderdi ve her mesajda +1 güçlü çağrı olurdu). Her odanın şeridinde rozet, Şef'in bekleyen iş ve kadro
+# kartlarında "Akıl hocasına sor" düğmesi var; ikisi de yalnız AÇIKSA görünür ve ESKİ yola (POST /api/akil) gider: çağrı başına 1, günde en çok
+# AKIL_GUNLUK, bütün projeler için TEK ortak sayaç. Şef yeni proje ya da oda kurunca sonuca bu sabit satırı koyar (model çağrısı yok, istem uzamaz).
+AKIL_SEF_SATIRI = "• Akıl hocası bu projede: oda şeridindeki rozetten ya da bekleyen karttan sorabilirsin (yalnız sen sorunca, 1 çağrı)."
+
+
+def akil_bilgi() -> dict[str, Any]:
+    """Oda şeridi için: açık mı, bugün kaç çağrı, tavan. Model çağırmaz, hiçbir şey yazmaz."""
+    state = sef_ayar()
+    return {"acik": bool(state.get("akil")), "bugun": state.get("akil_cagri", 0), "tavan": AKIL_GUNLUK}
 
 
 def akil_sor(soru: Any, kart_id: Any = "") -> tuple[int, dict[str, Any]]:
@@ -13811,6 +13830,7 @@ def front_payload() -> dict[str, Any]:
         "toplantilar": konular.toplanti_turleri(),
         "son_konu": SON_IS_KONU["konu"],
         "ikinci_bekler": bool(IKINCI_CALISAN),  # 0.110.0: ikinci göz arka planda yazıyor; panel sonuç gelene kadar kartları yeniler
+        "akil_acik": bool(sef_ayar().get("akil")),  # 0.134.0: bekleyen iş ve kadro kartlarında "Akıl hocasına sor" düğmesi yalnız açıksa çıkar
     }
 
 

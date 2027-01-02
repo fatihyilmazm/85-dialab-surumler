@@ -1929,10 +1929,14 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .house-akil-kapali p { margin: 0; font-size: 14px; }
 .house-akil-form { display: grid; gap: 8px; }
 .house-akil-etiket { font-size: 13px; color: var(--muted); }
-.house-akil-form textarea { min-width: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); font-size: 15px; font-family: inherit; resize: vertical; }
+.house-akil-form textarea, .akil-oda textarea { min-width: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); font-size: 15px; font-family: inherit; resize: vertical; }
 .house-akil-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .house-akil-alt .primary-button { width: auto; padding: 10px 18px; }
 .house-akil-sayac { color: var(--muted); font-size: 12px; }
+.akil-oda { flex-basis: 100%; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.akil-oda[hidden] { display: none; }
+.dot.motor-akil { background: rgba(115, 217, 160, 0.9); }
+.front-card .house-akil-cevap { margin-top: 6px; }
 .house-akil-cevap { padding: 10px 12px; border: 1px solid rgba(115, 217, 160, 0.5); border-radius: 12px; background: rgba(115, 217, 160, 0.06); }
 .house-akil-cevap p { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .house-akil-cevap .house-akil-hata { color: var(--danger); }

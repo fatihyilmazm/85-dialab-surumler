@@ -78,6 +78,12 @@ const ui = {
   roster: document.querySelector("#roster"),
   rosterChips: document.querySelector("#rosterChips"),
   rosterPurpose: document.querySelector("#rosterPurpose"),
+  akilOda: document.querySelector("#akilOda"),
+  akilOdaSoru: document.querySelector("#akilOdaSoru"),
+  akilOdaGonder: document.querySelector("#akilOdaGonder"),
+  akilOdaKapat: document.querySelector("#akilOdaKapat"),
+  akilOdaSayac: document.querySelector("#akilOdaSayac"),
+  akilOdaCevap: document.querySelector("#akilOdaCevap"),
   kadroButton: document.querySelector("#kadroButton"),
   kadroPanel: document.querySelector("#kadroPanel"),
   kadroBackdrop: document.querySelector("#kadroBackdrop"),
@@ -4279,6 +4285,120 @@ function makeSefChip() {
   return chip;
 }
 
+// Akıl hocası her projede (0.134.0): kadroya üye DEĞİL (girerse odanın sohbeti ona giderdi, her mesajda +1 çağrı olurdu). Oda şeridinde rozet,
+// Şef'in bekleyen iş ve kadro kartlarında düğme var; ikisi de yalnız Akıl hocası AÇIKSA çıkar ve ESKİ yola (POST /api/akil) gider: soru başına
+// 1 çağrı, günde en çok 20, bütün projeler için tek sayaç. Modele yalnız kutuya yazdığın metin (ya da kartın başlığı, türü ve çağrı sayısı) gider.
+// Yanıt yalnız ekranda durur: oda değişince silinir, hiçbir şeyi çalıştırmaz.
+let akilBilgi = { acik: false, bugun: 0, tavan: 20 };
+let akilOdaYer = ""; // kutunun açıldığı oda
+let akilBusy = false;
+const akilKart = new Map(); // kart kimliği -> { bekle | ok + cevap | hata }: kartlar yenilenince yanıt kaybolmasın
+
+async function akilIstek(body) {
+  let response;
+  try {
+    response = await fetch("/api/akil", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (error) {
+    const calm = Baslangic.agHatasi(error);
+    throw new Error(calm ? DIL.t(calm) : String(error.message || error));
+  }
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+  if (data.bugun !== undefined) akilBilgi = { ...akilBilgi, bugun: data.bugun, tavan: data.tavan || akilBilgi.tavan };
+  if (!response.ok) throw new Error(data.hata || data.error || DIL.t(Baslangic.sunucuHatasi(response.status, "")));
+  return data;
+}
+
+function paintAkil(target, state) {
+  target.replaceChildren();
+  target.hidden = !state;
+  if (!state) return;
+  const line = document.createElement("p");
+  if (state.bekle) {
+    line.className = "house-akil-bekle";
+    line.textContent = "Akıl hocası düşünüyor…";
+  } else if (state.ok) {
+    line.className = "house-akil-yazi";
+    line.setAttribute("data-dil", "yok"); // modelin yazısı çevrilmez
+    line.textContent = state.cevap;
+  } else {
+    line.className = "house-akil-hata";
+    line.textContent = state.hata;
+  }
+  target.append(line);
+}
+
+function akilOdaYeri() {
+  return `${topicsState.aktif.konu}/${topicsState.aktif.oda}`;
+}
+
+// Şerit her çizildiğinde: kapandıysa ya da oda değiştiyse kutu kapanır, yazı ve yanıt silinir; sayaç tazelenir.
+function akilOdaDurum() {
+  if (!akilBilgi.acik || (akilOdaYer && akilOdaYer !== akilOdaYeri())) {
+    ui.akilOda.hidden = true;
+    ui.akilOdaSoru.value = "";
+    paintAkil(ui.akilOdaCevap, null);
+    akilOdaYer = "";
+  }
+  ui.akilOdaSayac.textContent = `Bugün ${akilBilgi.bugun} / ${akilBilgi.tavan} çağrı`;
+}
+
+async function akilOdaSor() {
+  if (akilBusy) return;
+  const soru = ui.akilOdaSoru.value.trim();
+  if (!soru) {
+    paintAkil(ui.akilOdaCevap, { ok: false, hata: "Önce sorunu ya da kararını yaz." }); // çağrı yok
+    return;
+  }
+  const yer = akilOdaYeri();
+  akilBusy = true;
+  ui.akilOdaGonder.disabled = true;
+  paintAkil(ui.akilOdaCevap, { bekle: true });
+  let state;
+  try {
+    const data = await akilIstek({ soru });
+    state = { ok: true, cevap: data.cevap };
+  } catch (error) {
+    state = { ok: false, hata: error.message };
+  } finally {
+    akilBusy = false;
+    ui.akilOdaGonder.disabled = false;
+  }
+  if (yer === akilOdaYeri()) paintAkil(ui.akilOdaCevap, state); // oda değiştiyse yanıt gösterilmez
+  akilOdaDurum();
+}
+
+function makeAkilChip() {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "chip akil";
+  const name = document.createElement("span");
+  name.textContent = "Akıl hocası";
+  const sub = document.createElement("small");
+  sub.textContent = "sorgular";
+  chip.append(makeDot("akil", "A"), name, sub);
+  chip.title = "Akıl hocası: kararını ya da fikrini sorgular, daha iyisini önerir. Tıkla: küçük bir kutu açılır; yalnız orada yazdığın metin gider, odanın sohbeti gitmez (soru başına 1 çağrı, günde en çok 20, bütün projeler için ortak).";
+  chip.addEventListener("click", () => {
+    const open = ui.akilOda.hidden;
+    ui.akilOda.hidden = !open;
+    if (open) {
+      akilOdaYer = akilOdaYeri();
+      akilOdaDurum();
+      ui.akilOdaSoru.focus();
+    }
+  });
+  return chip;
+}
+
+ui.akilOdaGonder.addEventListener("click", akilOdaSor);
+ui.akilOdaKapat.addEventListener("click", () => {
+  ui.akilOda.hidden = true;
+});
+
 function renderRoster(kadro) {
   kadroState = kadro;
   if (lastMessagesSignature !== "") renderMessages(lastMessages); // adı "Şef" olan üye varsa katman kalkar (imza değişmedikçe bir şey çizilmez)
@@ -4292,6 +4412,9 @@ function renderRoster(kadro) {
   ui.rosterChips.replaceChildren(makeHumanChip(kadro.kullanici || "Sen"));
   for (const member of kadro.uyeler.filter((m) => m.acik)) ui.rosterChips.append(makeChip(member));
   ui.rosterChips.append(makeSefChip());
+  akilBilgi = { ...akilBilgi, ...(kadro.akil || { acik: false }) };
+  if (kadro.akil && kadro.akil.acik) ui.rosterChips.append(makeAkilChip());
+  akilOdaDurum();
   if (kadro.amac) {
     const short = kadro.amac.length > 150 ? `${kadro.amac.slice(0, 150)}…` : kadro.amac;
     ui.rosterPurpose.textContent = `Amaç: ${short}`;
@@ -7539,6 +7662,30 @@ function renderFrontCard(card) {
     title.textContent = card.tur === "toplanti" && !card.baslik.startsWith("Toplantı") ? `Toplantı: ${card.baslik}` : card.baslik;
     actions.append(cardButton("Git →", () => topicAction({ islem: "sec", konu: card.konu, oda: card.oda })));
   }
+  // Akıl hocası (açıksa): bekleyen iş ve kadro kartında "Akıl hocasına sor"; yalnız kartın başlığı, türü ve çağrı sayısı gider, karar sende.
+  let akilCevap = null;
+  if (waiting && frontState.akil_acik && ["gorev", "gelistirme", "kadro"].includes(card.tur)) {
+    const answer = document.createElement("div");
+    answer.className = "house-akil-cevap";
+    paintAkil(answer, akilKart.get(card.id));
+    actions.append(cardButton("Akıl hocasına sor · 1 çağrı", async () => {
+      if (akilBusy) return;
+      akilBusy = true;
+      akilKart.set(card.id, { bekle: true });
+      paintAkil(answer, akilKart.get(card.id));
+      try {
+        const data = await akilIstek({ kart: card.id });
+        akilKart.set(card.id, { ok: true, cevap: data.cevap });
+      } catch (error) {
+        akilKart.set(card.id, { ok: false, hata: error.message });
+      } finally {
+        akilBusy = false;
+        paintAkil(answer, akilKart.get(card.id));
+        if (!answer.isConnected) renderFront(); // kartlar bu arada yenilendiyse yanıt yeni kartta görünsün
+      }
+    }));
+    akilCevap = answer;
+  }
   // Şef'in vekili (açıksa) karta ne yaptığını ve nedenini yazar; vazgeçtiği kartı kullanıcı yeniden açabilir.
   if (card.vekil && card.vekil.neden) {
     const reason = card.vekil.neden;
@@ -7559,6 +7706,7 @@ function renderFrontCard(card) {
   for (const note of extras) box.append(note);
   if (lockNote) box.append(lockNote);
   if (actions.childElementCount) box.append(actions);
+  if (akilCevap) box.append(akilCevap);
   return box;
 }
 
