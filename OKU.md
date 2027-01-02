@@ -189,7 +189,7 @@ Odadaki her yapay zekâ kendi alanının genel ilkelerini bilerek çalışır. S
 
 ## Film Yapım
 
-Üstteki **🎬 Film Yapım** düğmesi, film yapmak isteyenin yeri. İlk sekme **Film** sana tek şey sorar: **Ne yapmak istiyorsun?** Kendi cümlenle yaz ve/ya dokun (fikir bulmak, senaryo yazmak, çekim planı çıkarmak, yapay zekâ ile üretmek…); birden çok seçebilirsin, hiçbiri şart değil. **Başla** dersen seçtiklerin için hazır ekipli odalar kurulur (oda kurmak çağrı harcamaz). Sonra **Şimdi şuradan başla** sana hangi odadan devam edeceğini gösterir; altında **Odalar ve sohbetler** listesinden odaları açar, bitti işaretler, yenisini ekler ya da projendeki var olan bir odayı filme bağlarsın. Senaryon zaten varsa **Senaryo** sekmesine yapıştır.
+Üstteki **🎬 Film Yapım** düğmesi, film yapmak isteyenin yeri. İlk sekme **Film** sana tek şey sorar: **Ne yapmak istiyorsun?** Kendi cümlenle yaz ve/ya dokun (fikir bulmak, senaryo yazmak, çekim planı çıkarmak, yapay zekâ ile üretmek…); birden çok seçebilirsin, hiçbiri şart değil. **Başla** dersen seçtiklerin için hazır ekipli odalar kurulur (oda kurmak çağrı harcamaz). Sonra **Şimdi şuradan başla** sana hangi odadan devam edeceğini gösterir; altında **Odalar ve sohbetler** listesinden odaları açar, bitti işaretler, yenisini ekler ya da projendeki var olan bir odayı filme bağlarsın. Senaryon zaten varsa **Senaryo** sekmesine yapıştır, sonra **Senaryodan öner (1 çağrı)** de: senaryoda ne gerekiyorsa (odalar, ekip, araç uzmanı) önerilir; işaretleyip **Seçilenleri kur** dersen kurulur, demeden hiçbir şey kurulmaz.
 
 ## Senaryo (Film Yapım içinde)
 

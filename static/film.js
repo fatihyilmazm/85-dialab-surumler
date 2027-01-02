@@ -1,7 +1,9 @@
 // 85 Dialab: Film Yapım ekranının "Film" sekmesi (panel static/senaryo.js'te, ilk sekme).
 // Ne yapmak istiyorsun: kendi cümlenle yaz ve/veya dokun (birden çok seçilir, hiçbiri zorunlu değil). Seçilen her
 // şey için hazır ekipli oda kurulur; var olan odalar filme bağlanır; hepsi buradan açılır ve bitti işaretlenir.
-// Tür sorulmaz. Ekran model çağırmaz; oda kurmak çağrı harcamaz (çağrı, odaya mesaj yazınca harcanır).
+// Tür sorulmaz. Ekran kendiliğinden model çağırmaz; oda kurmak çağrı harcamaz (çağrı, odaya mesaj yazınca harcanır).
+// "Senaryodan öner" yalnız düğmeyle tam 1 çağrı yapar ve önizleme gösterir: kullanıcı işaretleyip "Seçilenleri kur" diyene kadar
+// hiçbir şey kurulmaz.
 // Katı CSP: satır içi stil yok; bütün metinler textContent ile yazılır (kullanıcının yazısı ve oda adları çevrilmez).
 
 const filmUi = {
@@ -29,12 +31,25 @@ const filmUi = {
   ekleBasla: document.querySelector("#filmEkleBasla"),
   baglaKutu: document.querySelector("#filmBaglaKutu"),
   baglanabilir: document.querySelector("#filmBaglanabilir"),
+  oner: [document.querySelector("#filmOnerIlk"), document.querySelector("#filmOnerYonet")],
+  oneri: document.querySelector("#filmOneri"),
+  oneriBaslik: document.querySelector("#filmOneriBaslik"),
+  oneriNot: document.querySelector("#filmOneriNot"),
+  oneriNasil: document.querySelector("#filmOneriNasil"),
+  oneriOdalar: document.querySelector("#filmOneriOdalar"),
+  oneriKur: document.querySelector("#filmOneriKur"),
+  oneriVazgec: document.querySelector("#filmOneriVazgec"),
+  oneriSayi: document.querySelector("#filmOneriSayi"),
   durum: document.querySelector("#filmDurum"),
-  ekran: "", // şu an görünen ekran: proje, ilk ya da yonet (değişince panel en üste döner)
+  ekran: "", // şu an görünen ekran: proje, ilk, yonet ya da oneri (değişince panel en üste döner)
   data: null, // sunucudan gelen son yanıt
   konu: null, // verinin ait olduğu konu: konu değişince yazılan cümle ve işaretler sıfırlanır
   secili: new Set(), // ilk ekranda işaretlenenler
   eklenecek: new Set(), // "Yeni bir şey ekle" içinde işaretlenenler
+  oneriVeri: null, // "Senaryodan öner" cevabı; doluyken önizleme görünür
+  oneriOda: new Set(), // önizlemede işaretli odalar (sıra numarası)
+  oneriUzman: new Set(), // işaretli araç uzmanları ("oda:kişi")
+  oneriYol: new Set(), // model önerisi yapılamadığında işaretlenen hazır aşamalar
   mesgul: false,
 };
 
@@ -64,7 +79,7 @@ function filmDuzen(text, className, onClick) {
 }
 
 // ---- seçenekler: gerçek onay kutuları, klavye ile de seçilir ------------------------------------
-function filmSecenekCiz(box, options, chosen) {
+function filmSecenekCiz(box, options, chosen, onChange = null) {
   box.replaceChildren();
   for (const option of options) {
     const label = filmEl("label", "film-chip");
@@ -77,6 +92,7 @@ function filmSecenekCiz(box, options, chosen) {
       if (input.checked) chosen.add(option.id);
       else chosen.delete(option.id);
       label.classList.toggle("on", input.checked);
+      if (onChange) onChange();
     });
     const text = filmEl("span", "film-chip-metin");
     text.append(
@@ -107,6 +123,94 @@ function filmProjeCiz(data) {
       return button;
     })
   );
+}
+
+// ---- Senaryodan öner: önizleme (işaretle, sonra kur) ------------------------------------------------------
+function filmOneriSayi() {
+  const veri = filmUi.oneriVeri;
+  if (!veri) return;
+  if (veri.kaynak === "yol") {
+    const n = filmUi.oneriYol.size;
+    filmUi.oneriSayi.textContent = n ? `Seçilen: ${n} oda` : "Kurmak istediğine dokun.";
+    filmUi.oneriKur.disabled = !n;
+    return;
+  }
+  const rooms = filmUi.oneriOda.size;
+  const experts = [...filmUi.oneriUzman].filter((key) => filmUi.oneriOda.has(Number(key.split(":")[0]))).length;
+  filmUi.oneriSayi.textContent = !rooms ? "Kurmak istediğine dokun." : experts ? `Seçilen: ${rooms} oda, ${experts} uzman` : `Seçilen: ${rooms} oda`;
+  filmUi.oneriKur.disabled = !rooms;
+}
+
+function filmOneriOdaCiz(room, index, plan) {
+  const box = filmEl("div", "film-oneri-oda");
+  const label = filmEl("label", "film-chip");
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = filmUi.oneriOda.has(index);
+  label.classList.toggle("on", input.checked);
+  const text = filmEl("span", "film-chip-metin");
+  const name = filmEl("strong", "", room.ad);
+  name.dataset.dil = "yok"; // modelin yazdığı ad; çevrilmez
+  const aim = filmEl("small", "", room.amac);
+  aim.dataset.dil = "yok";
+  const team = filmEl("small", "");
+  const names = filmEl("span", "", room.uyeler.filter((m) => !m.arac).map((m) => m.ad).join(", "));
+  names.dataset.dil = "yok";
+  team.append(filmEl("span", "", "Ekip:"), " ", names);
+  text.append(name, aim, team);
+  if (plan) text.append(filmEl("small", "film-chip-cagri", `Bu odaya yazınca en çok ${plan.en_cok} çağrı`));
+  if (plan && plan.uyari) text.append(filmEl("small", "film-uyari", plan.uyari));
+  label.append(input, text);
+  box.append(label);
+  const experts = [];
+  room.uyeler.forEach((member, j) => {
+    if (!member.arac) return;
+    const key = `${index}:${j}`;
+    const row = filmEl("label", "film-chip film-uzman");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = filmUi.oneriUzman.has(key);
+    check.disabled = !input.checked;
+    row.classList.toggle("on", check.checked && input.checked);
+    const info = filmEl("span", "film-chip-metin");
+    const who = filmEl("strong", "", member.ad);
+    who.dataset.dil = "yok";
+    info.append(who, filmEl("small", "", `Aracı çalıştırmaz, ${member.arac} için çıktıyı hazırlar.`));
+    row.append(check, info);
+    check.addEventListener("change", () => {
+      if (check.checked) filmUi.oneriUzman.add(key);
+      else filmUi.oneriUzman.delete(key);
+      row.classList.toggle("on", check.checked);
+      filmOneriSayi();
+    });
+    experts.push({ row, check });
+    box.append(row);
+  });
+  input.addEventListener("change", () => {
+    if (input.checked) filmUi.oneriOda.add(index);
+    else filmUi.oneriOda.delete(index);
+    label.classList.toggle("on", input.checked);
+    for (const { row, check } of experts) {
+      check.disabled = !input.checked;
+      row.classList.toggle("on", check.checked && input.checked);
+    }
+    filmOneriSayi();
+  });
+  return box;
+}
+
+function filmOneriCiz() {
+  const veri = filmUi.oneriVeri;
+  if (!veri) return;
+  const yol = veri.kaynak === "yol";
+  filmUi.oneriBaslik.textContent = yol ? "Hazır film aşamaları" : veri.kaynak_tur === "senaryo" ? "Senaryondan çıkan öneri" : "Yazdığından çıkan öneri";
+  filmUi.oneriNot.textContent = yol ? veri.not : `Bu öneri 1 çağrı harcadı (${veri.oneren}). Seçip Kur'a basana kadar hiçbir şey kurulmaz.`;
+  filmUi.oneriNasil.hidden = yol || !veri.nasil;
+  filmUi.oneriNasil.textContent = yol ? "" : veri.nasil;
+  filmUi.oneriNasil.dataset.dil = "yok";
+  if (yol) filmSecenekCiz(filmUi.oneriOdalar, veri.asamalar, filmUi.oneriYol, filmOneriSayi);
+  else filmUi.oneriOdalar.replaceChildren(...veri.ortam.odalar.map((room, i) => filmOneriOdaCiz(room, i, veri.onizleme[i])));
+  filmOneriSayi();
 }
 
 // ---- ikinci ekran: odalar ve sohbetler ----------------------------------------------------------
@@ -176,17 +280,20 @@ function filmCiz() {
     filmUi.is.value = "";
     filmUi.secili.clear();
     filmUi.eklenecek.clear();
+    filmUi.oneriVeri = null;
   }
-  const screen = data.ozel ? "proje" : data.kurulu ? "yonet" : "ilk";
+  const screen = data.ozel ? "proje" : filmUi.oneriVeri ? "oneri" : data.kurulu ? "yonet" : "ilk";
   filmUi.proje.hidden = screen !== "proje";
   filmUi.ilk.hidden = screen !== "ilk";
   filmUi.yonet.hidden = screen !== "yonet";
+  filmUi.oneri.hidden = screen !== "oneri";
   if (filmUi.ekran && filmUi.ekran !== screen) {
     const panel = filmUi.pane.closest(".settings-panel"); // uzun ilk ekrandan inen kullanıcı yönetim ekranını ortasında görmesin
     if (panel) panel.scrollTo({ top: 0 });
   }
   filmUi.ekran = screen;
   if (data.ozel) filmProjeCiz(data);
+  else if (screen === "oneri") filmOneriCiz();
   else if (data.kurulu) filmYonetCiz(data);
   else filmIlkCiz(data);
 }
@@ -199,6 +306,7 @@ async function filmGonder(body, iyi) {
   try {
     const result = await api("/api/film", { method: "POST", body: JSON.stringify(body) });
     filmUi.data = result.film;
+    if (body.islem === "oner_kur" || body.islem === "baslat") filmUi.oneriVeri = null; // kuruldu; önizleme kapanır
     if (result.kuruldu) {
       filmUi.secili.clear();
       filmUi.eklenecek.clear();
@@ -289,6 +397,59 @@ filmUi.projeAd.addEventListener("keydown", (event) => {
     event.preventDefault();
     filmUi.projeAc.click();
   }
+});
+
+// "Senaryodan öner": YALNIZ bu düğmeyle, tam 1 çağrı. Önizleme gelir; kullanıcı işaretleyip Kur diyene kadar hiçbir şey kurulmaz.
+async function filmOner() {
+  if (filmUi.mesgul) return;
+  filmMesgul(true);
+  filmDurum("Şef senaryona bakıyor… (1 çağrı)");
+  try {
+    const veri = await api("/api/film", { method: "POST", body: JSON.stringify({ islem: "oner", is: filmUi.is.value.trim() }) });
+    filmUi.oneriVeri = veri;
+    filmUi.oneriYol = new Set();
+    filmUi.oneriOda = new Set(veri.ortam ? veri.ortam.odalar.map((_, i) => i) : []);
+    filmUi.oneriUzman = new Set();
+    if (veri.ortam) veri.ortam.odalar.forEach((room, i) => room.uyeler.forEach((m, j) => m.arac && filmUi.oneriUzman.add(`${i}:${j}`)));
+    filmCiz();
+    filmDurum("");
+  } catch (error) {
+    filmDurum(error.message, true);
+  } finally {
+    filmMesgul(false);
+  }
+}
+
+for (const button of filmUi.oner) button.addEventListener("click", () => void filmOner());
+
+filmUi.oneriVazgec.addEventListener("click", () => {
+  filmUi.oneriVeri = null;
+  filmDurum("");
+  filmCiz();
+});
+
+filmUi.oneriKur.addEventListener("click", () => {
+  const veri = filmUi.oneriVeri;
+  if (!veri) return;
+  if (veri.kaynak === "yol") {
+    const chosen = [...filmUi.oneriYol];
+    if (!chosen.length) {
+      filmDurum("Kurmak istediğine dokun.", true);
+      return;
+    }
+    void filmGonder({ islem: "baslat", asamalar: chosen }, "");
+    return;
+  }
+  const odalar = [];
+  veri.ortam.odalar.forEach((room, i) => {
+    if (!filmUi.oneriOda.has(i)) return;
+    odalar.push({ ...room, uyeler: room.uyeler.filter((m, j) => !m.arac || filmUi.oneriUzman.has(`${i}:${j}`)) });
+  });
+  if (!odalar.length) {
+    filmDurum("Kurmak istediğine dokun.", true);
+    return;
+  }
+  void filmGonder({ islem: "oner_kur", ortam: { ...veri.ortam, odalar } }, "");
 });
 
 filmUi.ekleBasla.addEventListener("click", () => {

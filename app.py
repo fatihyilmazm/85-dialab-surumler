@@ -5427,12 +5427,94 @@ def film_payload() -> dict[str, Any]:
     }
 
 
+def film_kaynak(body: dict[str, Any]) -> tuple[str, str]:
+    """"Senaryodan öner" için modele gidecek TEK kaynak: senaryo metni, yoksa yazılan cümle (ilk FILM_KAYNAK_MAX karakter).
+    Başka sohbet, not ya da belge gitmez. Hata verir."""
+    topic = ctx().konu
+    script = konular.senaryo_yukle(konular.senaryo_path(ctx().notes))["metin"].strip()
+    if script:
+        return script[: konular.FILM_KAYNAK_MAX], "senaryo"
+    film = konular.film_yukle(konular.film_path(konular.topic_dir(KONULAR_DIR, topic)))
+    sentence = konular.film_is_dogrula(body.get("is")) or film["is"]
+    if sentence:
+        return sentence[: konular.FILM_KAYNAK_MAX], "cumle"
+    raise ValueError("Önce senaryonu Senaryo sekmesine yapıştır ya da ne yapmak istediğini yaz.")
+
+
+def film_yol_asamalari(note: str) -> dict[str, Any]:
+    """Hazır film aşamaları (model çağırmaz): öneri yapılamadığında ya da proje Moderatörlü olmadığında gösterilir."""
+    preview = {row["id"]: row for row in konular.yol_onizle({**konular.FILM_YOL_CEVABI, "aciklama": ""}, [])}
+    return {
+        "kaynak": "yol",
+        "not": note,
+        "asamalar": [
+            {"id": o["id"], "ad": o["ad"], "ipucu": o["ipucu"], "cagri": preview[o["id"]]["cagri"]}
+            for o in konular.FILM_SECENEKLER
+        ],
+    }
+
+
+def film_oneri_model(prompt: str, tools: list[dict]) -> tuple[dict[str, Any] | None, str]:
+    """Senaryodan öner: moderatöre TAM 1 çağrı (yalnız düğmeyle). Okunamayan cevap None olur; çağrı yine sayılır."""
+    engine = onerilen_motor(hafif=True)
+    if engine is None:
+        raise RuntimeError("Hiçbir yapay zekâ komutu bulunamadı; hazır film aşamalarını kullan.")
+    with CALL_LOCK:
+        CALLS["toplam"] += 1
+    result = call_model(engine, prompt)
+    record_usage("Film önerisi", engine, result, prompt)
+    if not result.ok:
+        raise RuntimeError(hata_goster(result, "ortam"))
+    return konular.ortam_oneri_duzelt(konular.kadro_json_ayikla(result.text), tools, "dengeli"), engine
+
+
+def film_oner(body: dict[str, Any]) -> dict[str, Any]:
+    """Film sekmesi "Senaryodan öner": senaryodan ne gerekiyorsa önizleme olarak önerir. Hiçbir şey kurmaz.
+    Moderatörlü konuda 1 model çağrısı; değilse ya da cevap okunamazsa hazır aşamalar (çağrı yok)."""
+    topic = ctx().konu
+    if not topic:
+        raise ValueError("Seçili konu yok.")
+    if film_ozel(topic):
+        raise ValueError(FILM_OZEL_HATA)
+    text, kind = film_kaynak(body)
+    entry = topic_entry(topic)
+    if not entry or not entry.get("yapi"):
+        return {
+            **film_yol_asamalari("Bu proje Moderatörlü değil; hazır film aşamaları gösteriliyor. Çağrı harcanmadı."),
+            "kaynak_tur": kind,
+            "cagri": 0,
+        }
+    tools = konular.ortam_araclari("diger", [], ", ".join(konular.film_araclari(text)))
+    ortam, engine = film_oneri_model(konular.film_istemi(text, tools, "dengeli"), tools)
+    if ortam is None:
+        return {
+            **film_yol_asamalari("Öneri okunamadı; hazır film aşamaları gösteriliyor."),
+            "kaynak_tur": kind,
+            "cagri": 1,
+        }
+    valid = konular.ortam_dogrula(ortam)
+    rows = []
+    for row in ortam_onizle(valid, "dengeli")["odalar"]:
+        plan = row["onizleme"]
+        warnings = plan.get("uyarilar") or []
+        rows.append({"cagri": plan["cagri"], "en_cok": plan["en_cok"], "uyari": warnings[0]["metin"] if warnings else ""})
+    return {
+        "kaynak": "model",
+        "kaynak_tur": kind,
+        "oneren": DISPLAY_NAMES[engine],
+        "cagri": 1,
+        "nasil": valid["nasil"],
+        "ortam": valid,
+        "onizleme": rows,
+    }
+
+
 def film_islem(body: dict[str, Any]) -> dict[str, Any]:
     """Film sekmesindeki işlemler (file_lock içinde): baslat (yazı ve/veya seçilen aşamaları kur), bagla, cikar, bitti."""
     topic = ctx().konu
     if not topic:
         raise ValueError("Seçili konu yok.")
-    if film_ozel(topic) and body.get("islem") in ("baslat", "bagla"):
+    if film_ozel(topic) and body.get("islem") in ("baslat", "bagla", "oner_kur"):
         raise ValueError(FILM_OZEL_HATA)
     folder = konular.topic_dir(KONULAR_DIR, topic)
     path = konular.film_path(folder)
@@ -5457,6 +5539,19 @@ def film_islem(body: dict[str, Any]) -> dict[str, Any]:
                 made = yol_asama_ekle(topic, chosen)
         if text:
             konular.film_kaydet(path, {**film, "is": text})
+        return {"kuruldu": made}
+    if action == "oner_kur":
+        # Onaylanan öneri (kullanıcının işaretledikleri): odalar ve araç uzmanları kurulur, filme bağlanır. Model çağırmaz.
+        suggestion = konular.ortam_dogrula(body.get("ortam"))
+        entry = topic_entry(topic)
+        if not entry or not entry.get("yapi"):
+            raise ValueError("Bu proje Moderatörlü değil; hazır aşamalardan seçerek kur.")
+        if len(film["bagli"]) + len(suggestion["odalar"]) > konular.FILM_BAGLI_MAX:
+            raise ValueError(f"Filme en çok {konular.FILM_BAGLI_MAX} oda bağlanabilir.")
+        known = {r["id"] for r in entry["rooms"]}
+        made = ortam_build(film["is"], {**suggestion, "sinir": 0}, activate=False)["kuruldu"]  # ana odanın çağrı sınırı değişmez
+        fresh = [r["id"] for r in (topic_entry(topic) or {"rooms": []})["rooms"] if r["id"] not in known]
+        konular.film_kaydet(path, {**film, "bagli": [*film["bagli"], *({"oda": r, "tamam": False} for r in fresh)]})
         return {"kuruldu": made}
     room = body.get("oda")
     if not isinstance(room, str) or not konular.ID_RE.match(room):
@@ -27244,11 +27339,27 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_json({**result, "yol": yol_payload(), **topics_payload()})
 
     def handle_film(self, body: Any) -> None:
-        """Film Yapım: yazı ve seçimlerle aşama odaları kur, var olan odaları bağla, çıkar, bitti işaretle. Model çağırmaz."""
+        """Film Yapım: yazı ve seçimlerle aşama odaları kur, var olan odaları bağla, çıkar, bitti işaretle. Model çağırmaz;
+        yalnız "oner" (Senaryodan öner) düğmeyle tam 1 çağrı yapar ve hiçbir şey kurmaz."""
         if not isinstance(body, dict):
             self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
             return
-        if body.get("islem") == "baslat" and body.get("asamalar") and run_state.snapshot()["running"]:
+        action = body.get("islem")
+        if action == "oner":
+            if not run_state.begin("ekip-oneri"):
+                self.send_json({"error": "Bir akış çalışıyor; bitince öneri iste."}, HTTPStatus.CONFLICT)
+                return
+            try:
+                run_state.update(phase="kadro", notice="Şef senaryona göre öneriyor…")
+                self.send_json(film_oner(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            except RuntimeError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+            finally:
+                run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            return
+        if (action == "oner_kur" or (action == "baslat" and body.get("asamalar"))) and run_state.snapshot()["running"]:
             self.send_json({"error": "Model akışı çalışırken oda kurulamaz; bitmesini bekle."}, HTTPStatus.CONFLICT)
             return
         try:

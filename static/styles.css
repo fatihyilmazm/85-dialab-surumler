@@ -1414,13 +1414,18 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 
 /* Film Yapım: Film sekmesi (ilk ekran tek soru; ikinci ekran odalar ve sohbetler) */
 .film-pane { max-width: 760px; }
-.film-ilk[hidden], .film-yonet[hidden], .film-projeler[hidden], .film-is-ozet[hidden], .film-ekle[hidden], .film-simdi [hidden] { display: none; }
+.film-ilk[hidden], .film-yonet[hidden], .film-projeler[hidden], .film-oneri[hidden], .film-oneri-nasil[hidden], .film-is-ozet[hidden], .film-ekle[hidden], .film-simdi [hidden] { display: none; }
 .film-soru { margin: 6px 0 10px; font-size: 22px; line-height: 1.25; }
 .film-is { width: 100%; min-height: 110px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font-size: 15px; line-height: 1.5; resize: vertical; }
 .film-is:focus { outline: 2px solid var(--gpt); outline-offset: 1px; }
 .film-proje-ad { width: 100%; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font: inherit; font-size: 15px; }
 .film-proje-ad:focus { outline: 2px solid var(--gpt); outline-offset: 1px; }
 .film-proje-liste { display: flex; flex-wrap: wrap; gap: 8px; }
+.film-oneri-odalar { display: grid; gap: 8px; margin-bottom: 10px; }
+.film-oneri-oda { display: grid; gap: 6px; }
+.film-oneri-nasil { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.film-uzman { margin-left: 28px; padding: 8px 12px; }
+.film-chip-metin .film-uyari { color: #e3b15c; }
 .film-alt { margin: 16px 0 8px; color: var(--muted); font-size: 13px; }
 .film-secenekler { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-bottom: 10px; }
 .film-chip { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); cursor: pointer; }

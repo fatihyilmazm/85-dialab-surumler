@@ -751,6 +751,7 @@
           <div id="filmSecenekler" class="film-secenekler" role="group" aria-label="Yapmak istediklerin"></div>
           <div class="film-eylem">
             <button id="filmBasla" type="button" class="update-now film-basla">Başla</button>
+            <button id="filmOnerIlk" type="button" class="ghost-button">Senaryodan öner (1 çağrı)</button>
             <span id="filmNot" class="field-hint"></span>
           </div>
           <p class="film-hazir"><button id="filmSenaryoGit" type="button" class="film-baglanti">Senaryom hazır: Senaryo sekmesine yapıştır</button></p>
@@ -773,11 +774,26 @@
               <span class="field-hint">Oda kurmak çağrı harcamaz.</span>
             </div>
           </details>
+          <div class="film-eylem">
+            <button id="filmOnerYonet" type="button" class="ghost-button">Senaryodan öner (1 çağrı)</button>
+            <span class="field-hint">Senaryondan ne gerektiğini önerir; sen seçmeden bir şey kurulmaz.</span>
+          </div>
           <details id="filmBaglaKutu" class="film-ekle">
             <summary>Var olan bir odayı bağla</summary>
             <p class="field-hint">Bu projedeki bir odayı filme bağlarsın; oda yerinde kalır, sohbeti değişmez.</p>
             <ul id="filmBaglanabilir" class="film-odalar"></ul>
           </details>
+        </div>
+        <div id="filmOneri" class="film-oneri" hidden>
+          <h3 id="filmOneriBaslik" class="film-soru"></h3>
+          <p id="filmOneriNot" class="film-alt"></p>
+          <p id="filmOneriNasil" class="film-oneri-nasil" hidden></p>
+          <div id="filmOneriOdalar" class="film-oneri-odalar"></div>
+          <div class="film-eylem">
+            <button id="filmOneriKur" type="button" class="update-now film-basla">Seçilenleri kur</button>
+            <button id="filmOneriVazgec" type="button" class="ghost-button">Vazgeç</button>
+            <span id="filmOneriSayi" class="field-hint"></span>
+          </div>
         </div>
         <p id="filmDurum" class="film-durum" role="status"></p>
       </section>
