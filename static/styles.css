@@ -1411,6 +1411,50 @@ a.meet-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .sn-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -10px 0 14px; }
 .sn-tabs .doc-hint { margin-left: auto; }
 .sn-pane[hidden] { display: none; }
+
+/* Film Yapım: Film sekmesi (ilk ekran tek soru; ikinci ekran odalar ve sohbetler) */
+.film-pane { max-width: 760px; }
+.film-ilk[hidden], .film-yonet[hidden], .film-projeler[hidden], .film-is-ozet[hidden], .film-ekle[hidden], .film-simdi [hidden] { display: none; }
+.film-soru { margin: 6px 0 10px; font-size: 22px; line-height: 1.25; }
+.film-is { width: 100%; min-height: 110px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font-size: 15px; line-height: 1.5; resize: vertical; }
+.film-is:focus { outline: 2px solid var(--gpt); outline-offset: 1px; }
+.film-proje-ad { width: 100%; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font: inherit; font-size: 15px; }
+.film-proje-ad:focus { outline: 2px solid var(--gpt); outline-offset: 1px; }
+.film-proje-liste { display: flex; flex-wrap: wrap; gap: 8px; }
+.film-alt { margin: 16px 0 8px; color: var(--muted); font-size: 13px; }
+.film-secenekler { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.film-chip { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); cursor: pointer; }
+.film-chip:hover { background: rgba(255, 255, 255, 0.05); }
+.film-chip.on { border-color: var(--gpt); background: rgba(115, 217, 160, 0.08); }
+.film-chip input { flex: none; width: 18px; height: 18px; margin-top: 2px; accent-color: var(--gpt); }
+.film-chip-metin { display: grid; gap: 2px; min-width: 0; }
+.film-chip-metin strong { font-size: 13.5px; }
+.film-chip-metin small { color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.film-chip-metin .film-chip-cagri { color: #707972; }
+.film-eylem { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 14px 0 6px; }
+.film-basla { padding: 10px 28px; font-size: 15px; }
+.film-baglanti { padding: 0; border: 0; background: none; color: var(--gpt); font: inherit; text-decoration: underline; cursor: pointer; }
+.film-durum { min-height: 18px; margin: 12px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.film-durum.error { color: var(--danger); }
+.film-mesgul { opacity: 0.65; pointer-events: none; }
+.film-is-ozet { max-height: 4.6em; margin: 4px 0 14px; overflow-y: auto; overflow-wrap: anywhere; color: var(--text); font-size: 13.5px; line-height: 1.5; }
+.film-simdi { display: grid; gap: 4px; justify-items: start; margin-bottom: 18px; padding: 14px 16px; border: 1px solid var(--gpt); border-radius: 12px; background: rgba(115, 217, 160, 0.07); }
+.film-simdi-ust { color: var(--gpt); font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.film-simdi-ad { font-size: 17px; }
+.film-simdi-not { margin-bottom: 6px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.film-baslik { margin: 0 0 8px; font-size: 14px; }
+.film-odalar { display: grid; gap: 6px; margin: 0 0 14px; padding: 0; list-style: none; }
+.film-oda { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.film-oda.tamam .film-oda-ad { color: #aeb7b0; }
+.film-oda.yok { opacity: 0.55; }
+.film-oda.simdi { border-color: var(--gpt); }
+.film-oda-metin { display: grid; gap: 2px; min-width: 0; }
+.film-oda-metin small { color: var(--muted); font-size: 11.5px; }
+.film-oda-eylem { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.film-ekle { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.film-ekle summary { cursor: pointer; font-size: 13px; }
+.film-ekle[open] summary { margin-bottom: 10px; }
+@media (max-width: 560px) { .film-secenekler { grid-template-columns: 1fr; } .film-soru { font-size: 19px; } }
 .sn-text { min-height: 44vh; }
 .sn-scenes { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
 .sn-scene-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 12px 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font-size: 12.5px; cursor: pointer; }

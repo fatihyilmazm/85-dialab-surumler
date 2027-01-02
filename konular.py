@@ -4203,6 +4203,72 @@ def _kirp(text: str, limit: int) -> str:
     return text[: max(limit - 20, 0)].rstrip() + "\n[… kırpıldı]"
 
 
+# ---- Film Yapım (0.131.0): konular/<konu>/film.json ----
+# Film Yapım, Senaryo ekranının çatısıdır: kullanıcı ne yapmak istediğini yazar ya da seçer, seçtiği her şey için
+# hazır ekipli oda kurulur, var olan odalar filme bağlanır ve hepsi tek yerden yönetilir. Aşama odaları proje yolunun
+# (yol.json) aynısıdır; film.json yalnız EKLENİR: kullanıcının cümlesi ile filme bağlanan var olan odalar.
+# Tür sorulmaz (iş Reels ya da film diye sınıflanamaz), seçimler çoktur ve hiçbiri zorunlu değildir.
+
+FILM_DOSYA = "film.json"
+FILM_BAGLI_MAX = 40
+FILM_VARSAYILAN_IS = "Bir film üzerinde çalışıyoruz."
+FILM_SECENEKLER: list[dict] = [  # kullanıcının dilinde; karşılığı proje yolu aşaması (katalog sırasıyla)
+    {"id": "arastirma", "ad": "Önce araştırmak", "ipucu": "Elindeki bilgiden kısa bir brief çıkarılır."},
+    {"id": "fikir", "ad": "Fikir bulmak", "ipucu": "Birbirinden farklı fikirler gelir, en güçlü üçü seçilir."},
+    {"id": "senaryo", "ad": "Senaryo yazmak", "ipucu": "Seçilen fikir sahne sahne yazılır."},
+    {"id": "elestiri", "ad": "Senaryoyu düzeltmek", "ipucu": "Zayıf yerler bulunur, düzeltilmiş hâli yazılır."},
+    {"id": "cekim", "ad": "Çekim planı çıkarmak", "ipucu": "Çekim listesi, mekân, ekip, ekipman ve takvim."},
+    {"id": "yz", "ad": "Yapay zekâ ile üretmek", "ipucu": "Görsel ve video komutları ile iş sırası."},
+]
+FILM_YOL_CEVABI = {"ne": "diger", "elde": [], "nerede": "belirsiz"}  # tür sorulmaz: yol için tarafsız cevap
+
+
+def film_path(topic: Path) -> Path:
+    return topic / FILM_DOSYA
+
+
+def film_yukle(path: Path) -> dict:
+    """Konunun film kaydı: {"is": kullanıcının cümlesi, "bagli": [{"oda", "tamam"}]}. Yoksa ya da bozuksa boş;
+    bozuk parçalar atılır (sohbet, belge ve senaryoya dokunulmaz)."""
+    data = _read_json(path)
+    text = data.get("is")
+    text = _clean_text(text, YOL_ACIKLAMA_MAX + 1)[:YOL_ACIKLAMA_MAX] if isinstance(text, str) else ""
+    linked, seen = [], set()
+    raw = data.get("bagli")
+    for item in raw if isinstance(raw, list) else []:
+        room = item.get("oda") if isinstance(item, dict) else None
+        if not isinstance(room, str) or not ID_RE.match(room) or room in seen:
+            continue
+        seen.add(room)
+        linked.append({"oda": room, "tamam": item.get("tamam") is True})
+        if len(linked) >= FILM_BAGLI_MAX:
+            break
+    return {"is": text, "bagli": linked}
+
+
+def film_kaydet(path: Path, film: dict) -> dict:
+    _write_json(
+        path,
+        {
+            "is": film.get("is", ""),
+            "bagli": [{"oda": b["oda"], "tamam": bool(b.get("tamam"))} for b in film.get("bagli", [])],
+        },
+    )
+    return film_yukle(path)
+
+
+def film_is_dogrula(raw: Any) -> str:
+    """Kullanıcının "ne yapmak istiyorsun" cümlesi (boş olabilir). Hata verir."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError("Yazı olmalı.")
+    text = _clean_text(raw, YOL_ACIKLAMA_MAX + 1)
+    if len(text) > YOL_ACIKLAMA_MAX:
+        raise ValueError(f"En fazla {YOL_ACIKLAMA_MAX} karakter yazabilirsin.")
+    return text
+
+
 def yol_blok(yol: dict, index: int, temizler: list[str], limit: int = YOL_ONCEKI_MAX) -> str:
     """Aşama odasındaki her çağrıya giren blok: iş, aşamalar, bu aşamanın hedefi, önceki sonuçlar.
 
@@ -6833,7 +6899,7 @@ KAPI_EKRANLAR = {
     "yol": "Proje yolu",
     "kartlar": "Kartlar",
     "temiz": "Temiz metin",
-    "senaryo": "Senaryo ve çekim listesi",
+    "senaryo": "Film Yapım: senaryo ve çekim listesi",
     "hata": "Hata bildir",
     "degisiklikler": "Ne değişti",
     "paketler": "Paketler",

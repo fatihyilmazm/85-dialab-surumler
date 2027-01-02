@@ -120,7 +120,8 @@ Bu yöntemle başlattıysanız sunucuyu kapatmak için Terminal'de `Control-C` t
 - `konular.py`: Konu ve oda düzeni (oluşturma, seçme, ad değiştirme, arşivleme), oda ağacı, harita matematiği, genel akış ve katkı ölçümü
 - `static/harita.js`: Harita düzenleyici, verimlilik kartları ve geri oynatma
 - `static/sirket.js`: Şirket ekranı (Şef ortada, projeler, odalar ve kişiler çevresinde; canlı "kim ne yapıyor"; yalnız okur)
-- `static/senaryo.js`: Senaryo ekranı (senaryo metni, çekim listesi, ağaç ve geçiş akışı)
+- `static/senaryo.js`: Film Yapım paneli ve Senaryo sekmeleri (senaryo metni, çekim listesi, ağaç ve geçiş akışı)
+- `static/film.js`: Film Yapım'ın Film sekmesi (ne yapmak istiyorsun, odalar ve sohbetler)
 - `static/mekan.js`: Senaryo ekranındaki Mekân 3B sekmesi (Sculta ile mekân maketi)
 - `guncelle.py`, `VERSION`, `guncelleme.json`, `yap_manifest.py`, `SURUM_NOTU.txt`: Kendini güncelleme (aşağıda)
 - `konular/`: Bütün konular, odalar, notlar ve belgeler burada (ilk açılışta oluşur)
@@ -211,9 +212,13 @@ Mesaj kutusunun üstündeki **📎 Belge ekle** düğmesiyle bir senaryo ya da m
 
 Kredi için sınırlar: kart başına 1.500 karakter, çağrı başına toplam 6.000 karakter (sığmayanlar atlanır ve modele söylenir), en fazla 40 kart. Yazı kutusunun altındaki çağrı sayacı, o mesajda hangi kartların gideceğini de gösterir. Kartlar kendiliğinden kaydolur.
 
-## Senaryo ekranı: senaryo, çekim listesi, ağaç (0.19.0)
+## Film Yapım: ne yapmak istiyorsun, odalar ve sohbetler tek yerden (0.131.0)
 
-Üstteki **🎬 Senaryo** düğmesi, konunun senaryosunu ve çekim planını tek yerde toplar (`konular/<konu>/senaryo.json`; kartlar gibi konuya aittir, konunun bütün odalarında aynıdır). Ekranın kendisi **kredi harcamaz**; yalnız **Çekim öner** 1 çağrı yapar. Üç sekmesi var:
+Üstteki **🎬 Film Yapım** düğmesi, film yapmak isteyenin başlangıç yeridir; Senaryo ekranı artık onun içindedir. İlk sekme **Film** tek soru sorar: **Ne yapmak istiyorsun?** Kendi cümlenle yazarsın ve/ya dokunursun (fikir bulmak, senaryo yazmak, senaryoyu düzeltmek, çekim planı çıkarmak, yapay zekâ ile üretmek, önce araştırmak); birden çok seçebilirsin, hiçbiri şart değildir, işin türü (Reels, film…) sorulmaz. **Başla** dersen seçtiğin her şey için hazır ekipli bir oda kurulur (proje yolunun aşama odalarıdır: bir odanın temiz metni sonrakinin çağrılarına girer); oda kurmak çağrı harcamaz. Kurulunca ekran **Şimdi şuradan başla** ile tek odayı öne çıkarır, altında **Odalar ve sohbetler** durur: her odayı açar, bitti işaretler, **Yeni bir şey ekle** ile aşama ekler ya da **Var olan bir odayı bağla** ile bu projedeki bir odayı filme bağlar (**Filmden çıkar** odayı silmez). Kayıt `konular/<konu>/film.json` (yazdığın cümle ve bağlanan odalar; aşama odaları `yol.json`da); Film sekmesi model çağırmaz. Senaryo, Çekim listesi, Ağaç ve Mekân 3B sekmeleri aşağıda anlatıldığı gibi içeride durur.
+
+## Senaryo: senaryo, çekim listesi, ağaç (0.19.0)
+
+Film Yapım içindeki **Senaryo** sekmesi (eskiden üstteki **🎬 Senaryo** düğmesiydi), konunun senaryosunu ve çekim planını tek yerde toplar (`konular/<konu>/senaryo.json`; kartlar gibi konuya aittir, konunun bütün odalarında aynıdır). Ekranın kendisi **kredi harcamaz**; yalnız **Çekim öner** 1 çağrı yapar. Üç sekmesi var:
 
 - **Senaryo:** metni yaz, yapıştır, dosyadan yükle ya da **Temiz metinden al** / **Yüklü belgeden al** ile getir (üstüne yazmadan önce bir kez daha sorar). Sahne başlıkları `İÇ.` `DIŞ.` `INT.` `EXT.` ile başlarsa (yoksa `#` başlıkları) kendiliğinden sahnelere bölünür; aynı başlık tekrar ederse `(2)`, `(3)` eklenir.
 - **Çekim listesi:** not defteri gibi satırlar: sahne, plan, ne görünüyor, mekân, not, çekildi kutusu. Her çekimin altında **sonraki çekime geçiş** (kesme, solma, ses köprüsü… yazarak ya da listeden) ve gerekirse **şuraya atla** seçimi vardır; geçiş boşsa sıradaki çekime kesme sayılır. Sahneye göre süzer, yukarı aşağı taşır, **Listeyi kopyala** ile düz metin verir. **Çekim öner · 1 çağrı:** seçili tek sahne için en çok 12 çekimlik taslak ister (yalnız o sahnenin metni ve adı geçen kartlar gider); hiçbir şey kendiliğinden eklenmez, beğendiklerini işaretleyip **listeye ekle** dersin.
@@ -223,7 +228,7 @@ Sınırlar: metin 400.000 karakter, en çok 400 çekim, çekim açıklaması 600
 
 ## Mekân 3B: Sculta ile çekim öncesi mekân maketi (0.25.0)
 
-Senaryo ekranındaki **Mekân 3B** sekmesi, sahnenin ya da mekânın kaba 3B maketini ve kamera açılarını çekimden önce göstermek içindir. Gerçekçi görüntü değil, ölçülü kalıptır (kutu, silindir, kesik; PNG kareler). Yapay zekâlar araç çalıştırmaz: **yalnız metin yazarlar** (Sculta betiği ve kamera listesi); çizimi uygulama kullanıcının bilgisayarında yapar. Çizim ücretsizdir ve internet istemez.
+Film Yapım ekranındaki **Mekân 3B** sekmesi, sahnenin ya da mekânın kaba 3B maketini ve kamera açılarını çekimden önce göstermek içindir. Gerçekçi görüntü değil, ölçülü kalıptır (kutu, silindir, kesik; PNG kareler). Yapay zekâlar araç çalıştırmaz: **yalnız metin yazarlar** (Sculta betiği ve kamera listesi); çizimi uygulama kullanıcının bilgisayarında yapar. Çizim ücretsizdir ve internet istemez.
 
 - **Kadro:** tek uzman **Mekân Modelcisi** (betik + kameralar, **1 çağrı**) ya da 3 kişilik **Modelleme ekibi** (Sahne Tasarımcısı plan yapar, Modelci betiği yazar, Kamera Planlayıcı kameraları koyar, **3 çağrı**). Betik hatalıysa **Hatayı düzelt** 1 çağrıdır. Hepsi rol kütüphanesinde "3B mekân (Sculta)" grubunda; ekip ayrıca hazır kadro olarak vardır. Rolün yapay zekâsı yoksa bağlı olan ilk yapay zekâ kullanılır.
 - **Sculta:** [wrong-nebula/sculta](https://github.com/wrong-nebula/sculta), GPL-3.0-or-later, sabit sürüm 0.4.7. **Kur** düğmesi (yalnız Mac) resmî sürüm adresinden iki paketten birini indirir, SHA-256 özetini `konular.py` içindeki sabit değerle karşılaştırır (tutmazsa kurulmaz), yalnız `sculta` programını `veri/araclar/sculta/0.4.7/` altına çıkarır ve sürümünü sınar. Başka hiçbir şey indirilmez; kendiliğinden güncellenmez.

@@ -5090,6 +5090,35 @@ def yol_gpt_yerine_claude() -> bool:
     return not bagli("gpt") and bagli("claude")
 
 
+def _yol_asama_odasi(
+    topic: str, stage_id: str, number: int, answers: dict[str, Any], main_room: str | None, reuse: str | None = None
+) -> str:
+    """Bir aşama odasını hazır ekibiyle kurar (yol_build ve Film Yapım ortak kullanır; çağıran file_lock tutar).
+    reuse verilirse yeni oda açılmaz, o (boş) oda aşamanın odası olur."""
+    general = load_config()
+    base = {**general, "calisma": "otomatik", "yonetici": {**general["yonetici"], "elle": False}}  # yeni odalar Ayarlar'daki seçimi izler
+    name = konular.yol_oda_adi(number, stage_id)
+    if reuse:
+        room = reuse
+        konular.rename_room(KONULAR_DIR, topic, room, name)
+    else:
+        room = konular.create_room(KONULAR_DIR, topic, name, main_room)
+    team = konular.yol_ekip(stage_id, answers["ne"])
+    config, titles = cast_to_config(konular.yol_ekip_claude_ile(team) if yol_gpt_yerine_claude() else team, base)
+    if main_room:
+        config = validate_config({**config, "yonetici": {**config["yonetici"], "acik": True, "seviye": "dengeli"}})
+    chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
+    konular.kadro_save(
+        konular.kadro_path(chat),
+        konular.yol_amac(stage_id, answers),
+        titles,
+        hazir=True,
+        tur=konular.yol_tur(answers["ne"], answers["nerede"]),
+    )
+    konular.set_room_config(KONULAR_DIR, topic, room, config)
+    return room
+
+
 def yol_build(body: dict[str, Any], topic: str | None = None, activate: bool = True) -> dict[str, Any]:
     """Seçili (ya da verilen) konuda aşama odalarını hazır ekipleriyle kurar ve ilk aşamaya geçer
     (file_lock içinde). activate=False: kullanıcının bulunduğu oda değişmez (moderatör kurarken)."""
@@ -5112,27 +5141,10 @@ def yol_build(body: dict[str, Any], topic: str | None = None, activate: bool = T
             reuse = ACTIVE["oda"] if not CHAT_FILE.read_text(encoding="utf-8").strip() else None
         except (OSError, UnicodeDecodeError):
             reuse = None
-    general = load_config()
-    base = {**general, "calisma": "otomatik", "yonetici": {**general["yonetici"], "elle": False}}  # yeni odalar Ayarlar'daki seçimi izler
     genre = konular.yol_tur(answers["ne"], answers["nerede"])
-    claude_ile = yol_gpt_yerine_claude()
     stages = []
     for number, stage_id in enumerate(chosen, start=1):
-        name = konular.yol_oda_adi(number, stage_id)
-        if number == 1 and reuse:
-            room = reuse
-            konular.rename_room(KONULAR_DIR, topic, room, name)
-        else:
-            room = konular.create_room(KONULAR_DIR, topic, name, main_room)
-        team = konular.yol_ekip(stage_id, answers["ne"])
-        config, titles = cast_to_config(konular.yol_ekip_claude_ile(team) if claude_ile else team, base)
-        if main_room:
-            config = validate_config({**config, "yonetici": {**config["yonetici"], "acik": True, "seviye": "dengeli"}})
-        chat = konular.paths(KONULAR_DIR, topic, room)["chat"]
-        konular.kadro_save(
-            konular.kadro_path(chat), konular.yol_amac(stage_id, answers), titles, hazir=True, tur=genre
-        )
-        konular.set_room_config(KONULAR_DIR, topic, room, config)
+        room = _yol_asama_odasi(topic, stage_id, number, answers, main_room, reuse if number == 1 else None)
         stages.append({"id": stage_id, "oda": room, "tamam": False})
     konular.yol_kaydet(konular.yol_path(folder), answers, stages)
     if main_room:
@@ -5169,6 +5181,191 @@ def yol_next() -> dict[str, Any]:
         return {"bitti": True}
     konular.set_active(KONULAR_DIR, topic, following["oda"])
     return {"bitti": False}
+
+
+# ---- Film Yapım (Senaryo ekranının çatısı): ne yapmak istiyorsun, odalar ve sohbetler tek yerden -----------------
+# Model çağırmaz. Aşama odaları proje yoludur (yol.json); film.json yalnız kullanıcının cümlesini ve filme bağlanan
+# var olan odaları tutar. Tür sorulmaz; seçimler çoktur, hiçbiri zorunlu değildir (kurallar/kullanim-deneyimi.md).
+
+
+def yol_asama_ekle(topic: str, chosen: list[str]) -> int:
+    """Kurulu yola yeni aşama odaları ekler (Film Yapım); var olan aşamalar ve odalar aynen kalır, aynı aşama ikinci kez
+    kurulmaz. Yeni odalar sona eklenir. file_lock içinde çağrılır. Eklenen oda sayısını verir."""
+    folder = konular.topic_dir(KONULAR_DIR, topic)
+    state = konular.yol_yukle(konular.yol_path(folder))
+    if not state:
+        raise ValueError("Bu konunun yolu kurulu değil.")
+    have = {s["id"] for s in state["asamalar"]}
+    new = [stage_id for stage_id in chosen if stage_id not in have]
+    if not new:
+        return 0
+    entry = topic_entry(topic)
+    main_room = entry.get("ana_oda") if entry and entry.get("yapi") else None
+    stages = list(state["asamalar"])
+    previous = stages[-1]["oda"] if stages else None
+    side = []
+    for stage_id in new:
+        room = _yol_asama_odasi(topic, stage_id, len(stages) + 1, state, main_room)
+        if previous and main_room:
+            side.append({"a": previous, "b": room, "tur": "sorarak"})
+        previous = room
+        stages.append({"id": stage_id, "oda": room, "tamam": False})
+    konular.yol_kaydet(konular.yol_path(folder), state, stages)
+    if side:
+        topic_map = konular.get_topic_map(KONULAR_DIR, topic)
+        konular.set_topic_map(KONULAR_DIR, topic, {**topic_map, "yanlar": [*(topic_map.get("yanlar") or []), *side]})
+    return len(new)
+
+
+def film_ozel(topic: str | None) -> bool:
+    """Şef, Geliştirme odası ve Santral kendi işi için durur: orada film odası kurulmaz."""
+    return bool(topic) and (is_front(topic) or topic == konular.gelistirme_konusu(KONULAR_DIR) or is_santral(topic))
+
+
+FILM_PROJE_GOSTER = 6
+
+
+def film_projeler() -> list[dict[str, str]]:
+    """Şef'teyken "var olan projede devam et" listesi: özel konular hariç, en son çalışılan en başta."""
+    rows = [
+        t
+        for t in konular.list_all(KONULAR_DIR)
+        if not (t["kapi"] or t["gelistirme"] or film_ozel(t["id"]))
+    ]
+    rows.sort(key=lambda t: t["son"], reverse=True)
+    return [{"konu": t["id"], "ad": t["name"]} for t in rows[:FILM_PROJE_GOSTER]]
+
+
+FILM_OZEL_HATA = "Burası kendi işi için duruyor. Film için yeni bir proje aç."
+
+
+def film_payload() -> dict[str, Any]:
+    """Film sekmesinin verisi: kullanıcının cümlesi, altı seçenek (kurulu olanın odasıyla), filmdeki odalar,
+    "şimdi şuradan başla" ve bağlanabilecek odalar. Model çağırmaz."""
+    topic = ctx().konu
+    if not topic:
+        raise ValueError("Seçili konu yok.")
+    film = konular.film_yukle(konular.film_path(konular.topic_dir(KONULAR_DIR, topic)))
+    state = yol_state()
+    entry = topic_entry(topic) or {"rooms": []}
+    names = {room["id"]: room["name"] for room in entry["rooms"]}
+    rows: list[dict[str, Any]] = []
+    built: dict[str, str] = {}
+    for item in (state or {}).get("asamalar", []):
+        option = next((o for o in konular.FILM_SECENEKLER if o["id"] == item["id"]), None)
+        stage = konular.yol_asama(item["id"]) or {"ad": item["id"]}
+        built[item["id"]] = item["oda"]
+        rows.append(
+            {
+                "oda": item["oda"],
+                "ad": names.get(item["oda"]) or stage["ad"],
+                "tur": "asama",
+                "ipucu": option["ipucu"] if option else "",
+                "var": item["oda"] in names,
+                "tamam": item["tamam"],
+                "simdi": item["oda"] == ctx().oda,
+            }
+        )
+    for item in film["bagli"]:
+        rows.append(
+            {
+                "oda": item["oda"],
+                "ad": names.get(item["oda"]) or "Oda",
+                "tur": "bagli",
+                "ipucu": "Filme bağladığın oda",
+                "var": item["oda"] in names,
+                "tamam": item["tamam"],
+                "simdi": item["oda"] == ctx().oda,
+            }
+        )
+    preview = {row["id"]: row for row in konular.yol_onizle({**konular.FILM_YOL_CEVABI, "aciklama": ""}, [])}
+    in_film = {row["oda"] for row in rows}
+    text = film["is"] or ((state or {}).get("aciklama") or "")
+    return {
+        "konu": topic,
+        "ozel": film_ozel(topic),
+        "projeler": film_projeler() if film_ozel(topic) else [],
+        "is": "" if text == konular.FILM_VARSAYILAN_IS else text,
+        "is_max": konular.YOL_ACIKLAMA_MAX,
+        "kurulu": bool(rows),
+        "secenekler": [
+            {**option, "cagri": preview[option["id"]]["cagri"], "oda": built.get(option["id"])}
+            for option in konular.FILM_SECENEKLER
+        ],
+        "odalar": rows,
+        "baslangic": next((row for row in rows if row["var"] and not row["tamam"]), None),
+        "baglanabilir": [{"oda": room["id"], "ad": room["name"]} for room in entry["rooms"] if room["id"] not in in_film],
+        "bagli_max": konular.FILM_BAGLI_MAX,
+    }
+
+
+def film_islem(body: dict[str, Any]) -> dict[str, Any]:
+    """Film sekmesindeki işlemler (file_lock içinde): baslat (yazı ve/veya seçilen aşamaları kur), bagla, cikar, bitti."""
+    topic = ctx().konu
+    if not topic:
+        raise ValueError("Seçili konu yok.")
+    if film_ozel(topic) and body.get("islem") in ("baslat", "bagla"):
+        raise ValueError(FILM_OZEL_HATA)
+    folder = konular.topic_dir(KONULAR_DIR, topic)
+    path = konular.film_path(folder)
+    film = konular.film_yukle(path)
+    action = body.get("islem")
+    if action == "baslat":
+        text = konular.film_is_dogrula(body.get("is"))
+        raw = body.get("asamalar", [])
+        if not isinstance(raw, list):
+            raise ValueError("Seçim geçersiz.")
+        chosen = konular.yol_secim_dogrula(raw) if raw else []
+        if not text and not chosen:
+            raise ValueError("Bir şey yaz ya da seç.")
+        made = 0
+        if chosen:
+            if yol_state() is None:
+                made = yol_build(
+                    {**konular.FILM_YOL_CEVABI, "aciklama": text or konular.FILM_VARSAYILAN_IS, "asamalar": chosen},
+                    activate=False,
+                )["kuruldu"]
+            else:
+                made = yol_asama_ekle(topic, chosen)
+        if text:
+            konular.film_kaydet(path, {**film, "is": text})
+        return {"kuruldu": made}
+    room = body.get("oda")
+    if not isinstance(room, str) or not konular.ID_RE.match(room):
+        raise ValueError("Oda geçersiz.")
+    state = yol_state()
+    stage_rooms = {item["oda"] for item in (state or {}).get("asamalar", [])}
+    linked = {item["oda"] for item in film["bagli"]}
+    if action == "bagla":
+        entry = topic_entry(topic) or {"rooms": []}
+        if room not in {r["id"] for r in entry["rooms"]}:
+            raise ValueError("Bu oda bu konuda yok.")
+        if room in stage_rooms or room in linked:
+            raise ValueError("Bu oda zaten filmde.")
+        if len(film["bagli"]) >= konular.FILM_BAGLI_MAX:
+            raise ValueError(f"Filme en çok {konular.FILM_BAGLI_MAX} oda bağlanabilir.")
+        konular.film_kaydet(path, {**film, "bagli": [*film["bagli"], {"oda": room, "tamam": False}]})
+        return {}
+    if action == "cikar":
+        if room in stage_rooms:
+            raise ValueError("Bu oda filmin kendi aşaması; buradan çıkarılmaz.")
+        if room not in linked:
+            raise ValueError("Bu oda filmde değil.")
+        konular.film_kaydet(path, {**film, "bagli": [b for b in film["bagli"] if b["oda"] != room]})
+        return {}
+    if action == "bitti":
+        done = body.get("tamam") is not False
+        if room in stage_rooms and state:
+            stages = [{**s, "tamam": done if s["oda"] == room else s["tamam"]} for s in state["asamalar"]]
+            konular.yol_kaydet(konular.yol_path(folder), state, stages)
+        elif room in linked:
+            konular.film_kaydet(
+                path, {**film, "bagli": [{**b, "tamam": done if b["oda"] == room else b["tamam"]} for b in film["bagli"]]}
+            )
+        else:
+            raise ValueError("Bu oda filmde değil.")
+        return {}
+    raise ValueError("Bilinmeyen film işlemi.")
 
 
 CARD_CONTEXT_CHARS = 6000  # kart eşleşmesi için bakılan son sohbet uzunluğu
@@ -24585,6 +24782,15 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/yol":
             self.send_json(yol_payload())
             return
+        if path == "/api/film":
+            try:
+                with file_lock:
+                    payload = film_payload()
+            except (ValueError, konular.TopicError) as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(payload)
+            return
         if path == "/api/ortam":
             self.send_json(konular.ortam_katalog())
             return
@@ -25414,6 +25620,10 @@ class AppHandler(BaseHTTPRequestHandler):
             self.handle_yol(body)
             return
 
+        if path == "/api/film":
+            self.handle_film(body)
+            return
+
         if path == "/api/ekip":
             self.handle_team(body)
             return
@@ -26132,6 +26342,28 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json({"error": f"İşlem yapılamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
             return
         self.send_json({**result, "yol": yol_payload(), **topics_payload()})
+
+    def handle_film(self, body: Any) -> None:
+        """Film Yapım: yazı ve seçimlerle aşama odaları kur, var olan odaları bağla, çıkar, bitti işaretle. Model çağırmaz."""
+        if not isinstance(body, dict):
+            self.send_json({"error": "Geçersiz istek."}, HTTPStatus.BAD_REQUEST)
+            return
+        if body.get("islem") == "baslat" and body.get("asamalar") and run_state.snapshot()["running"]:
+            self.send_json({"error": "Model akışı çalışırken oda kurulamaz; bitmesini bekle."}, HTTPStatus.CONFLICT)
+            return
+        try:
+            with file_lock:
+                result = film_islem(body)
+                apply_active()
+                ensure_chat_file()
+                payload = film_payload()
+        except (ValueError, konular.TopicError) as exc:
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        except OSError as exc:
+            self.send_json({"error": f"İşlem yapılamadı: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.send_json({**result, "film": payload, **topics_payload()})
 
     def handle_destek(self, body: Any) -> None:
         """Hata bildir: rapor hazırla, tek tıkla düzelt, sayfa hatası kaydet, önceki sürüme dön."""

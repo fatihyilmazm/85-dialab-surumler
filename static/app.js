@@ -6097,7 +6097,7 @@ const BAR_BUTTONS = [
   ["kadroButton", "Kadro"],
   ["cardsButton", "Kartlar"],
   ["cleanButton", "Temiz metin"],
-  ["senaryoButton", "Senaryo"],
+  ["senaryoButton", "Film Yapım"],
   ["destekButton", "Hata bildir"],
 ];
 
@@ -7182,7 +7182,10 @@ const SCREEN_OPENERS = {
   yol: () => openYol(false),
   kartlar: () => openCards(),
   temiz: () => openClean(),
-  senaryo: () => document.querySelector("#senaryoButton").click(),
+  senaryo: () => {
+    document.querySelector("#senaryoButton").click();
+    document.querySelector('[data-sn-tab="metin"]').click(); // Şef "senaryo" derken senaryonun kendisini ister
+  },
   hata: () => openDestek("report"),
   degisiklikler: () => openDestek("changes"),
   araclar: () => openAppSettings("araclar"),

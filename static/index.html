@@ -109,9 +109,9 @@
           <span aria-hidden="true">📄</span>
           <span>Temiz metin</span>
         </button>
-        <button id="senaryoButton" class="icon-button" type="button" aria-label="Senaryo ve çekim listesini aç">
+        <button id="senaryoButton" class="icon-button" type="button" aria-label="Film Yapım ekranını aç">
           <span aria-hidden="true">🎬</span>
-          <span>Senaryo</span>
+          <span>Film Yapım</span>
         </button>
         <button id="destekButton" class="icon-button" type="button" aria-label="Hata bildir">
           <span aria-hidden="true">🐞</span>
@@ -695,23 +695,76 @@
     </aside>
 
     <div id="snBackdrop" class="backdrop" hidden></div>
-    <aside id="snPanel" class="settings-panel sn-panel" aria-label="Senaryo ve çekim listesi" aria-hidden="true">
+    <aside id="snPanel" class="settings-panel sn-panel" aria-label="Film Yapım" aria-hidden="true">
       <div class="settings-head">
         <div>
-          <p class="eyebrow">SENARYO · ÇEKİM LİSTESİ · AĞAÇ · MEKÂN 3B</p>
-          <h2>Senaryo</h2>
+          <p class="eyebrow">FİLMİNİ BURADAN YÖNET</p>
+          <h2>Film Yapım</h2>
         </div>
-        <button id="snClose" class="close-button" type="button" aria-label="Senaryo ekranını kapat">×</button>
+        <button id="snClose" class="close-button" type="button" aria-label="Film Yapım ekranını kapat">×</button>
       </div>
       <div class="sn-tabs" role="tablist">
-        <button type="button" class="kadro-type active" data-sn-tab="metin" role="tab">Senaryo</button>
+        <button type="button" class="kadro-type active" data-sn-tab="film" role="tab">Film</button>
+        <button type="button" class="kadro-type" data-sn-tab="metin" role="tab">Senaryo</button>
         <button type="button" class="kadro-type" data-sn-tab="cekim" role="tab">Çekim listesi</button>
         <button type="button" class="kadro-type" data-sn-tab="agac" role="tab">Ağaç</button>
         <button type="button" class="kadro-type" data-sn-tab="mekan" role="tab">Mekân 3B</button>
         <span id="snSummary" class="doc-hint"></span>
       </div>
 
-      <section class="sn-pane" data-sn-pane="metin" aria-label="Senaryo">
+      <section class="sn-pane film-pane" data-sn-pane="film" aria-label="Film">
+        <div id="filmProje" class="film-ilk" hidden>
+          <h3 class="film-soru">Film için yeni bir proje aç</h3>
+          <p class="film-alt">Burası kendi işi için duruyor. Filmin kendi projesinde kurulsun; odaların ve sohbetlerin orada toplanır.</p>
+          <input id="filmProjeAd" class="film-proje-ad" type="text" maxlength="80" autocomplete="off" aria-label="Filmin adı" placeholder="Filmin adı. Örn. Mahalle hikâyesi">
+          <div class="film-eylem">
+            <button id="filmProjeAc" type="button" class="update-now film-basla">Projeyi aç</button>
+            <span class="field-hint">Proje açmak çağrı harcamaz.</span>
+          </div>
+          <div id="filmProjeler" class="film-projeler" hidden>
+            <p class="film-alt">Ya da film projen varsa onda devam et:</p>
+            <div id="filmProjeListe" class="film-proje-liste"></div>
+          </div>
+        </div>
+        <div id="filmIlk" class="film-ilk">
+          <h3 class="film-soru">Ne yapmak istiyorsun?</h3>
+          <textarea id="filmIs" class="film-is" rows="4" maxlength="600" aria-label="Ne yapmak istiyorsun?" placeholder="Kendi cümlenle yaz. Örn. Mahallemiz hakkında bir film çekmek istiyorum. Fikrim var ama senaryoyu yazamadım."></textarea>
+          <p class="film-alt">Ya da dokun. Birden çok seçebilirsin, hiçbiri şart değil.</p>
+          <div id="filmSecenekler" class="film-secenekler" role="group" aria-label="Yapmak istediklerin"></div>
+          <div class="film-eylem">
+            <button id="filmBasla" type="button" class="update-now film-basla">Başla</button>
+            <span id="filmNot" class="field-hint"></span>
+          </div>
+          <p class="film-hazir"><button id="filmSenaryoGit" type="button" class="film-baglanti">Senaryom hazır: Senaryo sekmesine yapıştır</button></p>
+        </div>
+        <div id="filmYonet" class="film-yonet" hidden>
+          <p id="filmIsOzet" class="film-is-ozet" hidden></p>
+          <div id="filmSimdi" class="film-simdi">
+            <span class="film-simdi-ust">Şimdi şuradan başla</span>
+            <strong id="filmSimdiAd" class="film-simdi-ad"></strong>
+            <small id="filmSimdiNot" class="film-simdi-not"></small>
+            <button id="filmSimdiAc" type="button" class="update-now">Aç</button>
+          </div>
+          <h3 class="film-baslik">Odalar ve sohbetler</h3>
+          <ul id="filmOdalar" class="film-odalar"></ul>
+          <details id="filmEkleKutu" class="film-ekle">
+            <summary>Yeni bir şey ekle</summary>
+            <div id="filmEkleSecenekler" class="film-secenekler" role="group" aria-label="Eklemek istediklerin"></div>
+            <div class="film-eylem">
+              <button id="filmEkleBasla" type="button" class="update-now">Ekle</button>
+              <span class="field-hint">Oda kurmak çağrı harcamaz.</span>
+            </div>
+          </details>
+          <details id="filmBaglaKutu" class="film-ekle">
+            <summary>Var olan bir odayı bağla</summary>
+            <p class="field-hint">Bu projedeki bir odayı filme bağlarsın; oda yerinde kalır, sohbeti değişmez.</p>
+            <ul id="filmBaglanabilir" class="film-odalar"></ul>
+          </details>
+        </div>
+        <p id="filmDurum" class="film-durum" role="status"></p>
+      </section>
+
+      <section class="sn-pane" data-sn-pane="metin" aria-label="Senaryo" hidden>
         <p class="field-hint" data-dil="html">Bu projenin senaryosu burada durur. Yaz, yapıştır ya da aşağıdan getir. Sahne başlıkları <b>İÇ.</b> / <b>DIŞ.</b> / <b>INT.</b> / <b>EXT.</b> ile başlarsa kendiliğinden sahnelere bölünür. Kendiliğinden kaydolur, kredi harcamaz.</p>
         <div class="clean-actions">
           <button id="snFromClean" type="button" class="ghost-button small">Temiz metinden al</button>
@@ -2024,6 +2077,7 @@
     <script src="/fis.js" defer></script>
     <script src="/bugun.js" defer></script>
     <script src="/senaryo.js" defer></script>
+    <script src="/film.js" defer></script>
     <script src="/mekan.js" defer></script>
     <script src="/resolve.js" defer></script>
     <script src="/arac.js" defer></script>

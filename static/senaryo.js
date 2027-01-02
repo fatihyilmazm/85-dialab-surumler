@@ -1,4 +1,4 @@
-// 85 Dialab: senaryo ekranı (senaryo metni, çekim listesi, ağaç).
+// 85 Dialab: Film Yapım ekranı: Senaryo ekranının çatısı (Film sekmesi static/film.js'te; senaryo metni, çekim listesi, ağaç burada).
 // app.js'ten sonra yüklenir; onun api() işlevini kullanır. Katı CSP: satır içi stil yok, SVG
 // öğeleri createElementNS ile kurulur. Ekran model çağırmaz; yalnız "Çekim öner" 1 çağrı harcar.
 // Mekân 3B sekmesi static/mekan.js içindedir (kendi çağrı sayıları düğmelerinde yazar).
@@ -29,7 +29,7 @@ const sn = {
   cekimler: [], // {id, sahne, plan, aciklama, mekan, notu, gecis, hedef, gecis_notu, tamam}
   notlar: {},
   filtre: SN_ALL,
-  tab: "metin",
+  tab: "film",
   dirty: false,
   saving: false,
   again: false,
@@ -746,6 +746,11 @@ async function snShowTab(name) {
     button.setAttribute("aria-selected", String(active));
   }
   for (const pane of sn.panel.querySelectorAll("[data-sn-pane]")) pane.hidden = pane.dataset.snPane !== name;
+  sn.summary.hidden = name === "film"; // sahne ve çekim sayısı Film sekmesinde gereksiz
+  if (name === "film") {
+    if (typeof filmAc === "function") await filmAc(); // static/film.js
+    return;
+  }
   if (!sn.data) return;
   if (name === "cekim") {
     snFillFilter();
@@ -794,6 +799,7 @@ async function openSenaryo(tab) {
     await snShowTab(tab || sn.tab);
   } catch (error) {
     snStatus(error.message, true);
+    if ((tab || sn.tab) === "film") await snShowTab("film"); // Film sekmesi kendi verisini ayrı okur
   }
 }
 

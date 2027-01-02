@@ -187,9 +187,13 @@ Odadaki her yapay zekâ kendi alanının genel ilkelerini bilerek çalışır. S
 
 Üstteki **Kartlar** düğmesi: karakterlerini, yerleri ve yazı kurallarını (ton, dil) bir kez yaz. Kartlar o konunun bütün odalarında geçerli. Varsayılan olarak bir kart yalnız adı sohbette geçince yapay zekâlara gider (kredi harcamasın diye); "Hep gönder" dersen her çağrıya girer. Kartlar kısa olsun.
 
-## Senaryo ekranı
+## Film Yapım
 
-Üstteki **🎬 Senaryo** düğmesi: senaryon burada durur (yaz, yapıştır, temiz metinden ya da yüklediğin belgeden al). **Çekim listesi** sekmesi not defteri gibidir: her çekime sahne, plan, ne görünüyor, mekân ve not yazarsın; her çekimin altına **sonraki çekime nasıl geçildiğini** (kesme, solma, ses köprüsü…) eklersin. **Ağaç** sekmesinde senaryon dal dal görünür (senaryo, sahneler, çekimler, notlar) ve yanında sahnelerin birbirine nasıl geçtiği ok olarak çizilir. Ekran kredi harcamaz; yalnız **Çekim öner** (1 çağrı) seçtiğin sahne için taslak çekim listesi yazdırır, sen beğendiklerini eklersin.
+Üstteki **🎬 Film Yapım** düğmesi, film yapmak isteyenin yeri. İlk sekme **Film** sana tek şey sorar: **Ne yapmak istiyorsun?** Kendi cümlenle yaz ve/ya dokun (fikir bulmak, senaryo yazmak, çekim planı çıkarmak, yapay zekâ ile üretmek…); birden çok seçebilirsin, hiçbiri şart değil. **Başla** dersen seçtiklerin için hazır ekipli odalar kurulur (oda kurmak çağrı harcamaz). Sonra **Şimdi şuradan başla** sana hangi odadan devam edeceğini gösterir; altında **Odalar ve sohbetler** listesinden odaları açar, bitti işaretler, yenisini ekler ya da projendeki var olan bir odayı filme bağlarsın. Senaryon zaten varsa **Senaryo** sekmesine yapıştır.
+
+## Senaryo (Film Yapım içinde)
+
+**Senaryo** sekmesi: senaryon burada durur (yaz, yapıştır, temiz metinden ya da yüklediğin belgeden al). **Çekim listesi** sekmesi not defteri gibidir: her çekime sahne, plan, ne görünüyor, mekân ve not yazarsın; her çekimin altına **sonraki çekime nasıl geçildiğini** (kesme, solma, ses köprüsü…) eklersin. **Ağaç** sekmesinde senaryon dal dal görünür (senaryo, sahneler, çekimler, notlar) ve yanında sahnelerin birbirine nasıl geçtiği ok olarak çizilir. Ekran kredi harcamaz; yalnız **Çekim öner** (1 çağrı) seçtiğin sahne için taslak çekim listesi yazdırır, sen beğendiklerini eklersin.
 
 ## Çağrı sayacı ve temiz metin
 
