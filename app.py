@@ -7366,6 +7366,14 @@ def gelistirici_mesgul() -> bool:
 
 
 GEL_GUNCELLEME_ENGEL = "Geliştirici bir işte (kod yazıyor, test koşuyor ya da yayınlıyor). Bitince güncelle ya da Geliştirici'de işi durdur."
+GEL_BEKLEYEN_ENGEL = "Bekleyen bir iş var: önce onu yayınla ya da Geliştirici'de kapat."
+
+
+def gelistirici_bekleyen() -> dict[str, Any] | None:
+    """Yayın kartı kullanıcıda bekleyen iş ("onay": sorulacak şey var, "hazir": yayın elle). Değişikliği depoda commit'siz durur; yeni iş
+    hazırlığı aynı klasörde `checkout -f -B` + `clean` yaptığı için onu silerdi (2 Oca: 0acc5ef3 böyle kayboldu). Yeni iş bu varken başlamaz."""
+    job = gelistirici_is_oku()
+    return job if job and job.get("durum") in ("onay", "hazir") else None
 
 
 def gelistirici_durum() -> dict[str, Any]:
@@ -7389,6 +7397,8 @@ def gelistirici_baslat(oneri: Any, seviye: Any = "") -> dict[str, Any]:
     with GEL["lock"]:
         if GEL["calisiyor"] or GEL.get("yayin"):
             raise ValueError("Geliştirici şu an başka bir işte.")
+        if gelistirici_bekleyen():
+            raise ValueError(GEL_BEKLEYEN_ENGEL)
         level = seviye or konular.gelistirici_boyut(text)
         first = next((line.strip(" #*") for line in text.splitlines() if line.strip()), "Öneri")
         title = re.sub(r"^(ÖNERİ|ONERI)\s*:\s*", "", first, flags=re.IGNORECASE)[:100]
@@ -8008,11 +8018,38 @@ def gelistirici_iptal() -> None:
             process.terminate()
 
 
+def _gel_dala_kaydet(job: dict[str, Any]) -> None:
+    """Bekleyen işin commit'siz değişikliğini işin kendi dalına yerelde commit eder (gönderilmez, yayınlanmaz); iş kaydı commit iletisinde
+    kalır. Kaydedilemezse hata verir: o zaman iş kapanmaz, hiçbir şey silinmez."""
+    depo = gelistirici_dir() / "depo"
+    dal = str(job.get("dal") or "")
+    if not dal or not (depo / ".git").is_dir():
+        return
+    code, head = _git(depo, "rev-parse", "--abbrev-ref", "HEAD")
+    if code != 0 or head.strip() != dal:
+        return  # depo başka dalda: bu işin commit'siz değişikliği orada değil
+    _git(depo, "add", "-A")
+    code = _git(depo, "diff", "--cached", "--quiet")[0]
+    if code == 0:
+        return  # kaydedilecek commit'siz değişiklik yok
+    message = (
+        f"Kapatılan iş {job.get('id', '')} (yayınlanmadı): {str(job.get('baslik') or '')[:100]}\n\n"
+        f"Durum: {job.get('durum', '')}\nSürüm: {job.get('surum', '')}\nÖneri: {job.get('oneri', '')}\n"
+        f"Sorulacaklar: {'; '.join(job.get('sebepler') or []) or '-'}\n"
+    )
+    if code != 1 or _git(depo, *GELISTIRICI_KIMLIK, "commit", "--quiet", "-m", message)[0] != 0:
+        raise ValueError("Değişiklik kaydedilemedi, iş kapatılmadı.")
+
+
 def gelistirici_vazgec() -> None:
-    """Bitmiş ya da bekleyen işi kapatır; kopya bir sonraki işte temizlenir."""
+    """Bitmiş ya da bekleyen işi kapatır; kopya bir sonraki işte temizlenir. Bekleyen işin değişikliği önce işin dalına commit edilir
+    (silme yok); kaydedilemezse iş kapanmaz."""
     with GEL["lock"]:
         if GEL["calisiyor"] or GEL.get("yayin"):
             raise ValueError("İş sürüyor; önce durdur.")
+        bekleyen = gelistirici_bekleyen()
+        if bekleyen:
+            _gel_dala_kaydet(bekleyen)
         GEL["is"] = None
         try:
             (gelistirici_dir() / "is.json").unlink()
@@ -11461,6 +11498,8 @@ def _gel_baslat(args, kaynak):
     ayar = gelistirici_ayar()
     if not ayar["acik"]:
         raise ValueError("Geliştirici kapalı; önce onu aç (gelistirici.ayar | acik | ac).")
+    if gelistirici_bekleyen():  # kart açılıp onaylandıktan sonra boşa reddedilmesin; sayaç da harcanmaz (plan kurulurken çıkar)
+        raise ValueError(GEL_BEKLEYEN_ENGEL)
     if len(text) < 20:
         raise ValueError("İş tarifi en az 20 karakter olsun.")
     publish = " Testler geçerse sürümü kendisi herkese yayınlar." if ayar["yayin"] == "otomatik" else ""
