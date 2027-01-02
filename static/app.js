@@ -2296,6 +2296,11 @@ async function applyUpdate() {
     if (!result.yeniden_basliyor) {
       updating = false;
       ui.updateLater.hidden = false;
+      if (result.ertelendi) { // sunucu önbelleği eski dosya verdi: hata değil, birkaç dakika sonra kendiliğinden yeniden denenir
+        ui.updateNow.disabled = false;
+        ui.updateText.textContent = result.mesaj;
+        return;
+      }
       ui.updateText.textContent = "Zaten güncel.";
       return;
     }

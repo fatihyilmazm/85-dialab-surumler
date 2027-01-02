@@ -2137,6 +2137,8 @@ window.DIL_EN = {
 "Zamanlı tur: çağrı sınırı aşılacaktı, sınıra indirildi.": "Scheduled round: the call limit would have been exceeded, so it was lowered to the limit.",
 "Zamanlı turlar": "Scheduled rounds",
 "Zaten güncel.": "Already up to date.",
+"Yeni sürüm hazırlanıyor, birkaç dakika sonra kendiliğinden yeniden denenecek.": "The new version is being prepared; it will be retried automatically in a few minutes.",
+"Yeni sürüm hazırlanıyor. Birkaç dakika sonra Güncelle'ye yeniden bas.": "The new version is being prepared. Press Update again in a few minutes.",
 "Zengin, çok ayrıntılı dünya fikirleri için.": "For rich, very detailed world ideas.",
 "acik sorular": "open questions",
 "adim adim": "step by step",

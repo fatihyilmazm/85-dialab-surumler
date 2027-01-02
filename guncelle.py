@@ -57,6 +57,21 @@ class UpdateError(Exception):
     """Kullanıcıya olduğu gibi gösterilebilecek Türkçe hata."""
 
 
+# raw.githubusercontent.com yanıtı ~5 dk (Cache-Control max-age=300) önbellekte kalır; "?t=" eki ve no-cache başlığı onu kırmaz. Manifest taze
+# gelip bir dosya eski gelebilir (31 Ara: 0.128.0 güncellemesinde "VERSION doğrulanamadı"). Özet denetimi ASLA gevşemez: uyuşmayan dosya yine
+# reddedilir, hiçbir şey yazılmaz; yalnız çağıran sessizce ertelenir ve önbellek süresi dolunca (~6 dk) en çok ONBELLEK_DENEME kez yeniden dener.
+ONBELLEK_BEKLE = 6 * 60
+ONBELLEK_DENEME = 3
+
+
+class UpdateDefer(UpdateError):
+    """Bir dosya beklenen özetle uyuşmadı (sunucu önbelleği eski içerik vermiş olabilir). Hiçbir şey yazılmadı; `surum` denenen sürümdür."""
+
+    def __init__(self, message: str, surum: str = "") -> None:
+        super().__init__(message)
+        self.surum = surum
+
+
 # ---- sürüm ---------------------------------------------------------------
 
 
@@ -216,8 +231,8 @@ def apply(root: Path, get: Fetcher = fetch, veri: Path | None = None) -> dict:
     for rel in _changed_files(root, manifest):
         data = get(BASE_URL + urllib.parse.quote(rel))
         if sha256(data) != manifest["dosyalar"][rel]:
-            raise UpdateError(
-                f"{rel} doğrulanamadı (indirme eksik ya da eski kalmış). Birkaç dakika sonra tekrar dene."
+            raise UpdateDefer(
+                f"{rel} doğrulanamadı (indirme eksik ya da eski kalmış). Birkaç dakika sonra tekrar dene.", manifest["surum"]
             )
         if rel.endswith(".py"):
             try:

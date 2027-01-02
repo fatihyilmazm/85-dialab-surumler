@@ -14613,7 +14613,20 @@ OTO_BOSTA = 5 * 60  # kullanıcı bu kadar süredir bir şey yapmıyorsa "boşta
 OTO_TUR = 60  # döngü adımı
 OTO_ISARET = "_oto.json"  # .yedek/ içinde: kendiliğinden kurulan sürüm (açılışta okunur)
 SON_ETKINLIK = {"z": time.time()}
-OTO_DURUM: dict[str, Any] = {"son_bakis": 0.0, "atla": "", "kuruldu": None, "hata": ""}
+OTO_DURUM: dict[str, Any] = {"son_bakis": 0.0, "atla": "", "kuruldu": None, "hata": "", "ertele": {"uzak": "", "deneme": 0, "sonra": 0.0}}
+ONBELLEK_ELLE = "Yeni sürüm hazırlanıyor, birkaç dakika sonra kendiliğinden yeniden denenecek."
+ONBELLEK_ELLE_KAPALI = "Yeni sürüm hazırlanıyor. Birkaç dakika sonra Güncelle'ye yeniden bas."
+
+
+def onbellek_ertele(uzak: str) -> int:
+    """Özet uyuşmazlığı (sunucu önbelleği eski dosya vermiş olabilir, bkz. guncelle.UpdateDefer): denemeyi sayar ve bir sonrakini önbellek
+    süresi dolunca yapar (yeni iş parçacığı ya da yoklama yok: var olan döngü turu bakar). Kalan deneme sayısı döner; 0 = vazgeç, sade hata."""
+    durum = OTO_DURUM.setdefault("ertele", {"uzak": "", "deneme": 0, "sonra": 0.0})
+    if durum["uzak"] != uzak:
+        durum.update(uzak=uzak, deneme=0)  # yeni bir sürüm eskisinin beklemesini devralmaz
+    durum["deneme"] += 1
+    durum["sonra"] = time.time() + guncelle.ONBELLEK_BEKLE
+    return guncelle.ONBELLEK_DENEME - durum["deneme"]
 
 
 def mark_activity() -> None:
@@ -14642,6 +14655,9 @@ def auto_update_step(now: float | None = None) -> str:
         found = UPDATE_STATE["son"]
     if not (found and found.get("var")) or found.get("uzak") == OTO_DURUM["atla"]:
         return ""
+    bekle = OTO_DURUM.get("ertele") or {}
+    if bekle.get("uzak") == found.get("uzak") and now < bekle.get("sonra", 0.0):
+        return "bakildi"  # önbellek süresi dolana kadar bekler (aynı tur, yeni yoklama yok)
     if not auto_update_enabled() or not app_idle():
         return "bakildi"
     if not run_state.begin("guncelleme"):
@@ -14650,6 +14666,9 @@ def auto_update_step(now: float | None = None) -> str:
     try:
         result = guncelle.apply(ROOT, veri=DATA_DIR)
     except Exception as exc:  # doğrulama, açılış denemesi ya da yazma hatası: eskisi yerinde kaldı
+        if isinstance(exc, guncelle.UpdateDefer) and onbellek_ertele(str(found.get("uzak", ""))) > 0:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            return "bakildi"  # özet uyuşmadı (önbellek): hiçbir şey yazılmadı, ~6 dk sonra yeniden denenir; hata ve mesaj yok
         OTO_DURUM.update(atla=found.get("uzak", ""), hata=str(exc)[:300])
         hata_kaydet("güncelleme", f"{found.get('uzak')} kendiliğinden kurulamadı: {exc}")
         run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
@@ -27425,6 +27444,7 @@ class AppHandler(BaseHTTPRequestHandler):
         action = body.get("islem") if isinstance(body, dict) else None
         if action == "kontrol":
             OTO_DURUM["atla"] = ""  # elle bakınca, kurulamamış sürüm yeniden denenebilir
+            OTO_DURUM["ertele"] = {"uzak": "", "deneme": 0, "sonra": 0.0}
             self.send_json(run_update_check())
             return
         if action == "oto":
@@ -27453,6 +27473,16 @@ class AppHandler(BaseHTTPRequestHandler):
         run_state.update(phase="update", notice="Güncelleniyor…")
         try:
             result = guncelle.apply(ROOT, veri=DATA_DIR)
+        except guncelle.UpdateDefer as exc:
+            run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
+            if onbellek_ertele(exc.surum) > 0:  # sunucu önbelleği eski dosya verdi: hata değil, "hazırlanıyor"
+                self.send_json({
+                    "guncellendi": False, "yerel": APP_VERSION, "uzak": exc.surum, "dosyalar": [], "yeniden_basliyor": False,
+                    "ertelendi": True, "mesaj": ONBELLEK_ELLE if auto_update_enabled() else ONBELLEK_ELLE_KAPALI,
+                })
+                return
+            self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)  # üç denemede de uyuşmadı: şimdiki sade hata
+            return
         except guncelle.UpdateError as exc:
             run_state.update(running=False, phase="idle", notice="Hazır.", model=None)
             self.send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
