@@ -22,6 +22,7 @@
     todayAlerts: document.querySelector("#telsizBugunUyari"),
     todayRepeat: document.querySelector("#telsizBugunTekrar"),
     todayWatch: document.querySelector("#telsizBugunNobetci"),
+    todayFix: document.querySelector("#telsizBugunCozucu"),
     off: document.querySelector("#telsizKapali"),
     list: document.querySelector("#telsizListe"),
     pulse: document.querySelector("#telsizNabiz"),
@@ -128,7 +129,7 @@
     if (watch.durum === "tamam" && watch.kaynak === "defter") head.append(node("span", "telsiz-nobetci-not", "Çözüm defterinden"));
     box.append(head);
     if (watch.durum !== "tamam") return box;
-    for (const [label, text] of [["Sorun:", watch.sorun], ["Çözüm:", watch.cozum], ["Kim:", watch.kim]]) {
+    for (const [label, text] of [["Sorun:", watch.sorun], ["Çözüm:", watch.cozum], ["Kim:", watch.kim], ["Eylem:", watch.eylem]]) {
       if (!text) continue;
       const line = node("p", "telsiz-nobetci-satir");
       line.append(node("b", "", label), node("span", "", text));
@@ -325,6 +326,8 @@
     ui.todayRepeat.textContent = today.tekrar_acik ? `Otomatik tekrar bugün ${today.tekrar || 0}/${today.tekrar_sinir || 10}` : "Otomatik tekrar kapalı";
     const watch = today.nobetci || {};
     ui.todayWatch.textContent = watch.acik ? `Nöbetçi bugün ${watch.n || 0}/${watch.sinir || 20}` : "Nöbetçi kapalı";
+    const fix = today.cozucu || {};
+    ui.todayFix.textContent = fix.acik ? `Çözücü bugün ${fix.n || 0}/${fix.sinir || 5}` : "Çözücü kapalı";
     ui.off.hidden = Boolean(data.acik);
     const all = Array.isArray(data.mesajlar) ? data.mesajlar : [];
     const rows = state.filter ? all.filter((row) => row.kimden === state.filter || row.kime === state.filter) : all;

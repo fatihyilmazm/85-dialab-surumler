@@ -12230,7 +12230,7 @@ def _telsiz_ayar(args, kaynak):
     """bildirim: tek özet uyarı ve günlük rapor (Şef sohbetine; model çağrısı yok; varsayılan açık).
     tekrar: otomatik tekrar (ALDIM gelmeyen mesaj bir kez yeniden yazılır; varsayılan KAPALI). Tekrarı açmak kullanıcı dokunuşu ister (alıcının çağrısı harcanır); kapatmak kartsız.
     nobetci: teşhis basamağına takılan mesajı bir model kısaca yorumlar (SORUN, ÇÖZÜM, KİM; günde en çok 20 çağrı; varsayılan KAPALI). Açmak kullanıcı dokunuşu ister; kapatmak kartsız."""
-    which = _secim(args, 0, ("bildirim", "haber", "tekrar", "nobetci", "kutu"), "Ayar")
+    which = _secim(args, 0, ("bildirim", "haber", "tekrar", "nobetci", "cozucu", "kutu"), "Ayar")
     on = _acik(args, 1)
     if which == "kutu":
         if not on:
@@ -12246,6 +12246,14 @@ def _telsiz_ayar(args, kaynak):
         return "Santral'e telsiz ve oda haberleri " + ("yazılsın" if on else "yazılmasın"), False, lambda: santral_haber_ayar(on)
     if which == "bildirim":
         return "Telsiz uyarısı ve günlük rapor " + ("açılsın" if on else "kapansın"), False, lambda: telsiz_ayar_yaz(bildirim=on)
+    if which == "cozucu":
+        text = (
+            f"Telsiz Nöbetçisi takılan mesajı kendisi çözmeyi de denesin (Nöbetçi de açılır): teşhisinde seçtiği TEK geri alınabilir eylem kodla uygulanır, "
+            f"ya mesaj yeniden yazılır ya da bilinen bir çağrı adına yönlendirilir; hedefi model seçer. Günde en çok {TELSIZ_COZUCU_GUNLUK} eylem; silme, yayın, kurulum ya da ücret yok. "
+            f"Kendi model çağrısı yok (teşhis günde en çok {TELSIZ_NOBETCI_GUNLUK} çağrı); yeniden yazılan ya da yönlendirilen mesaj alıcıda bir çağrı harcayabilir"
+            if on else "Telsiz Nöbetçisi kendiliğinden çözmesin"
+        )
+        return text, on, lambda: telsiz_cozucu_ac(on)
     if which == "nobetci":
         text = (
             f"Telsiz Nöbetçisi açılsın: teşhis basamağında takılan mesajı bir model kısaca yorumlar (günde en çok {TELSIZ_NOBETCI_GUNLUK} çağrı; mesajın yalnız ilk satırı gider, hiçbir işi başlatmaz)"
@@ -12378,7 +12386,7 @@ _yonet("telsiz.ad", "ad, proje, oda, kişi", _telsiz_ad, ayricalik=True)
 _yonet("telsiz.ad_sil", "ad", _telsiz_ad_sil, risk="o")
 _yonet("telsiz.rol", "ad, rol, insan", _telsiz_rol)
 _yonet("telsiz.durum", "", _telsiz_durum)
-_yonet("telsiz.ayar", "bildirim|haber|tekrar|nobetci|kutu, ac|kapat, depo", _telsiz_ayar, ayricalik=True)
+_yonet("telsiz.ayar", "bildirim|haber|tekrar|nobetci|cozucu|kutu, ac|kapat, depo", _telsiz_ayar, ayricalik=True)
 _yonet("telsiz.tekrar", "no ya da sonu", _telsiz_tekrar, risk="o")
 _yonet("telsiz.devret", "no, ad", _telsiz_devret, risk="o")
 _yonet("yedek.simdi", "", _yedek_simdi, ayricalik=True)
@@ -20770,6 +20778,7 @@ TELSIZ_TEKRAR_YAS = 3600  # bir saatten eskiye otomatik tekrar yazılmaz
 TELSIZ_TEKRARLANAN_MAX = 300
 TELSIZ_RAPOR_SAAT = 21  # günlük rapor yerel saatle 21:00'den sonra, günde bir kez
 TELSIZ_NOBETCI_GUNLUK = 20  # Nöbetçi: günde en çok bu kadar model çağrısı (0.81.0)
+TELSIZ_COZUCU_GUNLUK = 5  # Nöbetçi çözücü (0.132.0): günde en çok bu kadar otomatik eylem (yeniden gönder ya da yönlendir); ek model çağrısı açmaz
 TELSIZ_COZUM_YAS = 7 * 86400  # çözüm defterindeki kayıt bu süre içinde aynı sorun için yeniden kullanılır
 TELSIZ_COZUM_MAX = 100
 TELSIZ_TESHIS_MAX = 200
@@ -20990,6 +20999,7 @@ def telsiz_durum_oku() -> dict[str, Any]:
         "tekrarlanan": {k: v for k, v in repeated.items() if isinstance(k, str) and isinstance(v, str) and TELSIZ_NO_RE.match(k) and TELSIZ_NO_RE.match(v)} if isinstance(repeated, dict) else {},  # tekrar no -> asıl no
         "rapor": raw["rapor"] if isinstance(raw.get("rapor"), str) else "",
         "nobetci": telsiz_gunluk_oku(raw.get("nobetci")),
+        "cozucu": telsiz_gunluk_oku(raw.get("cozucu")),
         "teshis": telsiz_teshis_oku(raw.get("teshis")),
         "santral": telsiz_santral_oku(raw.get("santral")),
     }
@@ -21020,7 +21030,7 @@ def telsiz_teshis_oku(raw: Any) -> dict[str, dict[str, Any]]:
         if not (isinstance(no, str) and TELSIZ_NO_RE.match(no) and isinstance(row, dict) and row.get("durum") in ("bekliyor", "tamam", "hata")):
             continue
         clean: dict[str, Any] = {"durum": row["durum"], "t": float(row["t"]) if isinstance(row.get("t"), (int, float)) else 0.0}
-        for key in ("sorun", "cozum", "kim", "kaynak", "neden"):
+        for key in ("sorun", "cozum", "kim", "kaynak", "neden", "eylem"):
             if isinstance(row.get(key), str):
                 clean[key] = row[key][:TELSIZ_METIN_MAX]
         result[no] = clean
@@ -21053,7 +21063,7 @@ def telsiz_durum_yaz(state: dict[str, Any]) -> None:
     atomic_write_json(DATA_DIR / TELSIZ_DURUM_DOSYASI, {
         "yonlendirilen": state["yonlendirilen"][-500:], "gorev_no": tasks, "son_iz": traces,
         "uyari": state["uyari"], "tekrar": state["tekrar"], "tekrarlanan": repeated, "rapor": state["rapor"],
-        "nobetci": state["nobetci"], "teshis": dict(sorted(state["teshis"].items(), key=lambda kv: kv[1]["t"])[-TELSIZ_TESHIS_MAX:]),
+        "nobetci": state["nobetci"], "cozucu": state.get("cozucu", {"gun": "", "n": 0}), "teshis": dict(sorted(state["teshis"].items(), key=lambda kv: kv[1]["t"])[-TELSIZ_TESHIS_MAX:]),
         "santral": state["santral"],
     })
 
@@ -21157,9 +21167,35 @@ def telsiz_ayar() -> dict[str, bool]:
     return {"bildirim": row.get("bildirim") is not False, "tekrar": row.get("tekrar") is True, "nobetci": row.get("nobetci") is True}
 
 
+def telsiz_cozucu_ham() -> bool:
+    """Nöbetçi çözücü anahtarı (0.132.0, varsayılan KAPALI): telsiz.json "ayar" içinde "cozucu": true. telsiz_ayar() sözlüğüne girmez (o üç anahtarla kalır)."""
+    try:
+        raw = json.loads((DATA_DIR / TELSIZ_AYAR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    row = raw.get("ayar") if isinstance(raw, dict) else None
+    return isinstance(row, dict) and row.get("cozucu") is True
+
+
+def telsiz_cozucu_acik() -> bool:
+    """Çözücü yalnız Nöbetçi de açıkken çalışır (teşhisi Nöbetçi yazar)."""
+    return telsiz_cozucu_ham() and telsiz_ayar()["nobetci"]
+
+
+def telsiz_cozucu_yaz(acik: bool) -> None:
+    telsiz_dosya_yaz(ayar={**telsiz_ayar(), **({"cozucu": True} if acik else {})})
+
+
+def telsiz_cozucu_ac(acik: bool) -> None:
+    """Açarken Nöbetçi de açılır (teşhisi o yazar); kapatırken Nöbetçi olduğu gibi kalır."""
+    if acik:
+        telsiz_ayar_yaz(nobetci=True)
+    telsiz_cozucu_yaz(acik)
+
+
 def telsiz_ayar_yaz(**degisen: bool) -> dict[str, bool]:
     new = {**telsiz_ayar(), **{k: bool(v) for k, v in degisen.items() if k in ("bildirim", "tekrar", "nobetci")}}
-    telsiz_dosya_yaz(ayar=new)
+    telsiz_dosya_yaz(ayar={**new, **({"cozucu": True} if telsiz_cozucu_ham() else {})})  # çözücü anahtarı başka ayar yazılırken silinmez
     return new
 
 
@@ -21169,7 +21205,7 @@ def telsiz_dosya_yaz(*, adlar: Any = None, roller: Any = None, ayar: Any = None)
     atomic_write_json(DATA_DIR / TELSIZ_AYAR, {
         "adlar": telsiz_adlar_kayitli() if adlar is None else adlar,
         "roller": telsiz_roller() if roller is None else roller,
-        "ayar": telsiz_ayar() if ayar is None else ayar,
+        "ayar": {**telsiz_ayar(), **({"cozucu": True} if telsiz_cozucu_ham() else {})} if ayar is None else ayar,
     })
 
 
@@ -21934,6 +21970,7 @@ def telsiz_bugun(state: dict[str, Any], simdi: float) -> dict[str, Any]:
         "uyari": telsiz_gunluk(state["uyari"], simdi), "tekrar": telsiz_gunluk(state["tekrar"], simdi),
         "tekrar_sinir": TELSIZ_TEKRAR_GUNLUK, "tekrar_acik": ayar["tekrar"], "bildirim": ayar["bildirim"],
         "nobetci": {"n": telsiz_gunluk(state["nobetci"], simdi), "sinir": TELSIZ_NOBETCI_GUNLUK, "acik": ayar["nobetci"]},
+        "cozucu": {"n": telsiz_gunluk(state.get("cozucu"), simdi), "sinir": TELSIZ_COZUCU_GUNLUK, "acik": telsiz_cozucu_acik()},
     }
 
 
@@ -22005,15 +22042,28 @@ def telsiz_metin_temizle(text: str) -> str:
     return text if len(text) <= TELSIZ_METIN_MAX else text[: TELSIZ_METIN_MAX - 1].rstrip() + "…"
 
 
-def telsiz_nobetci_ayikla(text: str, bilinen: set[str]) -> dict[str, str] | None:
-    """Modelin üç satırını (SORUN, ÇÖZÜM, KİM) okur. İkisi yoksa None. KİM bilinen bir çağrı adı ya da "kullanıcı" değilse boş kalır."""
+def telsiz_cozucu_eylem(raw: str, bilinen: set[str]) -> str:
+    """Çözücünün tek kabul ettiği iki eylem: "tekrar" ya da "yonlendir <bilinen çağrı adı>". Başka her şey (yok, silme, yayın, serbest metin) boş döner:
+    sabit liste, serbest metin eylem OLMAZ."""
+    words = re.findall(r"[a-z0-9-]+", telsiz_metin_temizle(raw).translate(_TELSIZ_HARF).lower())
+    if words == ["tekrar"]:
+        return "tekrar"
+    if len(words) == 2 and words[0] == "yonlendir":
+        target = next((name for name in sorted(bilinen) if name == words[1]), "")
+        return f"yonlendir {target}" if target else ""
+    return ""
+
+
+def telsiz_nobetci_ayikla(text: str, bilinen: set[str], eylem: bool = False) -> dict[str, str] | None:
+    """Modelin üç satırını (SORUN, ÇÖZÜM, KİM) okur. İkisi yoksa None. KİM bilinen bir çağrı adı ya da "kullanıcı" değilse boş kalır.
+    eylem=True (çözücü açık): dördüncü satır EYLEM sabit listeden okunur ("eylem" anahtarı; geçersizse boş); kapalıyken EYLEM satırı yok sayılır."""
     found: dict[str, str] = {}
     for line in text.splitlines():
         line = line.strip().lstrip("*#->• ").replace("**", "")
         head, sep, rest = line.partition(":")
         if not sep:
             continue
-        key = {"SORUN": "sorun", "COZUM": "cozum", "KIM": "kim"}.get(head.strip().translate(_TELSIZ_HARF).upper())
+        key = {"SORUN": "sorun", "COZUM": "cozum", "KIM": "kim", "EYLEM": "eylem"}.get(head.strip().translate(_TELSIZ_HARF).upper())
         if key and key not in found:
             found[key] = rest
     if not (found.get("sorun", "").strip() and found.get("cozum", "").strip()):
@@ -22024,7 +22074,10 @@ def telsiz_nobetci_ayikla(text: str, bilinen: set[str]) -> dict[str, str] | None
         kim = "kullanıcı"
     else:
         kim = next((name for name in sorted(bilinen) if name == who or name == who.replace(" ", "-")), "")
-    return {"sorun": telsiz_metin_temizle(found["sorun"]), "cozum": telsiz_metin_temizle(found["cozum"]), "kim": kim}
+    result = {"sorun": telsiz_metin_temizle(found["sorun"]), "cozum": telsiz_metin_temizle(found["cozum"]), "kim": kim}
+    if eylem:
+        result["eylem"] = telsiz_cozucu_eylem(found.get("eylem", ""), bilinen)
+    return result
 
 
 def telsiz_cozumler(folder: Path, simdi: float) -> dict[tuple[str, str], dict[str, str]]:
@@ -22067,12 +22120,14 @@ def telsiz_nobetci_gorunum(row: dict[str, Any] | None) -> dict[str, str] | None:
     if not row:
         return None
     view = {"durum": row["durum"], "sorun": row.get("sorun", ""), "cozum": row.get("cozum", ""), "kim": row.get("kim", ""), "kaynak": row.get("kaynak", "")}
+    if row.get("eylem"):
+        view["eylem"] = row["eylem"]  # çözücünün yaptığı tek satır (yalnız yapıldıysa)
     if row["durum"] == "hata" and row.get("neden"):
         view["neden"] = row["neden"]
     return view
 
 
-def telsiz_nobetci_istem(row: dict[str, Any], names: list[str], simdi: float) -> str:
+def telsiz_nobetci_istem(row: dict[str, Any], names: list[str], simdi: float, eylem: bool = False) -> str:
     where = "alıcı henüz ALDIM yazmadı" if row["asama"] == "aldim_bekliyor" else "alıcı ALDIM yazdı ama işi bitirmedi (BİTTİ gelmedi)"
     trace = telsiz_durum_oku()["son_iz"].get(row["kime"])
     seen = f"alıcının defterdeki son izi {telsiz_sure_duz(max(0, int(simdi - trace['t'])))} önce" if trace else "alıcının defterde hiç izi yok"
@@ -22085,9 +22140,67 @@ def telsiz_nobetci_istem(row: dict[str, Any], names: list[str], simdi: float) ->
         f"Alıcı bir Dialab odası mı: {'evet' if row['neden'] or row['kime'] in telsiz_adlar(eski=True) else 'hayır (Claude projesi ya da kişi olabilir)'}."
         + (f" Odanın durumu: {row['neden']}" if row["neden"] else "") + "\n"
         f"Bilinen çağrı adları: {', '.join(names[:30]) or '(yok)'}\n\n"
-        "Tam olarak şu üç satırı yaz, başka hiçbir şey yazma. Her satır tek satır, en çok 150 karakter:\n"
-        "SORUN: <takılmanın en olası nedeni>\nÇÖZÜM: <şimdi yapılacak tek somut adım>\nKİM: <adımı yapacak: yukarıdaki çağrı adlarından biri ya da kullanıcı>"
+        + (
+            "Tam olarak şu dört satırı yaz, başka hiçbir şey yazma. Her satır tek satır, en çok 150 karakter:\n"
+            "SORUN: <takılmanın en olası nedeni>\nÇÖZÜM: <şimdi yapılacak tek somut adım>\nKİM: <adımı yapacak: yukarıdaki çağrı adlarından biri ya da kullanıcı>\n"
+            "EYLEM: <yalnız şunlardan biri: tekrar | yonlendir <çağrı adı> | yok. tekrar yalnız alıcı henüz ALDIM yazmadıysa; yonlendir yalnız KİM ile aynı ve yukarıdaki adlardan biri olan ad için; emin değilsen yok>"
+            if eylem else
+            "Tam olarak şu üç satırı yaz, başka hiçbir şey yazma. Her satır tek satır, en çok 150 karakter:\n"
+            "SORUN: <takılmanın en olası nedeni>\nÇÖZÜM: <şimdi yapılacak tek somut adım>\nKİM: <adımı yapacak: yukarıdaki çağrı adlarından biri ya da kullanıcı>"
+        )
     )
+
+
+def telsiz_cozucu_uygula(no: str, eylem: str, kim: str, simdi: float) -> bool:
+    """Çözücü (0.132.0): Nöbetçi'nin teşhisinde seçtiği TEK eylemi, mevcut telsiz işlevleriyle ve model çağırmadan uygular. Sabit liste: "tekrar" ya da
+    "yonlendir <ad>". Her koşul yeniden okunan güncel durumdan denetlenir: çözücü açık, mesaj hâlâ açık ve cevapsız, Dialab odası ya da kişi değil, mesaja daha önce eylem
+    yapılmamış, günlük sınır dolmamış; yönlendirmede hedef teşhisin KİM satırıyla aynı ve `telsiz_yonlendirme_engeli` boş. Yapılırsa teşhis notuna ve Santral haberine bir satır
+    yazılır, günlük sayaç artar. Hiçbir şey silinmez ve yayınlanmaz; yapılan iş geri alınabilir (bir mesaj daha yazılır)."""
+    if not telsiz_cozucu_acik():
+        return False
+    parts = eylem.split()
+    if not parts or parts[0] not in ("tekrar", "yonlendir") or len(parts) != (1 if parts[0] == "tekrar" else 2):
+        return False
+    with TELSIZ_KILIT:
+        folder = telsiz_klasor()
+        state = telsiz_durum_oku()
+        note = state["teshis"].get(no)
+        if folder is None or note is None or note.get("durum") != "tamam" or note.get("kaynak") != "model" or note.get("eylem"):
+            return False
+        if telsiz_gunluk(state["cozucu"], simdi) >= TELSIZ_COZUCU_GUNLUK:
+            return False
+        copies = state["tekrarlanan"]
+        entries = {n: e for n, e in telsiz_oku(folder, simdi)[0].items() if n not in copies}
+        entry = entries.get(no)
+        row = next((r for r in telsiz_satirlar(entries, simdi, None, copies) if r["no"] == no), None)
+        if entry is None or row is None or entry["tip"] != "istek" or row["durum"] != "acik" or row["seviye"] < TELSIZ_UYARI_SEVIYE:
+            return False
+        if entry["kime"] in telsiz_adlar(eski=True) or entry["kime"] in santral_kullanicilar() or telsiz_roller().get(entry["kime"], {}).get("insan"):
+            return False  # Dialab odasının kartı ve çağrı sınırı, kişinin kendisi: dokunulmaz
+        if parts[0] == "tekrar":
+            if row["asama"] != "aldim_bekliyor" or row["gecen"] > TELSIZ_TEKRAR_YAS or no in copies.values() or telsiz_gunluk(state["tekrar"], simdi) >= TELSIZ_TEKRAR_GUNLUK:
+                return False
+            made = telsiz_tekrar_yaz(entry, simdi, state)
+            if not made:
+                return False
+            state["tekrar"] = {"gun": telsiz_gun(simdi), "n": telsiz_gunluk(state["tekrar"], simdi) + 1}
+            done = f"Nöbetçi yeniden gönderdi: {no} → {entry['kime']} ({made})"
+            short = f"yeniden gönderdi ({made})"
+        else:
+            target = parts[1]
+            if target != kim or telsiz_yonlendirme_engeli(entry, target):
+                return False
+            made = telsiz_ilet(entry, target)
+            if not made:
+                return False
+            telsiz_yaz("dialab", entry["kimden"], "yonlendir", f"YÖNLENDİR {no}: {target}\nYeni numara: {made}\nDevredildi: Nöbetçi (otomatik).", yanit=False, yanit_no=no)
+            done = f"Nöbetçi yönlendirdi: {no} → {target} ({made})"
+            short = f"{target} adına yönlendirdi ({made})"
+        state["cozucu"] = {"gun": telsiz_gun(simdi), "n": telsiz_gunluk(state["cozucu"], simdi) + 1}
+        state["teshis"][no] = {**note, "eylem": short}
+        telsiz_durum_yaz(state)
+    santral_haber_ekle(done, "Nöbetçi")  # durum yazıldıktan sonra: haber kendi durumunu diskten okur
+    return True
 
 
 def telsiz_nobetci_calis(no: str, engine: str, prompt: str, anahtar: tuple[str, str], bilinen: list[str], simdi: float) -> None:
@@ -22100,7 +22213,7 @@ def telsiz_nobetci_calis(no: str, engine: str, prompt: str, anahtar: tuple[str, 
         result = call_model(engine, prompt, model_name_for(load_config(), engine, "hizli"))
         record_usage("Telsiz Nöbetçisi", engine, result, prompt)
         if result.ok:
-            parsed = telsiz_nobetci_ayikla(result.text, set(bilinen))
+            parsed = telsiz_nobetci_ayikla(result.text, set(bilinen), telsiz_cozucu_acik())
             why = "" if parsed else "Model üç satırlık biçimde yazmadı."
     except Exception as exc:  # noqa: BLE001 - arka plan işi hiçbir zaman süreci düşürmez
         why = temiz_hata(exc)
@@ -22110,6 +22223,7 @@ def telsiz_nobetci_calis(no: str, engine: str, prompt: str, anahtar: tuple[str, 
         state = telsiz_durum_oku()
         if no not in state["teshis"]:
             return
+        proposal = parsed.pop("eylem", "") if parsed else ""  # çözücünün önerisi teşhis notuna ve çözüm defterine girmez; yapılırsa not ayrıca yazılır
         if parsed:
             state["teshis"][no] = {"durum": "tamam", "t": simdi, **parsed, "kaynak": "model"}
             folder = telsiz_klasor()
@@ -22118,6 +22232,8 @@ def telsiz_nobetci_calis(no: str, engine: str, prompt: str, anahtar: tuple[str, 
         else:
             state["teshis"][no] = {"durum": "hata", "t": simdi, "neden": telsiz_metin_temizle(why)}
         telsiz_durum_yaz(state)
+        if proposal and parsed:
+            telsiz_cozucu_uygula(no, proposal, parsed["kim"], simdi)
 
 
 def telsiz_nobetci(rows: list[dict[str, Any]], state: dict[str, Any], folder: Path, simdi: float) -> bool:
@@ -22148,7 +22264,7 @@ def telsiz_nobetci(rows: list[dict[str, Any]], state: dict[str, Any], folder: Pa
             notes[pending["no"]] = {"durum": "hata", "t": simdi, "neden": "Bağlı yapay zekâ yok."}
         else:
             names = sorted({*telsiz_bilinen(), *(r[k] for r in rows for k in ("kimden", "kime"))})
-            prompt = telsiz_nobetci_istem(pending, names, simdi)
+            prompt = telsiz_nobetci_istem(pending, names, simdi, telsiz_cozucu_acik())
             state["nobetci"] = {"gun": telsiz_gun(simdi), "n": telsiz_gunluk(state["nobetci"], simdi) + 1}
             notes[pending["no"]] = {"durum": "bekliyor", "t": simdi}
             TELSIZ_NOBETCI["calisiyor"] = True
