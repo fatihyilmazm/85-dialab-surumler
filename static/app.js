@@ -5145,6 +5145,7 @@ async function openKadro(auto = false) {
   } catch {
     kadroAnaliz = null; // analiz gelmezse kadro yine açılır
   }
+  if (typeof window.gozYukle === "function") window.gozYukle();
   const room = currentRoomName();
   ui.kadroEyebrow.textContent = kadroAuto ? "TOPLANTIYA HOŞ GELDİN" : "TOPLANTI ODASI";
   ui.kadroTitle.textContent = room || "Kadro";
@@ -6691,6 +6692,7 @@ function showAppSection(sec) {
   asSay("");
   if (appSettings.current === "kullanim") refreshUsage();
   if (appSettings.current === "kullanim" && typeof window.yukAyarYukle === "function") window.yukAyarYukle();
+  if (appSettings.current === "kullanim" && typeof window.gozYukle === "function") window.gozYukle();
   if (appSettings.current === "zamanli") refreshZamanli();
   if (appSettings.current === "ogrenilen") refreshOgrenilen();
   if (appSettings.current === "resolve" && typeof window.resolveAyarYukle === "function") window.resolveAyarYukle();

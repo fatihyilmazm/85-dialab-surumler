@@ -31,6 +31,13 @@
           <button id="updateLater" type="button" class="ghost-button small">Sonra</button>
         </span>
       </div>
+      <div id="gozSoru" class="update-bar" role="status" hidden>
+        <span>Geliştirme Gözü açılsın mı? Ekipten sonra iyileştirme önerir. Mesaj başına 1 ek çağrı harcar (güçlü model).</span>
+        <span class="update-actions">
+          <button id="gozAc" type="button" class="update-now">Aç</button>
+          <button id="gozAcma" type="button" class="ghost-button small">Açma</button>
+        </span>
+      </div>
       <div id="gorevBar" class="update-bar gorev-bar" role="status" hidden>
         <span id="gorevText"></span>
         <span class="update-actions">
@@ -649,6 +656,11 @@
           <button id="kadroRestore" type="button" class="ghost-button small" hidden>Mevcut kadroya dön</button>
         </div>
         <p id="kadroSummary" class="field-hint"></p>
+        <label class="field check-field">
+          <span class="check-line"><input id="gozOda" type="checkbox" /> Geliştirme Gözü bu odada</span>
+          <small>Mesaj başına 1 ek çağrı. Seçince hemen kaydolur.</small>
+          <small id="gozOdaNot" hidden>Ayarlar › Kullanım'da kapalı.</small>
+        </label>
       </div>
 
       <div id="kadroPreview" class="kadro-block kadro-preview">
@@ -1282,6 +1294,27 @@
               <select id="yukKonu" aria-label="Bu projede Claude'un iş yükü"></select>
             </label>
             <small id="yukNot" class="field-hint" role="status"></small>
+          </div>
+          <div class="cli-status-block">
+            <h3>Geliştirme Gözü</h3>
+            <p class="field-hint">Odada ekip konuştuktan sonra eksikleri söyler, en çok 3 iyileştirme önerir. Mesaj başına 1 ek çağrı harcar (güçlü model). Çağrı sınırı dolduysa konuşmaz.</p>
+            <label class="as-row">
+              <div><b>Odalarda açık</b></div>
+              <input id="gozGenel" type="checkbox" />
+            </label>
+            <label class="as-row">
+              <div><b>Yapay zekâsı</b></div>
+              <select id="gozMotor" aria-label="Geliştirme Gözü'nün yapay zekâsı">
+                <option value="claude">Claude</option>
+                <option value="gpt">GPT</option>
+                <option value="gemini">Gemini</option>
+              </select>
+            </label>
+            <label class="as-row">
+              <div><b>Zamanlı turlarda da çalışsın</b></div>
+              <input id="gozZamanli" type="checkbox" />
+            </label>
+            <small id="gozNot" class="field-hint" role="status"></small>
           </div>
           <div class="cli-status-block usage-block">
             <div id="usageEngines" class="usage-engines"></div>
@@ -2198,6 +2231,7 @@
     <script src="/baslangic.js"></script>
     <script src="/degisiklikler.js" defer></script>
     <script src="/app.js" defer></script>
+    <script src="/goz.js" defer></script>
     <script src="/video.js" defer></script>
     <script src="/harita.js" defer></script>
     <script src="/sirket.js" defer></script>

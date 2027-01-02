@@ -5074,6 +5074,7 @@ def kadro_payload() -> dict[str, Any]:
         empty = False
     config = load_effective_config()
     return {
+        "goz": goz_durum(),
         "amac": state["amac"],
         "tur": state["tur"],
         "calisma": config["calisma"],
@@ -6183,11 +6184,20 @@ def estimate_calls(
             "alt": [{"ad": c["ad"], "en_cok": 1 + c["kisi"]} for c in children],
             "ana": room.oda == entry.get("ana_oda"),
         }
+    asilir = bool(cap) and not info["directed"] and not moderated and total > cap
+    # Geliştirme Gözü: konuşacaksa 1 çağrı daha (sınıra sığmıyorsa konuşmaz)
+    used = most + (1 if moderated else 0)
+    if total and not info["directed"] and (not cap or used < cap) and goz_kisi(config):
+        total += 1
+        most += 1
+        summary += f" → {GOZ_AD}"
+        if project:
+            project["ekip_en_cok"] += 1
     return {
         "proje": project,
         "yonetici": {"acik": moderated, "en_cok": most},
         "sinir": cap,
-        "sinir_asilir": bool(cap) and not info["directed"] and not moderated and total > cap,
+        "sinir_asilir": asilir,
         "toplam": total,
         "ozet": summary,
         "tur": info["rounds"],
@@ -6334,6 +6344,7 @@ def _run_classic(job_id: str, user_message: str, config: dict[str, Any], appende
 
         present = [p for p in participants(config) if p["acik"]]
         moderated = False
+        base = calls_so_far()  # Geliştirme Gözü'nün çağrı sınırı bu mesajın çağrılarını sayar
         if moderator_applies(config, directed, present):
             engine = config["yonetici"]["motor"]
             run_state.update(phase="running", model=engine, notice="Yönetici işi dağıtıyor…")
@@ -6391,7 +6402,10 @@ def _run_classic(job_id: str, user_message: str, config: dict[str, Any], appende
                 else f"{total_rounds} turluk akış başladı."
             ),
         )
-        answered = len(run_speakers(info, user_message, config, levels, chosen_mode, room_block, cards))
+        answered = len(run_speakers(
+            info, user_message, config, levels, chosen_mode, room_block, cards,
+            goz_sigar=lambda kalan: not cap or calls_so_far() - base + kalan < cap,
+        ))
         if run_state.cancel_event.is_set():
             return
         errors = run_state.snapshot()["errors"]
@@ -6534,6 +6548,7 @@ def run_speakers(
     room_block: str,
     cards: list[dict],
     extra_rule: str = "",
+    goz_sigar: Callable[[int], bool] | None = None,
 ) -> list[tuple[dict[str, Any], str]]:
     """Plandaki kişileri konuşturur; [(kişi, yanıt)] döner. Akış durdurulursa yarıda kalır.
 
@@ -6629,6 +6644,22 @@ def run_speakers(
         run_state.add_error(result.sade or result.error, teknik=result.error)
         return None
 
+    goz = goz_kisi(config, run_state.otomatik) if goz_sigar and not info["directed"] else None
+
+    def goz_konus(kalan: int) -> None:
+        """Geliştirme Gözü: son turda, ekip konuştuktan sonra, mesaj başına bir kez. kalan = ondan sonra konuşacak kişi."""
+        nonlocal goz
+        if goz is None or not answers or run_state.cancel_event.is_set():
+            return
+        person, goz = goz, None
+        if not goz_sigar(kalan):
+            run_state.add_note(f"{GOZ_AD} bu mesajda konuşmadı (çağrı sınırı doldu); çağrı harcanmadı.")
+            return
+        run_state.update(model=person["motor"], notice=thinking([GOZ_AD]), kalan=kalan, kisi=GOZ_AD, kisiler=[GOZ_AD])
+        text = speak(person, total_rounds, trim_history(read_history(), HISTORY_CHAR_BUDGET), rules(person, ""))
+        if text is not None:
+            answers.append((person, text))
+
     for round_number in range(1, total_rounds + 1):
         # "Önce bağımsız": bu turda konuşanlar birbirinin yeni cevabını görmez (tur başındaki
         # sohbeti görürler); en sonda konuşan (Baş Yazar, hakem) hepsini okur.
@@ -6654,6 +6685,8 @@ def run_speakers(
                 layers.setdefault(graph_plan["katman"].get(person["ad"], 0), []).append(person)
             done = 0
             for depth in sorted(layers):
+                if round_number == total_rounds and last_closer in layers[depth]:
+                    goz_konus(len(people) - done)
                 ready: list[tuple[dict[str, Any], str, str]] = []
                 for person in layers[depth]:
                     if run_state.cancel_event.is_set():
@@ -6718,6 +6751,8 @@ def run_speakers(
                     if text is not None:
                         flow.konustu(person["ad"], text)
                         answers.append((person, text))
+            if round_number == total_rounds:
+                goz_konus(0)
             if round_number == total_rounds and not run_state.cancel_event.is_set():
                 write_room_notes(flow.nota_gidecek())
             continue
@@ -6727,6 +6762,8 @@ def run_speakers(
             if run_state.cancel_event.is_set():
                 run_state.update(phase="cancelled", model=None, notice="Akış durduruldu; söz sizde.")
                 return answers
+            if round_number == total_rounds and person is last_closer:
+                goz_konus(len(people) - index)
             run_state.update(
                 model=person["motor"],
                 round=round_number,
@@ -6744,7 +6781,91 @@ def run_speakers(
             if text is not None:
                 answers.append((person, text))
                 spoken.append(person["ad"])
+    goz_konus(0)  # toparlayan yoksa en son
     return answers
+
+
+# ---- Geliştirme Gözü: her odada hazır gelen iyileştirme kişisi -----------------------------------
+# Kadroya ve oda ayarına YAZILMAZ; çalışma anında eklenir (var olan oda düzenleri değişmez, aynı odaya iki kez girmez).
+# Ayar DATA_DIR/goz.json'da durur; varsayılan KAPALI: kullanıcı onay vermeden ek çağrı yoktur. Yedeğe girmez (harcama izni).
+GOZ_DOSYA = "goz.json"
+GOZ_AD = "Geliştirme Gözü"
+GOZ_ROL = (
+    "Odadaki konuşmayı ve son yanıtları oku; neyin daha iyi olabileceğini bul. Eksik ya da zayıf noktayı söyle ve en çok 3 somut, "
+    "uygulanabilir iyileştirme öner. Söyleneni tekrar etme, uydurma. Gerçek bir iyileştirme yoksa yalnız tek cümleyle \"eklemem yok\" de."
+)
+
+
+def goz_oku() -> dict[str, Any]:
+    try:
+        raw = json.loads((DATA_DIR / GOZ_DOSYA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    closed = raw.get("kapali") if isinstance(raw.get("kapali"), list) else []
+    return {
+        "acik": raw.get("acik") is True,
+        "soruldu": raw.get("soruldu") is True,
+        "motor": raw["motor"] if raw.get("motor") in MODEL_ORDER else "claude",
+        "zamanli": raw.get("zamanli") is True,
+        "kapali": [key for key in closed if isinstance(key, str)],
+    }
+
+
+def _goz_oda_anahtari() -> str:
+    room = ctx()
+    return f"{room.konu}/{room.oda}" if room.konu and room.oda else ""
+
+
+def goz_durum() -> dict[str, Any]:
+    """Arayüzün okuduğu: genel ayar ve açık odadaki durum."""
+    state = goz_oku()
+    closed = state.pop("kapali")
+    return {**state, "oda": _goz_oda_anahtari() not in closed}
+
+
+def goz_islem(body: Any) -> dict[str, Any]:
+    keys = {"acik", "motor", "zamanli", "oda"}
+    if not isinstance(body, dict) or not body or not set(body) <= keys:
+        raise ValueError("Geliştirme Gözü ayarı geçersiz.")
+    for key, value in body.items():
+        if (value not in MODEL_ORDER) if key == "motor" else not isinstance(value, bool):
+            raise ValueError("Geliştirme Gözü ayarı geçersiz.")
+    with file_lock:
+        state = goz_oku()
+        for key in ("acik", "motor", "zamanli"):
+            if key in body:
+                state[key] = body[key]
+        if "acik" in body:
+            state["soruldu"] = True
+        if "oda" in body:
+            here = _goz_oda_anahtari()
+            state["kapali"] = [key for key in state["kapali"] if key != here] + ([] if body["oda"] else [here])
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(DATA_DIR / GOZ_DOSYA, state)
+    return goz_durum()
+
+
+def goz_kisi(config: dict[str, Any], otomatik: bool = False) -> dict[str, Any] | None:
+    """Bu odada bu turda konuşacak Geliştirme Gözü; kapalıysa, aynı adlı kişi varsa ya da hazır yapay zekâ yoksa None."""
+    state = goz_oku()
+    if not state["acik"] or (otomatik and not state["zamanli"]) or is_front(ctx().konu):
+        return None
+    if _goz_oda_anahtari() in state["kapali"]:
+        return None
+    token = mention_token(GOZ_AD)
+    if any(person["token"] == token for person in participants(config)):
+        return None
+    available = command_availability()
+    engine = state["motor"]
+    if not motor_hazir(available, engine):
+        engine = next((m for m in ("claude", "gpt", "gemini") if motor_hazir(available, m) and yedek_izni(m)), None)
+    if engine is None:
+        return None
+    return {
+        "motor": engine, "ad": GOZ_AD, "label": GOZ_AD, "rol": GOZ_ROL, "acik": True, "token": token,
+        "hakem": False, "tetik": [], "tetik_metin": "", "seviye": "guclu", "kisilik": "",
+    }
 
 
 # Akış sürerken başka bir odaya (ya da toplantısı bitmiş odaya) yazılan mesajlar: sırayla çalışır.
@@ -7130,6 +7251,7 @@ def meeting(
                 room_block,
                 current_cards(),
                 extra_rule=konular.KARAR_KURALI if depth > 0 else "",
+                goz_sigar=(lambda kalan: not cap or spent() + kalan < cap) if depth == 0 else None,
             )
         mark_room(room, "bitti")
         if run_state.cancel_event.is_set():
@@ -10878,6 +11000,16 @@ def _sef_ikinci(args, kaynak):
     return text, on, lambda: sef_yaz(ikinci=on)  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
 
 
+def _goz_ayari(args, kaynak):
+    on = _acik(args)
+    text = (
+        f"{GOZ_AD} açılsın: odalarda ekipten sonra iyileştirme önersin (mesaj başına 1 ek çağrı, güçlü model)"
+        if on
+        else f"{GOZ_AD} kapansın"
+    )
+    return text, on, lambda: goz_islem({"acik": on})  # açmak kullanıcı dokunuşu ister, kapatmak kartsız
+
+
 def _sef_akil(args, kaynak):
     on = _acik(args)
     text = (
@@ -13033,6 +13165,7 @@ _yonet("uygulama.vekil", "ac|kapat", _sef_vekil, ayricalik=True)
 _yonet("uygulama.uzak", "ac e-posta|kapat", _uzak_ayari, ayricalik=True)
 _yonet("uygulama.akil", "ac|kapat", _sef_akil, ayricalik=True)
 _yonet("uygulama.ikinci", "ac|kapat", _sef_ikinci, ayricalik=True)
+_yonet("uygulama.goz", "ac|kapat", _goz_ayari, ayricalik=True, gizli=True)
 _yonet("uygulama.yedek", "claude|gpt|gemini, ac|kapat", _yedek_ayari, ayricalik=True)
 _yonet("uygulama.yuk", "Claude: dengeli|koru|cok_koru, proje", _yuk_ayari, ayricalik=True)
 _yonet("uygulama.guncelle_kontrol", "", _guncelle_kontrol)
@@ -26268,6 +26401,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/eski":  # eski bilgileri karta çıkarma (B dilimi): yalnız durum, model çağırmaz
             self.send_json(eski_durum())
             return
+        if path == "/api/goz":  # Geliştirme Gözü ayarı: model çağrısı yok
+            self.send_json(goz_durum())
+            return
         if path == "/api/yuk":  # iş yükü ayarı (0.93.0): yalnız seçenekler ve ayar, model çağrısı yok
             self.send_json(yuk_durum())
             return
@@ -27438,6 +27574,13 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/eski":
             try:
                 self.send_json(eski_islem(body))
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/goz":
+            try:
+                self.send_json(goz_islem(body))
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
